@@ -21,6 +21,8 @@ model User {
   skillInstalls SkillInstall[]
   configEntries UserConfig[]
   agentTemplates AgentTemplate[]
+  cronJobs      CronJob[]
+  workflows     Workflow[]
 }
 
 model RefreshToken {
@@ -63,6 +65,7 @@ model Agent {
 
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversations Conversation[]
+  cronJobs      CronJob[]
 
   @@index([userId])
 }
@@ -141,5 +144,51 @@ model UserConfig {
 
   @@unique([userId, key])
   @@index([userId])
+}
+
+model CronJob {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String    @db.ObjectId
+  agentId        String    @db.ObjectId
+  name           String
+  cronExpression String
+  prompt         String
+  enabled        Boolean   @default(true)
+  lastRunAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Workflow {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  name      String
+  graph     Json
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs WorkflowRun[]
+
+  @@index([userId])
+}
+
+model WorkflowRun {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  workflowId String    @db.ObjectId
+  status     String
+  output     Json?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId])
 }
 
