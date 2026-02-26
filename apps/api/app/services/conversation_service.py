@@ -1,0 +1,28 @@
+from prisma.models import Conversation
+
+from app.db.client import prisma
+from app.services.agent_service import get_agent
+
+
+class ConversationError(Exception):
+    pass
+
+
+async def list_conversations(*, user_id: str) -> list[Conversation]:
+    return await prisma.conversation.find_many(where={"userId": user_id}, order={"updatedAt": "desc"})
+
+
+async def get_conversation(*, user_id: str, conversation_id: str) -> Conversation | None:
+    conversation = await prisma.conversation.find_unique(where={"id": conversation_id})
+    if conversation is None or conversation.userId != user_id:
+        return None
+    return conversation
+
+
+async def create_conversation(*, user_id: str, agent_id: str, title: str | None) -> Conversation:
+    agent = await get_agent(user_id=user_id, agent_id=agent_id)
+    if agent is None:
+        raise ConversationError("Agent not found")
+
+    return await prisma.conversation.create(data={"userId": user_id, "agentId": agent_id, "title": title})
+

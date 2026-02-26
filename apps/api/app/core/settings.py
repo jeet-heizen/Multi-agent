@@ -1,0 +1,24 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+
+    APP_NAME: str = "multi-agent-api"
+    APP_SECRET_KEY: str
+    DATABASE_URL: str
+    ACCESS_TOKEN_TTL_SECONDS: int = 60 * 30
+    REFRESH_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 30
+    JWT_ALGORITHM: str = "HS256"
+    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    OPENAI_API_KEY: str | None = None
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    OPENAI_MODEL: str | None = None
+
+    QDRANT_HOST: str = "localhost"
+    QDRANT_PORT: int = 6333
+    QDRANT_COLLECTION: str = "memories"
+
+
+settings = Settings()  # pyright: ignore[reportCallIssue]
+

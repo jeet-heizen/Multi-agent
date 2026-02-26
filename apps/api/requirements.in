@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+email-validator
+python-jose[cryptography]
+passlib[bcrypt]
+bcrypt==3.2.2
+prisma
+python-multipart
+cryptography
+httpx
+mem0ai
+qdrant-client
+langgraph
+langchain-core
+langchain-openai
+

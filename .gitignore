@@ -1,0 +1,15 @@
+.DS_Store
+.env
+.env.*
+node_modules
+.next
+dist
+coverage
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+.python-version
+
