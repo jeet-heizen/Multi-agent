@@ -5,6 +5,7 @@ from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, Memo
 from app.tools.builtin.secrets_tools import SecretsHasTool
 from app.tools.builtin.shell_tools import ShellExecTool
 from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
+from app.tools.builtin.web_tools import WebScrapeTool, WebSearchTool
 from app.tools.registry import ToolRegistry
 
 
@@ -22,6 +23,8 @@ def build_tool_registry(*, allowed_tool_names: set[str] | None = None) -> ToolRe
             MemoryDeleteTool(),
             SecretsHasTool(),
             ShellExecTool(),
+            WebSearchTool(),
+            WebScrapeTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

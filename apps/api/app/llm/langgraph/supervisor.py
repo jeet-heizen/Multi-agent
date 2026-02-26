@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 
 from langgraph.prebuilt import create_react_agent  # noqa: deprecation moved to langchain.agents
 from pydantic import BaseModel, Field
@@ -89,22 +91,58 @@ def build_supervisor_app(
     return supervisor_app
 
 
-async def stream_tokens_from_app(app: object, input_state: dict[str, object]) -> AsyncIterator[str]:
+StreamEvent = dict[str, Any]
+
+
+async def stream_events_from_app(app: object, input_state: dict[str, object]) -> AsyncIterator[StreamEvent]:
+    """Yield structured events: token, tool_start, tool_end, delegate_start, delegate_end."""
     if not hasattr(app, "astream_events"):
         return
 
     async for ev in getattr(app, "astream_events")(input_state, version="v2"):
         if not isinstance(ev, dict):
             continue
-        if ev.get("event") != "on_chat_model_stream":
-            continue
-        data = ev.get("data")
-        if not isinstance(data, dict):
-            continue
-        chunk = data.get("chunk")
-        text = _chunk_to_text(chunk)
-        if text:
-            yield text
+
+        event_type = ev.get("event")
+
+        if event_type == "on_chat_model_stream":
+            data = ev.get("data")
+            if not isinstance(data, dict):
+                continue
+            chunk = data.get("chunk")
+            text = _chunk_to_text(chunk)
+            if text:
+                yield {"type": "token", "value": text}
+
+        elif event_type == "on_tool_start":
+            data = ev.get("data", {})
+            tool_input = data.get("input", {})
+            tool_name = ev.get("name", "unknown")
+            if tool_name.startswith("delegate_to_"):
+                agent_label = tool_name.replace("delegate_to_", "").rsplit("_", 1)[0]
+                task_text = tool_input.get("task", "") if isinstance(tool_input, dict) else str(tool_input)
+                yield {"type": "delegate_start", "agent": agent_label, "task": task_text}
+            else:
+                yield {"type": "tool_start", "tool": tool_name, "args": tool_input}
+
+        elif event_type == "on_tool_end":
+            data = ev.get("data", {})
+            tool_name = ev.get("name", "unknown")
+            output = data.get("output", "")
+            if isinstance(output, str) and len(output) > 500:
+                output = output[:500] + "…"
+            if tool_name.startswith("delegate_to_"):
+                agent_label = tool_name.replace("delegate_to_", "").rsplit("_", 1)[0]
+                yield {"type": "delegate_end", "agent": agent_label}
+            else:
+                yield {"type": "tool_end", "tool": tool_name}
+
+
+async def stream_tokens_from_app(app: object, input_state: dict[str, object]) -> AsyncIterator[str]:
+    """Backward-compatible wrapper that yields only token text."""
+    async for ev in stream_events_from_app(app, input_state):
+        if ev.get("type") == "token":
+            yield ev["value"]
 
 
 def _chunk_to_text(chunk: object) -> str:

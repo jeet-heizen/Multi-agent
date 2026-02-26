@@ -1,5 +1,8 @@
+from __future__ import annotations
+
+import json
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +18,21 @@ def coerce_message_role(value: str) -> MessageRole:
     raise ValueError("Invalid message role")
 
 
+def parse_metadata(raw: Any) -> dict[str, Any] | None:
+    """Safely extract metadata dict from Prisma Json field."""
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except (json.JSONDecodeError, TypeError):
+            return None
+    return None
+
+
 class MessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
 
@@ -23,5 +41,6 @@ class MessagePublic(BaseModel):
     id: str
     role: MessageRole
     content: str
+    metadata: dict[str, Any] | None = None
     createdAt: datetime
 

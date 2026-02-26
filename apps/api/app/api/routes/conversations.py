@@ -1,12 +1,14 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from prisma.models import User
 
 from app.api.deps import get_current_user
 from app.schemas.conversations import ConversationCreateRequest, ConversationPublic
-from app.schemas.messages import MessageCreateRequest, MessagePublic, coerce_message_role
+from app.schemas.messages import MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
 from app.db.client import prisma
-from app.llm.langgraph.supervisor import stream_tokens_from_app
+from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
 from app.services.conversation_service import ConversationError, create_conversation, get_conversation, list_conversations
 from app.services.message_service import MessageError, add_user_message, list_messages
@@ -78,7 +80,13 @@ async def get_conversation_messages(
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return [
-        MessagePublic(id=m.id, role=coerce_message_role(m.role), content=m.content, createdAt=m.createdAt)
+        MessagePublic(
+            id=m.id,
+            role=coerce_message_role(m.role),
+            content=m.content,
+            metadata=parse_metadata(m.metadata),
+            createdAt=m.createdAt,
+        )
         for m in messages
     ]
 
@@ -101,6 +109,7 @@ async def post_user_message(
         id=message.id,
         role=coerce_message_role(message.role),
         content=message.content,
+        metadata=parse_metadata(message.metadata),
         createdAt=message.createdAt,
     )
 
@@ -132,9 +141,15 @@ async def run_chat_turn(
 
     async def stream():
         acc: list[str] = []
-        async for token in stream_tokens_from_app(app, input_state):
-            acc.append(token)
-            yield f"data: {token}\n\n"
+        activities: list[dict[str, object]] = []
+        async for ev in stream_events_from_app(app, input_state):
+            ev_type = ev.get("type")
+            if ev_type == "token":
+                acc.append(ev["value"])
+                yield f"data: {ev['value']}\n\n"
+            elif ev_type in ("tool_start", "tool_end", "delegate_start", "delegate_end"):
+                activities.append(ev)
+                yield f"data: [EVENT]{json.dumps(ev)}\n\n"
         assistant_text = "".join(acc).strip()
         if assistant_text:
             reviewed_text = await review_response(
@@ -143,8 +158,14 @@ async def run_chat_turn(
             )
             if reviewed_text != assistant_text:
                 yield f"data: [REPLACE]{reviewed_text}\n\n"
+            metadata = {"activities": activities} if activities else None
             await prisma.message.create(
-                data={"conversationId": conversation_id, "role": "assistant", "content": reviewed_text}
+                data={
+                    "conversationId": conversation_id,
+                    "role": "assistant",
+                    "content": reviewed_text,
+                    "metadata": json.dumps(metadata) if metadata else None,
+                }
             )
         if needs_title:
             title = await generate_title(

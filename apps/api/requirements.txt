@@ -3,6 +3,7 @@ annotated-types==0.7.0
 anyio==4.12.1
 backoff==2.2.1
 bcrypt==3.2.2
+beautifulsoup4==4.13.4
 certifi==2026.2.25
 cffi==2.0.0
 charset-normalizer==3.4.4

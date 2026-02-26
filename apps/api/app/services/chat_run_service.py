@@ -7,6 +7,7 @@ from app.llm.langgraph.messages import history_to_langgraph_messages
 from app.llm.langgraph.model import build_chat_model
 from app.llm.langgraph.supervisor import WorkerSpec, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
+from app.prompts import build_supervisor_prompt
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
 
@@ -50,8 +51,10 @@ async def build_conversation_turn_app(
             for a in sub_agents
         ]
 
-        supervisor_prompt = (agent.systemPrompt or "You are a helpful assistant.") + (
-            "\n\nYou are a supervisor. Delegate to worker agents when helpful using the delegate_to_* tools."
+        supervisor_prompt = build_supervisor_prompt(
+            base_prompt=agent.systemPrompt,
+            registry=supervisor_registry,
+            sub_agents=sub_agents,
         )
 
         app = build_supervisor_app(
