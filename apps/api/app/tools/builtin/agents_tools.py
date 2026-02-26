@@ -19,6 +19,11 @@ class AgentsCreateInput(BaseModel):
     kind: Literal["sub", "main"] = "sub"
     systemPrompt: str | None = Field(default=None, max_length=8000)
     argsRaw: str | None = Field(default=None, max_length=2000)
+    description: str | None = Field(
+        default=None,
+        max_length=200,
+        description="A short one-line description of the agent's role.",
+    )
 
     @model_validator(mode="after")
     def validate_one_of(self):
@@ -35,6 +40,11 @@ class AgentsUpdateInput(BaseModel):
     agentId: str = Field(min_length=1)
     name: str | None = Field(default=None, min_length=1, max_length=120)
     systemPrompt: str | None = Field(default=None, max_length=8000)
+    description: str | None = Field(
+        default=None,
+        max_length=200,
+        description="A short one-line description of the agent's role.",
+    )
 
 
 @dataclass(frozen=True)
@@ -79,6 +89,7 @@ class AgentsCreateTool:
                 name=name,
                 kind=p.kind,
                 system_prompt=p.systemPrompt,
+                description=p.description,
             )
         except AgentError as exc:
             return {"error": str(exc)}
@@ -101,6 +112,7 @@ class AgentsUpdateTool:
                 agent_id=p.agentId,
                 name=p.name,
                 system_prompt=p.systemPrompt,
+                description=p.description,
             )
         except AgentError as exc:
             return {"error": str(exc)}

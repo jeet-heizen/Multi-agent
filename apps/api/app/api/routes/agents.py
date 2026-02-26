@@ -18,6 +18,7 @@ async def get_agents(current_user: User = Depends(get_current_user)) -> list[Age
             name=a.name,
             kind=coerce_agent_kind(a.kind),
             systemPrompt=a.systemPrompt,
+            description=a.description,
             enabledToolNames=a.enabledToolNames,
             enabledSkillNames=a.enabledSkillNames,
             createdAt=a.createdAt,
@@ -38,6 +39,7 @@ async def post_agent(
             name=payload.name,
             kind=payload.kind,
             system_prompt=payload.systemPrompt,
+            description=payload.description,
         )
     except AgentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -68,6 +70,7 @@ async def patch_agent(
             system_prompt=payload.systemPrompt,
             enabled_tool_names=payload.enabledToolNames,
             enabled_skill_names=payload.enabledSkillNames,
+            description=payload.description,
         )
     except AgentError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -77,6 +80,7 @@ async def patch_agent(
         name=agent.name,
         kind=coerce_agent_kind(agent.kind),
         systemPrompt=agent.systemPrompt,
+        description=agent.description,
         enabledToolNames=agent.enabledToolNames,
         enabledSkillNames=agent.enabledSkillNames,
         createdAt=agent.createdAt,

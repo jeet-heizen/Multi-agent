@@ -50,7 +50,18 @@ def build_supervisor_prompt(
 
 
 def _agent_one_liner(agent: Agent) -> str:
-    """Extract a short description from the agent's system prompt, or fall back to a generic one."""
+    """Extract a short description for the agent.
+
+    Prefer the explicit `description` field when present; otherwise derive a one-liner
+    from the system prompt, and finally fall back to a generic label.
+    """
+    # Prefer explicit description when available.
+    desc = getattr(agent, "description", None)
+    if isinstance(desc, str):
+        desc = desc.strip()
+        if desc:
+            return desc if len(desc) <= 200 else desc[:197] + "..."
+
     sp = (agent.systemPrompt or "").strip()
     if not sp:
         return "General-purpose assistant."

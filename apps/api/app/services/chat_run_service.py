@@ -7,7 +7,7 @@ from app.llm.langgraph.messages import history_to_langgraph_messages
 from app.llm.langgraph.model import build_chat_model
 from app.llm.langgraph.supervisor import WorkerSpec, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
-from app.prompts import build_supervisor_prompt
+from app.prompts import build_supervisor_prompt, _agent_one_liner
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
 
@@ -44,6 +44,7 @@ async def build_conversation_turn_app(
                 id=a.id,
                 name=a.name,
                 prompt=a.systemPrompt or "You are a helpful assistant.",
+                description=_agent_one_liner(a),
                 registry=await build_registry_for_agent(
                     agent=a, ctx=ToolContext(user_id=user_id, agent_id=a.id, conversation_id=conversation.id)
                 ),

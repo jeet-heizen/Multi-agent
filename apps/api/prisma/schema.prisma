@@ -57,6 +57,7 @@ model Agent {
   userId       String   @db.ObjectId
   name         String
   kind         String
+  description  String?
   systemPrompt String?
   enabledToolNames  String[]
   enabledSkillNames String[]

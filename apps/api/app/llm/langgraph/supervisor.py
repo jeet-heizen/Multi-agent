@@ -30,6 +30,7 @@ class WorkerSpec:
     id: str
     name: str
     prompt: str
+    description: str
     registry: ToolRegistry
 
 
@@ -76,7 +77,11 @@ def build_supervisor_app(
         worker_tools.append(
             make_worker_tool(
                 tool_name=f"delegate_to_{_safe_tool_suffix(w.name)}_{_safe_tool_suffix(w.id)}",
-                description=f"Delegate a task to worker agent '{w.name}'.",
+                description=(
+                    f"{w.description} Use this to delegate a task to worker agent '{w.name}'."
+                    if w.description
+                    else f"Delegate a task to worker agent '{w.name}'."
+                ),
                 args_schema=DelegateInput,
                 coroutine=_delegate,
             )
