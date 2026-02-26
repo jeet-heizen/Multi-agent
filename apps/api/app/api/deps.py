@@ -3,6 +3,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prisma.models import User
 
 from app.core.security import AccessTokenError, verify_access_token
+from app.core.settings import settings
 from app.services.user_service import get_user_by_id
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -24,4 +25,12 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
     return user
+
+
+async def get_admin_user(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if current_user.email not in settings.ADMIN_EMAILS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    return current_user
 

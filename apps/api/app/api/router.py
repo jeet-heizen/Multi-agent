@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.routes.admin import router as admin_router
 from app.api.routes.agent_library import router as agent_library_router
 from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
@@ -19,4 +20,5 @@ api_router.include_router(conversations_router, prefix="/conversations", tags=["
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])
 api_router.include_router(agent_library_router, prefix="/agent-library", tags=["agent-library"])
 api_router.include_router(tools_router, prefix="/tools", tags=["tools"])
+api_router.include_router(admin_router, prefix="/admin", tags=["admin"])
 

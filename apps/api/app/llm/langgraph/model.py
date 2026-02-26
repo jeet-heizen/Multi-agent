@@ -20,3 +20,15 @@ def build_chat_model(*, streaming: bool) -> ChatOpenAI:
         streaming=streaming,
     )
 
+
+def build_reviewer_model() -> ChatOpenAI:
+    if settings.OPENAI_API_KEY is None:
+        raise LangGraphModelError("OPENAI_API_KEY must be set")
+
+    return ChatOpenAI(
+        api_key=settings.OPENAI_API_KEY,
+        model=settings.REVIEWER_MODEL,
+        base_url=settings.OPENAI_BASE_URL,
+        streaming=False,
+    )
+

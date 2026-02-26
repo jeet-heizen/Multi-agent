@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from langgraph.prebuilt import create_react_agent
+from langgraph.prebuilt import create_react_agent  # noqa: deprecation moved to langchain.agents
 
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
@@ -68,7 +68,7 @@ async def build_conversation_turn_app(
     app = create_react_agent(
         model=model,
         tools=tools,
-        name="agent",
+        name=agent.name,
         prompt=agent.systemPrompt or "You are a helpful assistant.",
     )
     return app, input_state

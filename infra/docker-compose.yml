@@ -7,6 +7,14 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
 
+  sandbox:
+    build:
+      context: ./
+      dockerfile: Dockerfile.sandbox
+    image: clawbot-sandbox:latest
+    profiles:
+      - build-only
+
   api:
     build:
       context: ../
@@ -18,12 +26,14 @@ services:
       # Docker overrides
       QDRANT_HOST: "qdrant"
       QDRANT_PORT: "6333"
+      SANDBOX_IMAGE: "clawbot-sandbox:latest"
     depends_on:
       - qdrant
     ports:
       - "8000:8000"
     volumes:
       - api_data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
 
   web:
     build:

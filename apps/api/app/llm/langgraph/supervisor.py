@@ -4,7 +4,7 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from langgraph.prebuilt import create_react_agent
+from langgraph.prebuilt import create_react_agent  # noqa: deprecation moved to langchain.agents
 from pydantic import BaseModel, Field
 
 from app.llm.langgraph.model import build_chat_model

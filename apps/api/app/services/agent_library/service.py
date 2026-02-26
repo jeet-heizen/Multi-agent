@@ -39,7 +39,7 @@ async def list_templates_for_user(*, user_id: str) -> list[AgentTemplate]:
 
 async def create_template(
     *,
-    user_id: str,
+    user_id: str | None,
     name: str,
     description: str,
     system_prompt: str | None,
@@ -58,6 +58,56 @@ async def create_template(
             "visibility": visibility,
         }
     )
+
+
+async def list_all_templates() -> list[AgentTemplate]:
+    return await prisma.agenttemplate.find_many(order={"updatedAt": "desc"})
+
+
+async def get_template(*, template_id: str) -> AgentTemplate | None:
+    return await prisma.agenttemplate.find_unique(where={"id": template_id})
+
+
+async def update_template(
+    *,
+    template_id: str,
+    name: str | None = None,
+    description: str | None = None,
+    system_prompt: str | None = None,
+    default_tools: list[str] | None = None,
+    default_skills: list[str] | None = None,
+    visibility: str | None = None,
+) -> AgentTemplate | None:
+    template = await prisma.agenttemplate.find_unique(where={"id": template_id})
+    if template is None:
+        return None
+
+    data: dict[str, object] = {}
+    if name is not None:
+        data["name"] = name
+    if description is not None:
+        data["description"] = description
+    if system_prompt is not None:
+        data["systemPrompt"] = system_prompt
+    if default_tools is not None:
+        data["defaultEnabledToolNames"] = default_tools
+    if default_skills is not None:
+        data["defaultEnabledSkillNames"] = default_skills
+    if visibility is not None:
+        data["visibility"] = visibility
+
+    if not data:
+        return template
+
+    return await prisma.agenttemplate.update(where={"id": template_id}, data=data)
+
+
+async def delete_template(*, template_id: str) -> bool:
+    template = await prisma.agenttemplate.find_unique(where={"id": template_id})
+    if template is None:
+        return False
+    await prisma.agenttemplate.delete(where={"id": template_id})
+    return True
 
 
 async def add_template_to_workspace(*, user_id: str, template_id: str) -> Agent:

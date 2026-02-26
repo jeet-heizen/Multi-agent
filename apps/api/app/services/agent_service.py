@@ -20,6 +20,7 @@ def _default_main_tools() -> list[str]:
         "memory_search",
         "memory_delete",
         "secrets_has",
+        "shell_exec",
     ]
 
 
@@ -34,6 +35,7 @@ def _default_sub_tools() -> list[str]:
         "memory_search",
         "memory_add",
         "secrets_has",
+        "shell_exec",
     ]
 
 

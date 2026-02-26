@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import asyncio
+
+import anyio
+import docker
+from docker.errors import NotFound as ContainerNotFound
+
+from app.core.settings import settings
+
+
+def _container_name(user_id: str) -> str:
+    safe_id = user_id.replace("/", "_").replace("\\", "_")
+    return f"sandbox-{safe_id}"
+
+
+def _get_client() -> docker.DockerClient:
+    return docker.from_env()
+
+
+def _ensure_sandbox_sync(user_id: str) -> str:
+    """Find or create a persistent sandbox container for the user. Returns container ID."""
+    client = _get_client()
+    name = _container_name(user_id)
+
+    try:
+        container = client.containers.get(name)
+        if container.status != "running":
+            container.start()
+        return container.id  # type: ignore[no-any-return]
+    except ContainerNotFound:
+        pass
+
+    container = client.containers.run(
+        image=settings.SANDBOX_IMAGE,
+        name=name,
+        detach=True,
+        stdin_open=True,
+        tty=False,
+        working_dir="/workspace",
+        mem_limit="512m",
+        nano_cpus=1_000_000_000,  # 1 CPU
+        network_mode="bridge",
+        labels={"managed-by": "clawbot", "user-id": user_id},
+    )
+    return container.id  # type: ignore[no-any-return]
+
+
+def _exec_sync(user_id: str, command: str, timeout: int) -> dict[str, object]:
+    """Run a command in the user's sandbox container."""
+    client = _get_client()
+    name = _container_name(user_id)
+
+    try:
+        container = client.containers.get(name)
+    except ContainerNotFound:
+        _ensure_sandbox_sync(user_id)
+        container = client.containers.get(name)
+
+    if container.status != "running":
+        container.start()
+
+    exec_result = container.exec_run(
+        cmd=["bash", "-c", command],
+        workdir="/workspace",
+        demux=True,
+    )
+
+    exit_code: int = exec_result.exit_code
+    raw_stdout: bytes = exec_result.output[0] or b"" if exec_result.output else b""
+    raw_stderr: bytes = exec_result.output[1] or b"" if exec_result.output else b""
+
+    max_out = settings.SANDBOX_MAX_OUTPUT
+    stdout = raw_stdout[:max_out].decode("utf-8", errors="replace")
+    stderr = raw_stderr[:max_out].decode("utf-8", errors="replace")
+
+    truncated = len(raw_stdout) > max_out or len(raw_stderr) > max_out
+
+    result: dict[str, object] = {
+        "exitCode": exit_code,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+    if truncated:
+        result["truncated"] = True
+
+    return result
+
+
+def _stop_sandbox_sync(user_id: str) -> bool:
+    """Stop and remove a user's sandbox container."""
+    client = _get_client()
+    name = _container_name(user_id)
+
+    try:
+        container = client.containers.get(name)
+        container.stop(timeout=5)
+        container.remove(force=True)
+        return True
+    except ContainerNotFound:
+        return False
+
+
+async def ensure_sandbox(user_id: str) -> str:
+    """Async wrapper: find or create sandbox container."""
+    return await anyio.to_thread.run_sync(lambda: _ensure_sandbox_sync(user_id))
+
+
+async def exec_in_sandbox(user_id: str, command: str, timeout: int | None = None) -> dict[str, object]:
+    """Async wrapper: run command in sandbox with timeout."""
+    t = timeout if timeout is not None else settings.SANDBOX_TIMEOUT
+    try:
+        return await asyncio.wait_for(
+            anyio.to_thread.run_sync(lambda: _exec_sync(user_id, command, t)),
+            timeout=t,
+        )
+    except asyncio.TimeoutError:
+        return {
+            "exitCode": -1,
+            "stdout": "",
+            "stderr": f"Command timed out after {t} seconds.",
+            "timedOut": True,
+        }
+
+
+async def stop_sandbox(user_id: str) -> bool:
+    """Async wrapper: stop and remove sandbox container."""
+    return await anyio.to_thread.run_sync(lambda: _stop_sandbox_sync(user_id))

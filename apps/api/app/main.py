@@ -1,3 +1,5 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -6,7 +8,16 @@ from app.core.settings import settings
 from app.db.client import prisma_lifespan
 
 
+def _configure_langsmith() -> None:
+    os.environ.setdefault("LANGSMITH_TRACING", settings.LANGSMITH_TRACING)
+    os.environ.setdefault("LANGSMITH_ENDPOINT", settings.LANGSMITH_ENDPOINT)
+    os.environ.setdefault("LANGSMITH_PROJECT", settings.LANGSMITH_PROJECT)
+    if settings.LANGSMITH_API_KEY:
+        os.environ.setdefault("LANGSMITH_API_KEY", settings.LANGSMITH_API_KEY)
+
+
 def create_app() -> FastAPI:
+    _configure_langsmith()
     app = FastAPI(title=settings.APP_NAME, lifespan=prisma_lifespan)
     app.add_middleware(
         CORSMiddleware,

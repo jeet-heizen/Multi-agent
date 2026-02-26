@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.tools.builtin.agents_tools import AgentsCreateTool, AgentsListTool, AgentsUpdateTool
 from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, MemorySearchTool
 from app.tools.builtin.secrets_tools import SecretsHasTool
+from app.tools.builtin.shell_tools import ShellExecTool
 from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
 from app.tools.registry import ToolRegistry
 
@@ -20,6 +21,7 @@ def build_tool_registry(*, allowed_tool_names: set[str] | None = None) -> ToolRe
             MemorySearchTool(),
             MemoryDeleteTool(),
             SecretsHasTool(),
+            ShellExecTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

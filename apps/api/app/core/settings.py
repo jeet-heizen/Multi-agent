@@ -14,10 +14,21 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str | None = None
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     OPENAI_MODEL: str | None = None
-
+    ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
+
+    REVIEWER_MODEL: str = "gpt-4o-mini"
+
+    SANDBOX_IMAGE: str = "clawbot-sandbox:latest"
+    SANDBOX_TIMEOUT: int = 60
+    SANDBOX_MAX_OUTPUT: int = 51200
+
+    LANGSMITH_TRACING: str = "true"
+    LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
+    LANGSMITH_API_KEY: str | None = None
+    LANGSMITH_PROJECT: str = "clawbot"
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

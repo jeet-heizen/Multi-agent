@@ -10,6 +10,8 @@ from app.llm.langgraph.supervisor import stream_tokens_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
 from app.services.conversation_service import ConversationError, create_conversation, get_conversation, list_conversations
 from app.services.message_service import MessageError, add_user_message, list_messages
+from app.services.reviewer_service import review_response
+from app.services.title_service import generate_title
 
 router = APIRouter()
 
@@ -125,6 +127,9 @@ async def run_chat_turn(
     except ChatRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
+    conversation = await get_conversation(user_id=current_user.id, conversation_id=conversation_id)
+    needs_title = conversation is not None and not conversation.title
+
     async def stream():
         acc: list[str] = []
         async for token in stream_tokens_from_app(app, input_state):
@@ -132,9 +137,22 @@ async def run_chat_turn(
             yield f"data: {token}\n\n"
         assistant_text = "".join(acc).strip()
         if assistant_text:
-            await prisma.message.create(
-                data={"conversationId": conversation_id, "role": "assistant", "content": assistant_text}
+            reviewed_text = await review_response(
+                user_query=payload.content,
+                assistant_response=assistant_text,
             )
+            if reviewed_text != assistant_text:
+                yield f"data: [REPLACE]{reviewed_text}\n\n"
+            await prisma.message.create(
+                data={"conversationId": conversation_id, "role": "assistant", "content": reviewed_text}
+            )
+        if needs_title:
+            title = await generate_title(
+                conversation_id=conversation_id,
+                user_message=payload.content,
+            )
+            if title:
+                yield f"data: [TITLE]{title}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
