@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str | None = None
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     OPENAI_MODEL: str | None = None
+    EXA_API_KEY: str | None = None
+    TAVILY_API_KEY: str | None = None
     ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
