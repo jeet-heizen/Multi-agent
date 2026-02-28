@@ -2,15 +2,16 @@ from fastapi import APIRouter
 
 from app.api.routes.admin import router as admin_router
 from app.api.routes.agent_library import router as agent_library_router
-from app.api.routes.cron import router as cron_router
-from app.api.routes.workflows import router as workflows_router
 from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.conversations import router as conversations_router
+from app.api.routes.cron import router as cron_router
 from app.api.routes.health import router as health_router
 from app.api.routes.me import router as me_router
 from app.api.routes.skills import router as skills_router
 from app.api.routes.tools import router as tools_router
+from app.api.routes.user_tools import router as user_tools_router
+from app.api.routes.workflows import router as workflows_router
 
 api_router = APIRouter()
 
@@ -22,6 +23,7 @@ api_router.include_router(conversations_router, prefix="/conversations", tags=["
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])
 api_router.include_router(agent_library_router, prefix="/agent-library", tags=["agent-library"])
 api_router.include_router(tools_router, prefix="/tools", tags=["tools"])
+api_router.include_router(user_tools_router, prefix="/user-tools", tags=["user-tools"])
 api_router.include_router(admin_router, prefix="/admin", tags=["admin"])
 api_router.include_router(cron_router, prefix="/cron", tags=["cron"])
 api_router.include_router(workflows_router, prefix="/workflows", tags=["workflows"])

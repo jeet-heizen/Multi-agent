@@ -10,7 +10,7 @@ from app.tools.builtin.web_tools import WebScrapeTool, WebSearchTool
 from app.tools.registry import ToolRegistry
 
 
-def build_tool_registry(*, allowed_tool_names: set[str] | None = None) -> ToolRegistry:
+def _builtin_tool_instances() -> list:
     base_registry = ToolRegistry(
         tools=[
             AgentsListTool(),
@@ -32,8 +32,15 @@ def build_tool_registry(*, allowed_tool_names: set[str] | None = None) -> ToolRe
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)
+    return [*base_registry.list_tools(), invoke]
 
-    tools = [*base_registry.list_tools(), invoke]
+
+def get_builtin_tool_names() -> set[str]:
+    return {t.name for t in _builtin_tool_instances()}
+
+
+def build_tool_registry(*, allowed_tool_names: set[str] | None = None) -> ToolRegistry:
+    tools = _builtin_tool_instances()
     if allowed_tool_names is None:
         return ToolRegistry(tools=tools)
     return ToolRegistry(tools=[t for t in tools if t.name in allowed_tool_names])

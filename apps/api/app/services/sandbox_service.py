@@ -46,7 +46,12 @@ def _ensure_sandbox_sync(user_id: str) -> str:
     return container.id  # type: ignore[no-any-return]
 
 
-def _exec_sync(user_id: str, command: str, timeout: int) -> dict[str, object]:
+def _exec_sync(
+    user_id: str,
+    command: str,
+    timeout: int,
+    env: list[str] | None = None,
+) -> dict[str, object]:
     """Run a command in the user's sandbox container."""
     client = _get_client()
     name = _container_name(user_id)
@@ -64,6 +69,7 @@ def _exec_sync(user_id: str, command: str, timeout: int) -> dict[str, object]:
         cmd=["bash", "-c", command],
         workdir="/workspace",
         demux=True,
+        environment=env,
     )
 
     exit_code: int = exec_result.exit_code
@@ -106,12 +112,17 @@ async def ensure_sandbox(user_id: str) -> str:
     return await anyio.to_thread.run_sync(lambda: _ensure_sandbox_sync(user_id))
 
 
-async def exec_in_sandbox(user_id: str, command: str, timeout: int | None = None) -> dict[str, object]:
+async def exec_in_sandbox(
+    user_id: str,
+    command: str,
+    timeout: int | None = None,
+    env: list[str] | None = None,
+) -> dict[str, object]:
     """Async wrapper: run command in sandbox with timeout."""
     t = timeout if timeout is not None else settings.SANDBOX_TIMEOUT
     try:
         return await asyncio.wait_for(
-            anyio.to_thread.run_sync(lambda: _exec_sync(user_id, command, t)),
+            anyio.to_thread.run_sync(lambda: _exec_sync(user_id, command, t, env=env)),
             timeout=t,
         )
     except asyncio.TimeoutError:
