@@ -55,6 +55,7 @@ model Secret {
 model Agent {
   id           String   @id @default(auto()) @map("_id") @db.ObjectId
   userId       String   @db.ObjectId
+  templateId   String?  @db.ObjectId
   name         String
   kind         String
   description  String?
@@ -65,10 +66,12 @@ model Agent {
   updatedAt    DateTime @updatedAt
 
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  template      AgentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
   conversations Conversation[]
   cronJobs      CronJob[]
 
   @@index([userId])
+  @@index([templateId])
 }
 
 model AgentTemplate {
@@ -84,6 +87,7 @@ model AgentTemplate {
   updatedAt             DateTime @updatedAt
 
   owner User? @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  agents Agent[]
 
   @@index([ownerUserId])
   @@index([visibility])
@@ -170,6 +174,8 @@ model Workflow {
   userId    String   @db.ObjectId
   name      String
   graph     Json
+  triggerType    String   @default("manual")
+  cronExpression String?
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

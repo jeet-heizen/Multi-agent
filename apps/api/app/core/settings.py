@@ -7,7 +7,9 @@ class Settings(BaseSettings):
     APP_NAME: str = "multi-agent-api"
     APP_SECRET_KEY: str
     DATABASE_URL: str
-    ACCESS_TOKEN_TTL_SECONDS: int = 60 * 30
+    # Access token: 30 days
+    ACCESS_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 30
+    # Refresh token: 30 days (can be adjusted separately if needed)
     REFRESH_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 30
     JWT_ALGORITHM: str = "HS256"
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]

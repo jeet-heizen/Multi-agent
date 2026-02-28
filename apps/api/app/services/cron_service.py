@@ -27,8 +27,17 @@ async def init_scheduler() -> None:
     jobs = await prisma.cronjob.find_many(where={"enabled": True})
     for job in jobs:
         _add_job_to_scheduler(scheduler, job)
+    workflows = await prisma.workflow.find_many(
+        where={"enabled": True, "triggerType": "cron"}  # type: ignore[arg-type]
+    )
+    for wf in workflows:
+        _add_workflow_job_to_scheduler(scheduler, wf)
     scheduler.start()
-    logger.info("Cron scheduler started with %d jobs", len(jobs))
+    logger.info(
+        "Cron scheduler started with %d cron jobs and %d workflow crons",
+        len(jobs),
+        len(workflows),
+    )
 
 
 async def shutdown_scheduler() -> None:
@@ -62,6 +71,31 @@ def _add_job_to_scheduler(scheduler: AsyncIOScheduler, job: object) -> None:
     )
 
 
+def _workflow_job_id(workflow_id: str) -> str:
+    return f"workflow:{workflow_id}"
+
+
+def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object) -> None:
+    expr = wf.cronExpression  # type: ignore[union-attr]
+    if not expr:
+        logger.warning("No cron expression for workflow %s", wf.id)  # type: ignore[union-attr]
+        return
+    try:
+        trigger = CronTrigger.from_crontab(expr)
+    except ValueError:
+        logger.warning(
+            "Invalid cron expression for workflow %s: %s", wf.id, expr  # type: ignore[union-attr]
+        )
+        return
+    scheduler.add_job(
+        _execute_workflow_cron,
+        trigger=trigger,
+        id=_workflow_job_id(wf.id),  # type: ignore[union-attr]
+        args=[wf.id],  # type: ignore[union-attr]
+        replace_existing=True,
+    )
+
+
 async def register_cron_job(job_id: str) -> None:
     scheduler = get_scheduler()
     job = await prisma.cronjob.find_unique(where={"id": job_id})
@@ -74,6 +108,22 @@ async def unregister_cron_job(job_id: str) -> None:
     scheduler = get_scheduler()
     try:
         scheduler.remove_job(job_id)
+    except Exception:
+        pass
+
+
+async def register_workflow_cron(workflow_id: str) -> None:
+    scheduler = get_scheduler()
+    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    if wf is None or not wf.enabled or wf.triggerType != "cron" or not wf.cronExpression:
+        return
+    _add_workflow_job_to_scheduler(scheduler, wf)
+
+
+async def unregister_workflow_cron(workflow_id: str) -> None:
+    scheduler = get_scheduler()
+    try:
+        scheduler.remove_job(_workflow_job_id(workflow_id))
     except Exception:
         pass
 
@@ -134,3 +184,19 @@ async def _execute_cron_job(cron_job_id: str) -> None:
         logger.info("Cron job %s completed", job.name)
     except Exception:
         logger.exception("Cron job %s failed", job.name)
+
+
+async def _execute_workflow_cron(workflow_id: str) -> None:
+    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    if wf is None or not wf.enabled or wf.triggerType != "cron":
+        return
+
+    logger.info("Executing workflow cron %s (%s)", wf.name, wf.id)
+
+    try:
+        from app.services.workflow_service import run_workflow
+
+        await run_workflow(user_id=wf.userId, workflow_id=workflow_id)  # type: ignore[arg-type]
+        logger.info("Workflow cron %s completed", wf.name)
+    except Exception:
+        logger.exception("Workflow cron %s failed", wf.name)

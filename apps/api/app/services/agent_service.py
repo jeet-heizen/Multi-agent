@@ -96,29 +96,46 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
 
 
 async def ensure_main_agent(*, user_id: str) -> Agent:
+    # Ensure there is a global template that defines the main agent defaults.
+    main_template = await prisma.agenttemplate.find_first(
+        where={"ownerUserId": None, "name": "Main agent (global)"}
+    )
+    if main_template is None:
+        main_template = await prisma.agenttemplate.create(
+            data={
+                "ownerUserId": None,
+                "name": "Main agent (global)",
+                "description": "Global defaults for the main agent used by all users.",
+                "systemPrompt": None,
+                "defaultEnabledToolNames": _default_main_tools(),
+                "defaultEnabledSkillNames": _default_main_skills(),
+                "visibility": "public",
+            }
+        )
+
     existing = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
     if existing is not None:
-        if len(existing.enabledToolNames) == 0 or len(existing.enabledSkillNames) == 0:
-            updated = await prisma.agent.update(
+        # If this main agent is not yet linked to the global template, link it.
+        if existing.templateId is None:
+            existing = await prisma.agent.update(
                 where={"id": existing.id},
-                data={
-                    "enabledToolNames": existing.enabledToolNames or _default_main_tools(),
-                    "enabledSkillNames": existing.enabledSkillNames or _default_main_skills(),
-                },
+                data={"templateId": main_template.id},
             )
-        else:
-            updated = existing
         await ensure_default_sub_agents(user_id=user_id)
-        return updated
+        return existing
 
+    # New main agents are created linked to the global template and keep
+    # their own tool/skill lists empty so they always reflect template
+    # configuration managed from the Admin section.
     created = await prisma.agent.create(
         data={
             "userId": user_id,
+            "templateId": main_template.id,
             "name": "Main agent",
             "kind": "main",
             "systemPrompt": None,
-            "enabledToolNames": _default_main_tools(),
-            "enabledSkillNames": _default_main_skills(),
+            "enabledToolNames": [],
+            "enabledSkillNames": [],
         }
     )
     await ensure_default_sub_agents(user_id=user_id)
@@ -128,6 +145,11 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
 async def list_agents(*, user_id: str) -> list[Agent]:
     agents = await prisma.agent.find_many(where={"userId": user_id}, order={"createdAt": "asc"})
     for a in agents:
+        # Agents linked to a template get their tooling from that template and
+        # do not need per-agent defaulting here.
+        if a.templateId:
+            continue
+
         if a.kind == "main":
             if not a.enabledToolNames:
                 await prisma.agent.update(where={"id": a.id}, data={"enabledToolNames": _default_main_tools()})

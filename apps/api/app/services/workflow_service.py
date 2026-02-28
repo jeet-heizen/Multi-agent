@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.db.client import prisma
+from app.services.cron_service import register_workflow_cron, unregister_workflow_cron, validate_cron_expression
 
 logger = logging.getLogger(__name__)
 
@@ -19,14 +20,34 @@ class WorkflowError(Exception):
 # CRUD
 # ---------------------------------------------------------------------------
 
-async def create_workflow(*, user_id: str, name: str, graph: dict[str, Any]) -> object:
-    return await prisma.workflow.create(
+async def create_workflow(
+    *,
+    user_id: str,
+    name: str,
+    graph: dict[str, Any],
+    trigger_type: str = "manual",
+    cron_expression: str | None = None,
+) -> object:
+    if trigger_type == "cron":
+        if not cron_expression:
+            raise WorkflowError("cronExpression is required when triggerType is 'cron'")
+        if not validate_cron_expression(cron_expression):
+            raise WorkflowError("Invalid cron expression")
+
+    wf = await prisma.workflow.create(
         data={
             "userId": user_id,
             "name": name,
             "graph": json.dumps(graph),
+            "triggerType": trigger_type,
+            "cronExpression": cron_expression,
         }
     )
+
+    if wf.triggerType == "cron" and wf.enabled:
+        await register_workflow_cron(wf.id)  # type: ignore[arg-type]
+
+    return wf
 
 
 async def list_workflows(*, user_id: str) -> list[object]:
@@ -56,13 +77,39 @@ async def update_workflow(*, user_id: str, workflow_id: str, data: dict[str, Any
     if "enabled" in data:
         update_data["enabled"] = data["enabled"]
 
-    return await prisma.workflow.update(where={"id": workflow_id}, data=update_data)
+    if "triggerType" in data:
+        update_data["triggerType"] = data["triggerType"]
+    if "cronExpression" in data:
+        update_data["cronExpression"] = data["cronExpression"]
+
+    # Validate cron settings if applicable
+    new_trigger_type = update_data.get("triggerType", wf.triggerType)
+    new_cron_expression = update_data.get("cronExpression", wf.cronExpression)
+    if new_trigger_type == "cron":
+        if not new_cron_expression:
+            raise WorkflowError("cronExpression is required when triggerType is 'cron'")
+        if not validate_cron_expression(str(new_cron_expression)):
+            raise WorkflowError("Invalid cron expression")
+
+    updated = await prisma.workflow.update(where={"id": workflow_id}, data=update_data)
+
+    # Manage scheduler registration
+    if updated.triggerType == "cron" and updated.enabled:
+        await register_workflow_cron(updated.id)  # type: ignore[arg-type]
+    else:
+        await unregister_workflow_cron(updated.id)  # type: ignore[arg-type]
+
+    return updated
 
 
 async def delete_workflow(*, user_id: str, workflow_id: str) -> None:
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
         raise WorkflowError("Workflow not found")
+
+    # Ensure any scheduled cron is removed
+    await unregister_workflow_cron(workflow_id)
+
     await prisma.workflow.delete(where={"id": workflow_id})
 
 
@@ -83,7 +130,22 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
         raise WorkflowError("Workflow not found")
 
     graph = _parse_graph(wf.graph)
-    execution_order = _topological_sort(graph)
+    nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in graph.get("nodes", [])}
+    edges: list[dict[str, Any]] = graph.get("edges", [])
+
+    outgoing: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for e in edges:
+        outgoing[e["source"]].append(e)
+
+    # Find start node
+    start_node_id: str | None = None
+    for nid, node in nodes_by_id.items():
+        if node.get("type") == "start":
+            start_node_id = nid
+            break
+    if start_node_id is None and nodes_by_id:
+        # Fallback: pick an arbitrary node
+        start_node_id = next(iter(nodes_by_id.keys()))
 
     run = await prisma.workflowrun.create(
         data={
@@ -94,7 +156,16 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
 
     try:
         node_outputs: dict[str, Any] = {}
-        for node in execution_order:
+        current_id = start_node_id
+        steps = 0
+        max_steps = max(len(nodes_by_id) * 2, 10)
+
+        while current_id is not None and steps < max_steps:
+            steps += 1
+            node = nodes_by_id.get(current_id)
+            if node is None:
+                break
+
             node_type = node.get("type", "")
             node_id = node.get("id", "")
 
@@ -103,14 +174,57 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
             elif node_type == "end":
                 node_outputs[node_id] = {"status": "completed"}
             elif node_type == "agent_call":
-                result = await _execute_agent_node(user_id=user_id, node=node, previous_outputs=node_outputs)
+                result = await _execute_agent_node(
+                    user_id=user_id, node=node, previous_outputs=node_outputs
+                )
                 node_outputs[node_id] = result
             elif node_type == "tool_call":
-                result = await _execute_tool_node(user_id=user_id, node=node, previous_outputs=node_outputs)
+                result = await _execute_tool_node(
+                    user_id=user_id, node=node, previous_outputs=node_outputs
+                )
                 node_outputs[node_id] = result
             elif node_type == "condition":
-                # Conditions are evaluated for routing but we continue linearly
-                node_outputs[node_id] = {"status": "evaluated"}
+                # Evaluate condition to decide branch
+                data = node.get("data", {}) or {}
+                condition_expr = data.get("condition") or ""
+
+                cond_result = False
+                if condition_expr:
+                    try:
+                        # Very simple heuristic: check if expression string is contained
+                        # in the JSON representation of previous outputs.
+                        cond_result = condition_expr in json.dumps(node_outputs)
+                    except Exception:
+                        cond_result = False
+
+                outs = outgoing.get(node_id, [])
+                preferred_handle = "true" if cond_result else "false"
+                next_edge = None
+                for e in outs:
+                    if e.get("sourceHandle") == preferred_handle:
+                        next_edge = e
+                        break
+                if next_edge is None and outs:
+                    next_edge = outs[0]
+
+                node_outputs[node_id] = {
+                    "status": "evaluated",
+                    "condition": condition_expr,
+                    "result": cond_result,
+                }
+
+                current_id = next_edge.get("target") if next_edge else None
+                continue
+
+            outs = outgoing.get(node_id, [])
+            next_id: str | None = None
+            for e in outs:
+                tgt = e.get("target")
+                if isinstance(tgt, str):
+                    next_id = tgt
+                    break
+
+            current_id = next_id
 
         run = await prisma.workflowrun.update(
             where={"id": run.id},
@@ -142,34 +256,10 @@ def _parse_graph(raw: Any) -> dict[str, Any]:
     raise WorkflowError("Invalid workflow graph format")
 
 
-def _topological_sort(graph: dict[str, Any]) -> list[dict[str, Any]]:
+def _topological_sort(graph: dict[str, Any]) -> list[dict[str, Any]]:  # Deprecated
+    """Kept for backward compatibility; no longer used."""
     nodes = {n["id"]: n for n in graph.get("nodes", [])}
-    edges = graph.get("edges", [])
-
-    adj: dict[str, list[str]] = defaultdict(list)
-    in_degree: dict[str, int] = {nid: 0 for nid in nodes}
-
-    for edge in edges:
-        src = edge["source"]
-        tgt = edge["target"]
-        adj[src].append(tgt)
-        in_degree[tgt] = in_degree.get(tgt, 0) + 1
-
-    queue: deque[str] = deque()
-    for nid, deg in in_degree.items():
-        if deg == 0:
-            queue.append(nid)
-
-    ordered: list[dict[str, Any]] = []
-    while queue:
-        nid = queue.popleft()
-        ordered.append(nodes[nid])
-        for neighbor in adj[nid]:
-            in_degree[neighbor] -= 1
-            if in_degree[neighbor] == 0:
-                queue.append(neighbor)
-
-    return ordered
+    return list(nodes.values())
 
 
 async def _execute_agent_node(
@@ -178,6 +268,15 @@ async def _execute_agent_node(
     data = node.get("data", {})
     agent_id = data.get("agentId")
     prompt = data.get("prompt", "Execute the assigned task.")
+
+    # Inject context from previous nodes in a lightweight way
+    if previous_outputs:
+        try:
+            context_snippet = json.dumps(previous_outputs)
+            prompt = f"{prompt}\n\n[Context from previous steps]\n{context_snippet}"
+        except Exception:
+            # If serialization fails, fall back to original prompt
+            pass
 
     if not agent_id:
         return {"error": "No agentId specified on agent_call node"}
@@ -240,11 +339,30 @@ async def _execute_tool_node(
 
         registry = build_tool_registry()
         ctx = ToolContext(user_id=user_id, agent_id=None, conversation_id=None)
-        args = data.get("args", {})
+
+        raw_args = data.get("args", {})
+
+        # Simple templating: replace {{nodeId.output}} with previous node outputs
+        def _render(value: Any) -> Any:
+            if isinstance(value, str):
+                rendered = value
+                for nid, out in previous_outputs.items():
+                    placeholder = f"{{{{{nid}.output}}}}"
+                    if placeholder in rendered:
+                        rendered = rendered.replace(placeholder, json.dumps(out))
+                return rendered
+            if isinstance(value, dict):
+                return {k: _render(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [_render(v) for v in value]
+            return value
+
+        rendered_args = _render(raw_args)
+
         result = await registry.invoke(
             name=tool_name,
             ctx=ctx,
-            arguments_json=json.dumps(args) if args else "{}",
+            arguments_json=json.dumps(rendered_args) if rendered_args else "{}",
         )
         return {"output": result}
     except Exception as exc:

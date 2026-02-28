@@ -118,14 +118,18 @@ async def add_template_to_workspace(*, user_id: str, template_id: str) -> Agent:
     if template.visibility != "public" and template.ownerUserId != user_id:
         raise AgentLibraryError("Template not accessible")
 
+    # Agents created from a template track that template via templateId.
+    # Their tool/skill lists are left empty so they always reflect the
+    # current defaults configured on the template.
     agent = await prisma.agent.create(
         data={
             "userId": user_id,
+            "templateId": template_id,
             "name": template.name,
             "kind": "sub",
             "systemPrompt": template.systemPrompt,
-            "enabledToolNames": template.defaultEnabledToolNames,
-            "enabledSkillNames": template.defaultEnabledSkillNames,
+            "enabledToolNames": [],
+            "enabledSkillNames": [],
         }
     )
     return agent

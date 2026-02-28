@@ -38,6 +38,7 @@ class AgentUpdateRequest(BaseModel):
 
 class AgentPublic(BaseModel):
     id: str
+    templateId: str | None = None
     name: str
     kind: AgentKind
     systemPrompt: str | None

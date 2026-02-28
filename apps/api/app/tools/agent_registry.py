@@ -10,7 +10,7 @@ from app.tools.types import ToolContext
 
 
 async def build_registry_for_agent(*, agent: Agent, ctx: ToolContext) -> ToolRegistry:
-    tooling = get_agent_tooling(agent)
+    tooling = await get_agent_tooling(agent)
     base = build_tool_registry(allowed_tool_names=tooling.enabled_tool_names)
     skill_tools = await build_skill_proxy_tools(
         user_id=ctx.user_id,

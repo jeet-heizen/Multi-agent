@@ -3,7 +3,9 @@ from prisma.models import User
 
 from app.api.deps import get_current_user
 from app.schemas.agents import AgentCreateRequest, AgentPublic, AgentUpdateRequest, coerce_agent_kind
+from app.services.agent_library.service import get_template
 from app.services.agent_service import AgentError, create_agent, delete_agent, ensure_main_agent, list_agents, update_agent
+from app.services.agent_tooling_service import get_agent_tooling
 
 router = APIRouter()
 
@@ -12,20 +14,33 @@ router = APIRouter()
 async def get_agents(current_user: User = Depends(get_current_user)) -> list[AgentPublic]:
     await ensure_main_agent(user_id=current_user.id)
     agents = await list_agents(user_id=current_user.id)
-    return [
-        AgentPublic(
-            id=a.id,
-            name=a.name,
-            kind=coerce_agent_kind(a.kind),
-            systemPrompt=a.systemPrompt,
-            description=a.description,
-            enabledToolNames=a.enabledToolNames,
-            enabledSkillNames=a.enabledSkillNames,
-            createdAt=a.createdAt,
-            updatedAt=a.updatedAt,
+    result: list[AgentPublic] = []
+    for a in agents:
+        # If the agent is linked to a template, surface the template's current
+        # default tool/skill configuration so that the UI reflects admin changes.
+        if a.templateId:
+            template = await get_template(template_id=a.templateId)
+            enabled_tools = template.defaultEnabledToolNames if template else a.enabledToolNames
+            enabled_skills = template.defaultEnabledSkillNames if template else a.enabledSkillNames
+        else:
+            enabled_tools = a.enabledToolNames
+            enabled_skills = a.enabledSkillNames
+
+        result.append(
+            AgentPublic(
+                id=a.id,
+                templateId=a.templateId,
+                name=a.name,
+                kind=coerce_agent_kind(a.kind),
+                systemPrompt=a.systemPrompt,
+                description=a.description,
+                enabledToolNames=enabled_tools,
+                enabledSkillNames=enabled_skills,
+                createdAt=a.createdAt,
+                updatedAt=a.updatedAt,
+            )
         )
-        for a in agents
-    ]
+    return result
 
 
 @router.post("", response_model=AgentPublic, status_code=status.HTTP_201_CREATED)
@@ -46,6 +61,7 @@ async def post_agent(
 
     return AgentPublic(
         id=agent.id,
+        templateId=agent.templateId,
         name=agent.name,
         kind=coerce_agent_kind(agent.kind),
         systemPrompt=agent.systemPrompt,
@@ -77,6 +93,7 @@ async def patch_agent(
 
     return AgentPublic(
         id=agent.id,
+        templateId=agent.templateId,
         name=agent.name,
         kind=coerce_agent_kind(agent.kind),
         systemPrompt=agent.systemPrompt,

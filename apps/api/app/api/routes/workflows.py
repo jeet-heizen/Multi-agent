@@ -40,6 +40,8 @@ def _to_public(wf: object) -> WorkflowPublic:
         name=wf.name,  # type: ignore[union-attr]
         graph=_parse_graph_field(wf.graph),  # type: ignore[union-attr]
         enabled=wf.enabled,  # type: ignore[union-attr]
+        triggerType=wf.triggerType,  # type: ignore[union-attr]
+        cronExpression=wf.cronExpression,  # type: ignore[union-attr]
         createdAt=wf.createdAt,  # type: ignore[union-attr]
         updatedAt=wf.updatedAt,  # type: ignore[union-attr]
     )
@@ -77,6 +79,8 @@ async def post_workflow(
         user_id=current_user.id,
         name=payload.name,
         graph=payload.graph.model_dump(),
+        trigger_type=payload.triggerType,
+        cron_expression=payload.cronExpression,
     )
     return _to_public(wf)
 
@@ -105,6 +109,10 @@ async def put_workflow(
         data["graph"] = payload.graph.model_dump()
     if payload.enabled is not None:
         data["enabled"] = payload.enabled
+    if payload.triggerType is not None:
+        data["triggerType"] = payload.triggerType
+    if payload.cronExpression is not None:
+        data["cronExpression"] = payload.cronExpression
 
     try:
         wf = await update_workflow(user_id=current_user.id, workflow_id=workflow_id, data=data)
