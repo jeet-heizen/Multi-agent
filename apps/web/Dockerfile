@@ -10,7 +10,10 @@ COPY packages/api-client /app/packages/api-client
 
 RUN corepack enable && pnpm install --no-frozen-lockfile
 
-RUN pnpm --filter web build
+# Run Next.js build from package dir so path alias @/* resolves to ./src/*
+WORKDIR /app/apps/web
+RUN pnpm exec next build
+WORKDIR /app
 
 EXPOSE 3000
 
