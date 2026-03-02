@@ -22,8 +22,26 @@ model User {
   configEntries UserConfig[]
   agentTemplates AgentTemplate[]
   cronJobs      CronJob[]
-  workflows     Workflow[]
-  userTools     UserTool[]
+  workflows        Workflow[]
+  userTools        UserTool[]
+  dataStores       DataStore[]
+  workflowTemplates WorkflowTemplate[]
+}
+
+model DataStore {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  namespace String  @default("default")
+  key       String
+  value     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, namespace, key])
+  @@index([userId])
+  @@index([userId, namespace])
 }
 
 model UserTool {
@@ -206,6 +224,21 @@ model Workflow {
   runs WorkflowRun[]
 
   @@index([userId])
+}
+
+model WorkflowTemplate {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  description  String
+  category     String
+  graph        Json
+  ownerUserId  String?  @db.ObjectId
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  owner User?  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
 }
 
 model WorkflowRun {

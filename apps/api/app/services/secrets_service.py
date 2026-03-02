@@ -6,7 +6,7 @@ from prisma.models import Secret
 
 from app.core.settings import settings
 from app.db.client import prisma
-from app.utils.crypto import derive_aes256_key, encrypt_str
+from app.utils.crypto import decrypt_str, derive_aes256_key, encrypt_str
 
 
 class SecretError(Exception):
@@ -43,4 +43,13 @@ async def list_secrets(*, user_id: str) -> list[Secret]:
 async def has_secret(*, user_id: str, key: str) -> bool:
     existing = await prisma.secret.find_first(where={"userId": user_id, "key": key})
     return existing is not None
+
+
+async def get_secret(*, user_id: str, key: str) -> str | None:
+    """Return decrypted secret value for server-side use (e.g. SMTP). Returns None if not found."""
+    existing = await prisma.secret.find_first(where={"userId": user_id, "key": key})
+    if existing is None:
+        return None
+    aes_key = derive_aes256_key(settings.APP_SECRET_KEY)
+    return decrypt_str(key=aes_key, packed_b64=existing.encryptedValue)
 

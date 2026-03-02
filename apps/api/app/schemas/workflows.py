@@ -69,6 +69,17 @@ class WorkflowRunPublic(BaseModel):
     finishedAt: datetime | None = None
 
 
+class WorkflowTemplatePublic(BaseModel):
+    id: str
+    name: str
+    description: str
+    category: str
+    graph: Any
+    ownerUserId: str | None = None
+    createdAt: datetime
+    updatedAt: datetime
+
+
 class CronJobPublic(BaseModel):
     id: str
     agentId: str

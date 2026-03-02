@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import cast
+
+import httpx
+from pydantic import BaseModel, Field
+
+from app.services.secrets_service import get_secret
+from app.tools.types import ToolContext
+
+
+class NotificationSendInput(BaseModel):
+    channel: str = Field(
+        pattern="^(slack|discord|webhook)$",
+        description="Target: slack, discord, or webhook.",
+    )
+    message: str = Field(min_length=1, max_length=4000, description="Message text to send.")
+    webhookUrl: str | None = Field(default=None, max_length=2000, description="Override webhook URL (else from secrets).")
+
+
+def _slack_payload(message: str) -> dict[str, object]:
+    return {"text": message}
+
+
+def _discord_payload(message: str) -> dict[str, object]:
+    return {"content": message[:2000]}
+
+
+@dataclass(frozen=True)
+class NotificationSendTool:
+    name: str = "notification_send"
+    description: str = (
+        "Send a notification to Slack, Discord, or a custom webhook. "
+        "For slack/discord use secrets SLACK_WEBHOOK_URL or DISCORD_WEBHOOK_URL, or pass webhookUrl."
+    )
+    input_model: type[BaseModel] = NotificationSendInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        p = cast(NotificationSendInput, payload)
+        url = p.webhookUrl
+        if not url and p.channel == "slack":
+            url = await get_secret(user_id=ctx.user_id, key="SLACK_WEBHOOK_URL")
+        if not url and p.channel == "discord":
+            url = await get_secret(user_id=ctx.user_id, key="DISCORD_WEBHOOK_URL")
+        if not url:
+            return {"sent": False, "error": f"Missing webhook URL for {p.channel}. Set secret or pass webhookUrl.", "channel": p.channel}
+
+        if p.channel == "slack":
+            body = _slack_payload(p.message)
+        elif p.channel == "discord":
+            body = _discord_payload(p.message)
+        else:
+            body = {"text": p.message}
+
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.post(url, json=body)
+                resp.raise_for_status()
+        except httpx.HTTPError as e:
+            return {"sent": False, "error": str(e), "channel": p.channel}
+        return {"sent": True, "channel": p.channel}

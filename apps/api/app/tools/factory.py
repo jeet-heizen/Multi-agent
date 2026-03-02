@@ -1,8 +1,17 @@
 from __future__ import annotations
 
 from app.tools.builtin.agents_tools import AgentsCreateTool, AgentsListTool, AgentsUpdateTool
+from app.tools.builtin.code_tools import CodeExecuteTool
 from app.tools.builtin.cron_tools import CronCreateTool, CronDeleteTool, CronListTool
+from app.tools.builtin.data_store_tools import DataStoreTool
+from app.tools.builtin.email_tools import EmailSendTool
+from app.tools.builtin.file_tools import FileReadTool, FileWriteTool
+from app.tools.builtin.http_tools import HttpRequestTool
+from app.tools.builtin.image_tools import ImageDescribeTool
+from app.tools.builtin.json_tools import JsonTransformTool
 from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, MemorySearchTool
+from app.tools.builtin.notification_tools import NotificationSendTool
+from app.tools.builtin.pdf_tools import PdfExtractTool
 from app.tools.builtin.secrets_tools import SecretsHasTool
 from app.tools.builtin.shell_tools import ShellExecTool
 from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
@@ -29,6 +38,16 @@ def _builtin_tool_instances() -> list:
             CronCreateTool(),
             CronListTool(),
             CronDeleteTool(),
+            HttpRequestTool(),
+            FileReadTool(),
+            FileWriteTool(),
+            JsonTransformTool(),
+            EmailSendTool(),
+            NotificationSendTool(),
+            CodeExecuteTool(),
+            PdfExtractTool(),
+            ImageDescribeTool(),
+            DataStoreTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

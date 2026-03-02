@@ -11,6 +11,7 @@ from app.api.routes.me import router as me_router
 from app.api.routes.skills import router as skills_router
 from app.api.routes.tools import router as tools_router
 from app.api.routes.user_tools import router as user_tools_router
+from app.api.routes.workflow_library import router as workflow_library_router
 from app.api.routes.workflows import router as workflows_router
 
 api_router = APIRouter()
@@ -22,6 +23,7 @@ api_router.include_router(agents_router, prefix="/agents", tags=["agents"])
 api_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])
 api_router.include_router(agent_library_router, prefix="/agent-library", tags=["agent-library"])
+api_router.include_router(workflow_library_router, prefix="/workflow-library", tags=["workflow-library"])
 api_router.include_router(tools_router, prefix="/tools", tags=["tools"])
 api_router.include_router(user_tools_router, prefix="/user-tools", tags=["user-tools"])
 api_router.include_router(admin_router, prefix="/admin", tags=["admin"])
