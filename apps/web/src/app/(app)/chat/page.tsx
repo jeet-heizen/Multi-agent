@@ -466,7 +466,7 @@ function ChatInner(): React.JSX.Element {
         </header>
 
         {/* Messages (only this area scrolls) */}
-        <ScrollArea className="flex-1">
+        <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
             {messages.map((m) => (
               <div
@@ -508,7 +508,7 @@ function ChatInner(): React.JSX.Element {
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
             <div ref={messagesEndRef} />
           </div>
-        </ScrollArea>
+        </div>
 
         {/* Input */}
         <div className="border-t border-border p-4">
