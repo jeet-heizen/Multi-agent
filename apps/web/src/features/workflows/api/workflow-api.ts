@@ -10,6 +10,7 @@ export type WorkflowNode = {
     toolName?: string;
     prompt?: string;
     condition?: string;
+    args?: Record<string, unknown>;
   };
 };
 
@@ -89,6 +90,8 @@ export async function listWorkflowRuns(id: string): Promise<WorkflowRunPublic[]>
 export type ToolPublic = {
   name: string;
   description: string;
+  // JSON Schema for this tool's input model
+  parameters_schema?: unknown;
 };
 
 export async function listTools(): Promise<ToolPublic[]> {

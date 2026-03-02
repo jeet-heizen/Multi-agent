@@ -1,16 +1,13 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Plus, Send, ChevronDown, Mic } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
-import { Textarea } from "@/components/ui/textarea";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -49,39 +46,41 @@ function ActivityLog({ items }: { items: ActivityItem[] }) {
   }, [items]);
 
   return (
-    <div className="my-2 rounded-md border border-border/60 bg-muted/30 text-xs">
+    <div className="my-2 rounded-lg border border-border/60 bg-muted/40 text-xs">
       <button
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-muted-foreground hover:text-foreground"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-muted-foreground hover:text-foreground"
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className={`inline-block transition-transform ${expanded ? "rotate-90" : ""}`}>&#9654;</span>
-        <span>{summary}</span>
+        <ChevronDown className={`size-3 transition-transform ${expanded ? "" : "-rotate-90"}`} />
+        <span className="font-mono text-primary">{summary}</span>
       </button>
       {expanded && (
-        <div className="border-t border-border/40 px-3 py-2 space-y-1">
+        <div className="border-t border-border/40 px-3 py-2 space-y-1.5">
           {items.map((item, i) => (
             <div key={i} className="flex items-center gap-2 text-muted-foreground">
               {item.kind === "tool_start" && (
                 <>
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-yellow-500" />
-                  <span>Calling <span className="font-mono text-foreground">{item.tool}</span></span>
+                  <span className="inline-block size-2 rounded-full bg-yellow-500" />
+                  <span className="font-mono text-foreground">{item.tool}</span>
+                  <span className="text-muted-foreground">running...</span>
                 </>
               )}
               {item.kind === "tool_end" && (
                 <>
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-green-500" />
-                  <span><span className="font-mono text-foreground">{item.tool}</span> completed</span>
+                  <span className="inline-block size-2 rounded-full bg-green-500" />
+                  <span className="font-mono text-foreground">{item.tool}</span>
+                  <span className="text-muted-foreground">completed</span>
                 </>
               )}
               {item.kind === "delegate_start" && (
                 <>
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-blue-500" />
-                  <span>Delegating to <span className="font-semibold text-foreground">{item.agent}</span>: {item.task.slice(0, 120)}{item.task.length > 120 ? "…" : ""}</span>
+                  <span className="inline-block size-2 rounded-full bg-blue-500" />
+                  <span>Delegating to <span className="font-semibold text-foreground">{item.agent}</span></span>
                 </>
               )}
               {item.kind === "delegate_end" && (
                 <>
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-green-500" />
+                  <span className="inline-block size-2 rounded-full bg-green-500" />
                   <span><span className="font-semibold text-foreground">{item.agent}</span> finished</span>
                 </>
               )}
@@ -124,10 +123,31 @@ function pickDefaultAgent(agents: AgentPublic[]): AgentPublic | null {
   return main ?? agents[0] ?? null;
 }
 
+function groupConversationsByDate(conversations: ConversationPublic[]) {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  const groups: { label: string; items: ConversationPublic[] }[] = [
+    { label: "TODAY", items: [] },
+    { label: "YESTERDAY", items: [] },
+    { label: "OLDER", items: [] },
+  ];
+
+  for (const c of conversations) {
+    const d = new Date(c.createdAt ?? 0);
+    if (d.toDateString() === today.toDateString()) groups[0].items.push(c);
+    else if (d.toDateString() === yesterday.toDateString()) groups[1].items.push(c);
+    else groups[2].items.push(c);
+  }
+
+  return groups.filter((g) => g.items.length > 0);
+}
+
 function ChatInner(): React.JSX.Element {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state, logout } = useAuth();
+  const { state } = useAuth();
 
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
   const [conversations, setConversations] = React.useState<ConversationPublic[]>([]);
@@ -138,12 +158,13 @@ function ChatInner(): React.JSX.Element {
   const [isRunning, setIsRunning] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [activitiesMap, setActivitiesMap] = React.useState<Record<string, ActivityItem[]>>({});
-
   const [newAgentName, setNewAgentName] = React.useState("");
+  const messagesEndRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
-    if (state.status === "unauthenticated") router.replace("/login");
-  }, [router, state.status]);
+  const selectedAgent = React.useMemo(
+    () => agents.find((a) => a.id === selectedAgentId) ?? null,
+    [agents, selectedAgentId],
+  );
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
@@ -193,10 +214,19 @@ function ChatInner(): React.JSX.Element {
     load().catch((e) => setError(e instanceof Error ? e.message : "Failed to load"));
   }, [router, searchParams, state.status]);
 
+  React.useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
   const visibleConversations = React.useMemo(() => {
     if (!selectedAgentId) return [];
     return conversations.filter((c) => c.agentId === selectedAgentId);
   }, [conversations, selectedAgentId]);
+
+  const groupedConversations = React.useMemo(
+    () => groupConversationsByDate(visibleConversations),
+    [visibleConversations],
+  );
 
   async function onSelectConversation(conversationId: string) {
     setSelectedConversationId(conversationId);
@@ -276,7 +306,6 @@ function ChatInner(): React.JSX.Element {
       const freshMessages = await listMessages(selectedConversationId);
       setMessages(freshMessages);
 
-      // Build activities from persisted metadata, merge with any prior entries
       const persisted = buildActivitiesMap(freshMessages);
       setActivitiesMap((prev) => {
         const { [tempId]: _, ...rest } = prev;
@@ -323,16 +352,55 @@ function ChatInner(): React.JSX.Element {
     }
   }
 
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void onSend();
+    }
+  }
+
   return (
-    <div className="grid min-h-screen grid-cols-[280px_1fr]">
-      <aside className="border-r bg-card">
-        <div className="flex items-center justify-between p-4">
-          <div className="text-sm font-medium">Agents</div>
+    <div className="flex h-full">
+      {/* Conversation sidebar */}
+      <aside className="flex w-72 flex-col border-r border-border bg-card">
+        <div className="flex items-center justify-between border-b border-border p-4">
+          <h2 className="text-sm font-semibold">Playground</h2>
+          <Button
+            size="sm"
+            className="gap-1"
+            onClick={() => void onNewChat()}
+            disabled={!selectedAgentId}
+          >
+            <Plus className="size-4" />
+            New Chat
+          </Button>
+        </div>
+
+        {/* Agent pills */}
+        <div className="flex flex-wrap gap-1.5 border-b border-border p-3">
+          {agents.map((a) => (
+            <button
+              key={a.id}
+              className={[
+                "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                selectedAgentId === a.id
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+              ].join(" ")}
+              onClick={() => {
+                setSelectedAgentId(a.id);
+                const first = conversations.find((c) => c.agentId === a.id) ?? null;
+                if (first) void onSelectConversation(first.id);
+              }}
+            >
+              {a.name}
+            </button>
+          ))}
           <Dialog>
             <DialogTrigger asChild>
-              <Button size="sm" variant="secondary">
-                New
-              </Button>
+              <button className="rounded-full border border-dashed border-border px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary">
+                + Agent
+              </button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
@@ -349,149 +417,131 @@ function ChatInner(): React.JSX.Element {
             </DialogContent>
           </Dialog>
         </div>
-        <Separator />
-        <ScrollArea className="h-[calc(100vh-57px)]">
+
+        {/* Conversation list */}
+        <ScrollArea className="flex-1">
           <div className="p-2">
-            {agents.map((a) => (
-              <button
-                key={a.id}
-                className={[
-                  "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm",
-                  selectedAgentId === a.id ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-                ].join(" ")}
-                onClick={() => {
-                  setSelectedAgentId(a.id);
-                  const first = conversations.find((c) => c.agentId === a.id) ?? null;
-                  if (first) void onSelectConversation(first.id);
-                }}
-              >
-                <span className="truncate">{a.name}</span>
-                <span className="text-xs text-muted-foreground">{a.kind}</span>
-              </button>
+            {groupedConversations.map((group) => (
+              <div key={group.label} className="mb-3">
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {group.label}
+                </div>
+                {group.items.map((c) => (
+                  <button
+                    key={c.id}
+                    className={[
+                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                      selectedConversationId === c.id
+                        ? "bg-accent text-accent-foreground"
+                        : "text-foreground/80 hover:bg-accent/50",
+                    ].join(" ")}
+                    onClick={() => void onSelectConversation(c.id)}
+                  >
+                    <span className="truncate">{c.title ?? "Untitled"}</span>
+                  </button>
+                ))}
+              </div>
             ))}
           </div>
         </ScrollArea>
       </aside>
 
-      <main className="flex min-h-screen flex-col">
-        <header className="flex items-center justify-between border-b p-4">
-          <div className="text-sm text-muted-foreground">
-            {state.status === "authenticated" ? state.user.email : ""}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/workflows">Workflows</Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/library">Library</Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/agents">Agent settings</Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/skills">Skills</Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/settings">Settings</Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/admin">Admin</Link>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void logout().then(() => router.replace("/login"));
-              }}
-            >
-              Logout
-            </Button>
+      {/* Chat area */}
+      <section className="flex flex-1 flex-col">
+        {/* Header */}
+        <header className="flex items-center justify-between border-b border-border px-6 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/20">
+              <span className="text-sm font-semibold text-primary">
+                {selectedAgent?.name?.[0]?.toUpperCase() ?? "A"}
+              </span>
+            </div>
+            <div>
+              <div className="text-sm font-semibold">{selectedAgent?.name ?? "Select an agent"}</div>
+              <div className="text-xs text-muted-foreground">
+                {selectedAgent ? `${selectedAgent.kind} agent` : ""}
+              </div>
+            </div>
           </div>
         </header>
 
-        <div className="grid flex-1 grid-cols-[260px_1fr]">
-          <section className="border-r bg-card">
-            <div className="flex items-center justify-between p-4">
-              <div className="text-sm font-medium">Conversations</div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!selectedAgentId}
-                onClick={() => void onNewChat()}
+        {/* Messages */}
+        <ScrollArea className="flex-1">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={[
+                  "flex",
+                  m.role === "user" ? "justify-end" : "justify-start",
+                ].join(" ")}
               >
-                New Chat
-              </Button>
-            </div>
-            <Separator />
-            <ScrollArea className="h-[calc(100vh-113px)]">
-              <div className="p-2">
-                {visibleConversations.map((c) => (
-                  <button
-                    key={c.id}
-                    className={[
-                      "w-full rounded-md px-3 py-2 text-left text-sm",
-                      selectedConversationId === c.id
-                        ? "bg-accent text-accent-foreground"
-                        : "hover:bg-accent/50",
-                    ].join(" ")}
-                    onClick={() => void onSelectConversation(c.id)}
-                  >
-                    <div className="truncate">{c.title ?? "Untitled"}</div>
-                  </button>
-                ))}
-              </div>
-            </ScrollArea>
-          </section>
-
-          <section className="flex flex-col">
-            <ScrollArea className="flex-1">
-              <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4">
-                {messages.map((m) => (
-                  <Card
-                    key={m.id}
-                    className={[
-                      "p-3 text-sm",
-                      m.role === "user" ? "border-primary/30" : "border-border",
-                    ].join(" ")}
-                  >
-                    <div className="mb-1 text-xs text-muted-foreground">{m.role}</div>
-                    {m.role === "assistant" && activitiesMap[m.id] && activitiesMap[m.id].length > 0 && (
-                      <ActivityLog items={activitiesMap[m.id]} />
-                    )}
-                    {m.role === "assistant" ? (
-                      <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-                          {m.content}
-                        </ReactMarkdown>
-                      </div>
-                    ) : (
-                      <div className="whitespace-pre-wrap">{m.content}</div>
-                    )}
-                  </Card>
-                ))}
-                {error ? <p className="text-sm text-destructive">{error}</p> : null}
-              </div>
-            </ScrollArea>
-
-            <div className="border-t p-4">
-              <div className="mx-auto grid w-full max-w-3xl gap-2">
-                <Textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Message…"
-                  rows={3}
-                  disabled={isRunning || !selectedConversationId}
-                />
-                <div className="flex justify-end">
-                  <Button onClick={() => void onSend()} disabled={isRunning || !draft.trim()}>
-                    {isRunning ? "Running…" : "Send"}
-                  </Button>
+                <div
+                  className={[
+                    "max-w-[85%] rounded-2xl px-4 py-3 text-sm",
+                    m.role === "user"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-card border border-border",
+                  ].join(" ")}
+                >
+                  {m.role === "assistant" && activitiesMap[m.id] && activitiesMap[m.id].length > 0 && (
+                    <ActivityLog items={activitiesMap[m.id]} />
+                  )}
+                  {m.role === "assistant" ? (
+                    <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+                        {m.content}
+                      </ReactMarkdown>
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap">{m.content}</div>
+                  )}
+                  <div className={[
+                    "mt-1 text-[10px]",
+                    m.role === "user" ? "text-primary-foreground/60" : "text-muted-foreground",
+                  ].join(" ")}>
+                    {m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}
+                  </div>
                 </div>
               </div>
+            ))}
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            <div ref={messagesEndRef} />
+          </div>
+        </ScrollArea>
+
+        {/* Input */}
+        <div className="border-t border-border p-4">
+          <div className="mx-auto flex w-full max-w-3xl items-center gap-2">
+            <div className="relative flex-1">
+              <Input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={`Send a message to ${selectedAgent?.name ?? "agent"}...`}
+                disabled={isRunning || !selectedConversationId}
+                className="h-12 rounded-xl bg-card pr-20"
+              />
+              <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                <button className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
+                  <Mic className="size-4" />
+                </button>
+                <Button
+                  size="icon"
+                  className="size-8 rounded-lg"
+                  onClick={() => void onSend()}
+                  disabled={isRunning || !draft.trim()}
+                >
+                  <Send className="size-4" />
+                </Button>
+              </div>
             </div>
-          </section>
+          </div>
+          <p className="mx-auto mt-2 max-w-3xl text-center text-[10px] text-muted-foreground">
+            AI can make mistakes. Please verify important information.
+          </p>
         </div>
-      </main>
+      </section>
     </div>
   );
 }
@@ -503,4 +553,3 @@ export default function ChatPage(): React.JSX.Element {
     </React.Suspense>
   );
 }
-

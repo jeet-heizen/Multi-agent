@@ -6,6 +6,20 @@ from app.tools.builtin.cron_tools import CronCreateTool, CronDeleteTool, CronLis
 from app.tools.builtin.data_store_tools import DataStoreTool
 from app.tools.builtin.email_tools import EmailSendTool
 from app.tools.builtin.file_tools import FileReadTool, FileWriteTool
+from app.tools.builtin.gcal_tools import (
+    GCalCreateEventTool,
+    GCalDeleteEventTool,
+    GCalGetEventTool,
+    GCalListEventsTool,
+    GCalUpdateEventTool,
+)
+from app.tools.builtin.gmail_tools import (
+    GmailGetEmailTool,
+    GmailListEmailsTool,
+    GmailSearchEmailsTool,
+    GmailSendEmailTool,
+    SendEmailFromAppTool,
+)
 from app.tools.builtin.http_tools import HttpRequestTool
 from app.tools.builtin.image_tools import ImageDescribeTool
 from app.tools.builtin.json_tools import JsonTransformTool
@@ -48,6 +62,16 @@ def _builtin_tool_instances() -> list:
             PdfExtractTool(),
             ImageDescribeTool(),
             DataStoreTool(),
+            GmailListEmailsTool(),
+            GmailGetEmailTool(),
+            GmailSendEmailTool(),
+            GmailSearchEmailsTool(),
+            SendEmailFromAppTool(),
+            GCalListEventsTool(),
+            GCalGetEventTool(),
+            GCalCreateEventTool(),
+            GCalUpdateEventTool(),
+            GCalDeleteEventTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

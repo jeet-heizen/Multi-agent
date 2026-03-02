@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     LANGSMITH_API_KEY: str | None = None
     LANGSMITH_PROJECT: str = "clawbot"
 
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/auth/google/callback"
+    FRONTEND_URL: str = "http://localhost:3000"
+    APP_GMAIL_SENDER: str = "jeetghoshmem@gmail.com"
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]
 

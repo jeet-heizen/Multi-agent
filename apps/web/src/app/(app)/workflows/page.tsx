@@ -35,6 +35,7 @@ import {
   updateWorkflow,
   deleteWorkflow,
   runWorkflow,
+  listWorkflowRuns,
   listTools,
   type WorkflowNode,
   type WorkflowPublic,
@@ -45,28 +46,39 @@ import {
 /* -------------------------------------------------------------------------- */
 /*  Custom Node Components                                                     */
 /* -------------------------------------------------------------------------- */
+type NodeStatus = "completed" | "failed" | "evaluated" | "unknown";
 
-function StartNode() {
+function statusRing(status?: NodeStatus) {
+  if (status === "completed") return "ring-2 ring-emerald-500";
+  if (status === "failed") return "ring-2 ring-red-500";
+  if (status === "evaluated") return "ring-2 ring-yellow-500";
+  return "";
+}
+
+function StartNode({ data }: { data: { label?: string; status?: NodeStatus } }) {
+  const ring = statusRing(data.status);
   return (
-    <div className="rounded-lg border-2 border-green-500 bg-green-500/10 px-6 py-3 text-sm font-semibold text-green-400">
+    <div className={`rounded-lg border-2 border-green-500 bg-green-500/10 px-6 py-3 text-sm font-semibold text-green-400 ${ring}`}>
       Start
       <Handle type="source" position={Position.Bottom} className="!bg-green-500!" />
     </div>
   );
 }
 
-function EndNode() {
+function EndNode({ data }: { data: { label?: string; status?: NodeStatus } }) {
+  const ring = statusRing(data.status);
   return (
-    <div className="rounded-lg border-2 border-red-500 bg-red-500/10 px-6 py-3 text-sm font-semibold text-red-400">
+    <div className={`rounded-lg border-2 border-red-500 bg-red-500/10 px-6 py-3 text-sm font-semibold text-red-400 ${ring}`}>
       <Handle type="target" position={Position.Top} className="!bg-red-500!" />
       End
     </div>
   );
 }
 
-function AgentCallNode({ data }: { data: { label: string } }) {
+function AgentCallNode({ data }: { data: { label: string; status?: NodeStatus } }) {
+  const ring = statusRing(data.status);
   return (
-    <div className="min-w-[140px] rounded-lg border-2 border-blue-500 bg-blue-500/10 px-4 py-3 text-sm">
+    <div className={`min-w-[140px] rounded-lg border-2 border-blue-500 bg-blue-500/10 px-4 py-3 text-sm ${ring}`}>
       <Handle type="target" position={Position.Top} className="!bg-blue-500!" />
       <div className="font-semibold text-blue-400">Agent Call</div>
       <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Select agent..."}</div>
@@ -75,9 +87,10 @@ function AgentCallNode({ data }: { data: { label: string } }) {
   );
 }
 
-function ToolCallNode({ data }: { data: { label: string } }) {
+function ToolCallNode({ data }: { data: { label: string; status?: NodeStatus } }) {
+  const ring = statusRing(data.status);
   return (
-    <div className="min-w-[140px] rounded-lg border-2 border-purple-500 bg-purple-500/10 px-4 py-3 text-sm">
+    <div className={`min-w-[140px] rounded-lg border-2 border-purple-500 bg-purple-500/10 px-4 py-3 text-sm ${ring}`}>
       <Handle type="target" position={Position.Top} className="!bg-purple-500!" />
       <div className="font-semibold text-purple-400">Tool Call</div>
       <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Select tool..."}</div>
@@ -86,9 +99,10 @@ function ToolCallNode({ data }: { data: { label: string } }) {
   );
 }
 
-function ConditionNode({ data }: { data: { label: string } }) {
+function ConditionNode({ data }: { data: { label: string; status?: NodeStatus } }) {
+  const ring = statusRing(data.status);
   return (
-    <div className="min-w-[140px] rounded-lg border-2 border-yellow-500 bg-yellow-500/10 px-4 py-3 text-sm rotate-0">
+    <div className={`min-w-[140px] rounded-lg border-2 border-yellow-500 bg-yellow-500/10 px-4 py-3 text-sm rotate-0 ${ring}`}>
       <Handle type="target" position={Position.Top} className="!bg-yellow-500!" />
       <div className="font-semibold text-yellow-400">Condition</div>
       <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Set condition..."}</div>
@@ -139,11 +153,20 @@ export default function WorkflowsPage() {
   const [running, setRunning] = React.useState(false);
   const [lastRun, setLastRun] = React.useState<WorkflowRunPublic | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [validationErrors, setValidationErrors] = React.useState<string[]>([]);
+  const [runs, setRuns] = React.useState<WorkflowRunPublic[]>([]);
 
   const selectedNode = React.useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
     [nodes, selectedNodeId],
   );
+
+  const selectedTool = React.useMemo(() => {
+    if (!selectedNode || selectedNode.type !== "tool_call") return null;
+    const toolName = (selectedNode.data as Record<string, unknown>).toolName as string | undefined;
+    if (!toolName) return null;
+    return tools.find((t) => t.name === toolName) ?? null;
+  }, [selectedNode, tools]);
 
   // Auth redirect
   React.useEffect(() => {
@@ -172,6 +195,7 @@ export default function WorkflowsPage() {
         setEdges(DEFAULT_EDGES);
         setSelectedNodeId(null);
         setLastRun(null);
+        setRuns([]);
         return;
       }
       setSelectedWorkflowId(wf.id);
@@ -179,8 +203,29 @@ export default function WorkflowsPage() {
       setTriggerType((wf.triggerType as "manual" | "cron") ?? "manual");
       setCronExpression(wf.cronExpression ?? "");
       const g = wf.graph;
+
+      // If all nodes are at (0,0), apply a simple vertical auto-layout so
+      // starter templates don't stack on top of each other.
+      const rawNodes = g.nodes;
+      const needsLayout =
+        rawNodes.length > 0 &&
+        rawNodes.every(
+          (n) =>
+            n.position &&
+            typeof n.position.x === "number" &&
+            typeof n.position.y === "number" &&
+            n.position.x === 0 &&
+            n.position.y === 0,
+        );
+      const laidOutNodes = needsLayout
+        ? rawNodes.map((n, idx) => ({
+            ...n,
+            position: { x: 250, y: 80 + idx * 120 },
+          }))
+        : rawNodes;
+
       setNodes(
-        g.nodes.map((n) => ({
+        laidOutNodes.map((n) => ({
           id: n.id,
           type: n.type,
           position: n.position,
@@ -193,17 +238,40 @@ export default function WorkflowsPage() {
           source: e.source,
           target: e.target,
           sourceHandle: e.sourceHandle ?? undefined,
-          label: e.label ?? undefined,
+          label:
+            e.label ??
+            (e.sourceHandle === "true"
+              ? "True"
+              : e.sourceHandle === "false"
+                ? "False"
+                : undefined),
         })),
       );
       setSelectedNodeId(null);
       setLastRun(null);
+      setValidationErrors([]);
+      void (async () => {
+        try {
+          const history = await listWorkflowRuns(wf.id);
+          setRuns(history);
+        } catch {
+          setRuns([]);
+        }
+      })();
     },
     [setNodes, setEdges],
   );
 
   const onConnect = React.useCallback(
-    (conn: Connection) => setEdges((eds) => addEdge(conn, eds)),
+    (conn: Connection) => {
+      const label =
+        conn.sourceHandle === "true"
+          ? "True"
+          : conn.sourceHandle === "false"
+            ? "False"
+            : undefined;
+      setEdges((eds) => addEdge({ ...conn, label }, eds));
+    },
     [setEdges],
   );
 
@@ -232,13 +300,39 @@ export default function WorkflowsPage() {
     [setNodes],
   );
 
-  // Update selected node data
+  // Update selected node data (string-valued fields)
   const updateNodeData = React.useCallback(
     (key: string, value: string) => {
       if (!selectedNodeId) return;
       setNodes((nds) =>
         nds.map((n) =>
           n.id === selectedNodeId ? { ...n, data: { ...n.data, [key]: value } } : n,
+        ),
+      );
+    },
+    [selectedNodeId, setNodes],
+  );
+
+  // Update selected node args object for tool_call nodes
+  const updateNodeArgs = React.useCallback(
+    (nextArgs: Record<string, unknown>) => {
+      if (!selectedNodeId) return;
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === selectedNodeId ? { ...n, data: { ...n.data, args: nextArgs } } : n,
+        ),
+      );
+    },
+    [selectedNodeId, setNodes],
+  );
+
+  // Update workflow-level input variables on the start node
+  const updateNodeVariables = React.useCallback(
+    (nextVars: Record<string, string>) => {
+      if (!selectedNodeId) return;
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === selectedNodeId ? { ...n, data: { ...n.data, variables: nextVars } } : n,
         ),
       );
     },
@@ -291,20 +385,118 @@ export default function WorkflowsPage() {
     }
   }, [nodes, edges, workflowName, selectedWorkflowId]);
 
+  // Validate workflow before running
+  const validateWorkflow = React.useCallback(() => {
+    const issues: string[] = [];
+
+    for (const node of nodes) {
+      const data = node.data as Record<string, unknown>;
+      const label = (data.label as string) || node.id;
+
+      if (node.type === "agent_call") {
+        const agentId = data.agentId as string | undefined;
+        if (!agentId) {
+          issues.push(`Node "${label}": select an agent.`);
+        }
+      }
+
+      if (node.type === "tool_call") {
+        const toolName = data.toolName as string | undefined;
+        if (!toolName) {
+          issues.push(`Node "${label}": select a tool.`);
+          continue;
+        }
+        const tool = tools.find((t) => t.name === toolName);
+        const args = (data.args ?? {}) as Record<string, unknown>;
+
+        if (!tool) {
+          // Tools metadata not loaded or tool no longer available
+          issues.push(`Node "${label}": tool "${toolName}" is not available yet. Try again in a moment.`);
+        } else if (tool.parameters_schema && typeof tool.parameters_schema === "object") {
+          const schema = tool.parameters_schema as any;
+          const required: string[] = (schema.required as string[]) ?? [];
+          const props: Record<string, any> = (schema.properties as Record<string, any>) ?? {};
+
+          for (const fieldName of required) {
+            const fieldSchema = props[fieldName] ?? {};
+            const value = args[fieldName];
+
+            const isEmptyString = typeof value === "string" && value.trim().length === 0;
+            const isEmptyArray = Array.isArray(value) && value.length === 0;
+            const isMissing = value === undefined || value === null || isEmptyString || isEmptyArray;
+
+            if (isMissing) {
+              issues.push(`Node "${label}": "${fieldName}" is required for tool "${toolName}".`);
+            }
+          }
+        }
+      }
+    }
+
+    setValidationErrors(issues);
+    return issues.length === 0;
+  }, [nodes, tools]);
+
+  // Apply node status ring styling from a workflow run output
+  const applyRunStatuses = React.useCallback(
+    (run: WorkflowRunPublic) => {
+      const root = (run.output as any) ?? {};
+      const nodeOutputs: Record<string, any> =
+        (root.node_outputs as Record<string, any> | undefined) ??
+        (root as Record<string, any>);
+      if (!nodeOutputs || typeof nodeOutputs !== "object") return;
+
+      const statusById: Record<string, NodeStatus> = {};
+      for (const [nid, value] of Object.entries(nodeOutputs)) {
+        const v = value as Record<string, unknown>;
+        const status = (v.status as string | undefined) ?? "unknown";
+        statusById[nid] = status as NodeStatus;
+      }
+
+      setNodes((nds) =>
+        nds.map((n) => {
+          const status = statusById[n.id];
+          if (!status) return n;
+          return {
+            ...n,
+            data: {
+              ...(n.data as Record<string, unknown>),
+              status,
+            },
+          };
+        }),
+      );
+    },
+    [setNodes],
+  );
+
   // Run workflow
   const handleRun = React.useCallback(async () => {
     if (!selectedWorkflowId) return;
+    // Basic validation before running to avoid backend validation failures
+    const ok = validateWorkflow();
+    if (!ok) {
+      return;
+    }
+
     setRunning(true);
     setError(null);
     try {
       const result = await runWorkflow(selectedWorkflowId);
       setLastRun(result);
+      applyRunStatuses(result);
+      try {
+        const history = await listWorkflowRuns(selectedWorkflowId);
+        setRuns(history);
+      } catch {
+        // ignore history load errors
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to run workflow");
     } finally {
       setRunning(false);
     }
-  }, [selectedWorkflowId]);
+  }, [selectedWorkflowId, validateWorkflow]);
 
   // Delete workflow
   const handleDelete = React.useCallback(async () => {
@@ -461,6 +653,17 @@ export default function WorkflowsPage() {
             </div>
           )}
 
+          {validationErrors.length > 0 && (
+            <div className="mx-4 mt-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+              <div className="font-semibold mb-1">Fix these issues before running:</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {validationErrors.map((msg, idx) => (
+                  <li key={idx}>{msg}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {lastRun && (
             <div className="mx-4 mt-2 rounded-md bg-muted px-3 py-2 text-sm">
               <span className="font-semibold">Last run:</span>{" "}
@@ -482,6 +685,75 @@ export default function WorkflowsPage() {
               )}
             </div>
           )}
+
+          {lastRun && typeof lastRun.output === "object" && lastRun.output !== null ? (
+            <div className="mx-4 mt-2 rounded-md border bg-background px-3 py-2 text-xs">
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-sm">Run results</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Click a row to focus the node.
+                </span>
+              </div>
+              <div className="max-h-56 overflow-auto space-y-1">
+                {Object.entries(
+                  ((lastRun.output as any).node_outputs ??
+                    (lastRun.output as any)) as Record<string, unknown>,
+                ).map(([nodeId, value]) => {
+                  const v = value as Record<string, unknown>;
+                  const status = (v.status as string | undefined) ?? "unknown";
+                  const nodeMeta = nodes.find((n) => n.id === nodeId);
+                  const rawLabel =
+                    (nodeMeta?.data as Record<string, unknown> | undefined)?.label ??
+                    nodeId;
+                  const label = String(rawLabel);
+                  const statusClass =
+                    status === "completed"
+                      ? "text-green-500"
+                      : status === "failed"
+                        ? "text-red-500"
+                        : status === "evaluated"
+                          ? "text-yellow-500"
+                          : "text-muted-foreground";
+
+                  let preview = "";
+                  if (typeof v.output === "string") {
+                    preview = v.output as string;
+                  } else if (v.output !== undefined) {
+                    try {
+                      preview = JSON.stringify(v.output, null, 2);
+                    } catch {
+                      preview = String(v.output);
+                    }
+                  } else if (v.error) {
+                    preview = String(v.error);
+                  }
+
+                  return (
+                    <button
+                      key={nodeId}
+                      type="button"
+                      className="w-full text-left rounded border border-transparent hover:border-accent px-2 py-1 transition-colors"
+                      onClick={() => {
+                        setSelectedNodeId(nodeId);
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-xs truncate">{label}</span>
+                        <span className={`text-[11px] font-medium ${statusClass}`}>
+                          {status}
+                        </span>
+                      </div>
+                      {preview && (
+                        <pre className="mt-1 max-h-20 overflow-auto whitespace-pre-wrap text-[11px] text-muted-foreground">
+                          {preview}
+                        </pre>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {/* ReactFlow canvas */}
           <div className="flex-1">
@@ -507,7 +779,7 @@ export default function WorkflowsPage() {
           </div>
         </div>
 
-        {/* Right panel - node properties */}
+        {/* Right panel - node properties & run history */}
         <div className="border-l overflow-auto">
           <div className="p-4">
             <h3 className="text-sm font-semibold mb-3">Node Properties</h3>
@@ -558,6 +830,39 @@ export default function WorkflowsPage() {
                         </p>
                       </div>
                     )}
+                    {(() => {
+                      const vars =
+                        ((selectedNode.data as Record<string, unknown>).variables ??
+                          {}) as Record<string, string>;
+                      const entries = Object.entries(vars);
+                      if (entries.length === 0) return null;
+                      return (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Workflow Inputs</Label>
+                          <p className="text-[11px] text-muted-foreground">
+                            These values are substituted into templates like{" "}
+                            <code>{`{{monitor_url}}`}</code> before tools run.
+                          </p>
+                          <div className="space-y-1">
+                            {entries.map(([key, value]) => (
+                              <div key={key} className="space-y-1">
+                                <Label className="text-[11px] font-mono">{key}</Label>
+                                <Input
+                                  className="text-sm"
+                                  value={value}
+                                  onChange={(e) =>
+                                    updateNodeVariables({
+                                      ...vars,
+                                      [key]: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -610,6 +915,8 @@ export default function WorkflowsPage() {
                           updateNodeData("toolName", e.target.value);
                           const tool = tools.find((t) => t.name === e.target.value);
                           updateNodeData("label", tool?.name || e.target.value || "Tool Call");
+                          // Reset args when switching tools
+                          updateNodeArgs({});
                         }}
                       >
                         <option value="">Select tool...</option>
@@ -620,18 +927,207 @@ export default function WorkflowsPage() {
                         ))}
                       </select>
                       <p className="text-[11px] text-muted-foreground">
-                        Tools are defined in the workspace and exposed via the API.
+                        {selectedTool?.description ??
+                          "Tools are defined in the workspace and exposed via the API."}
                       </p>
                     </div>
+                    {selectedTool && selectedTool.parameters_schema ? (
+                      <div className="space-y-2 mt-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Configure tool arguments. Required fields are marked with *.
+                        </p>
+                        {Object.entries(
+                          ((selectedTool.parameters_schema as any)?.properties ?? {}) as Record<
+                            string,
+                            any
+                          >,
+                        ).map(([fieldName, schema]: [string, any]) => {
+                          const requiredFields: string[] =
+                            ((selectedTool.parameters_schema as any)?.required as string[]) ?? [];
+                          const isRequired = requiredFields.includes(fieldName);
+                          const data = selectedNode.data as Record<string, unknown>;
+                          const args = (data.args ?? {}) as Record<string, unknown>;
+                          const value = args[fieldName];
+                          const label = `${fieldName}${isRequired ? " *" : ""}`;
+                          const description: string | undefined = schema.description;
+                          const type: string | undefined = schema.type;
+
+                          const handleChange = (next: unknown) => {
+                            updateNodeArgs({ ...args, [fieldName]: next });
+                          };
+
+                          // Numbers
+                          if (type === "integer" || type === "number") {
+                            return (
+                              <div key={fieldName} className="space-y-1.5">
+                                <Label className="text-xs">{label}</Label>
+                                <Input
+                                  className="text-sm"
+                                  type="number"
+                                  value={value === undefined || value === null ? "" : String(value)}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    if (!v) {
+                                      handleChange(undefined);
+                                      return;
+                                    }
+                                    const num = type === "integer" ? parseInt(v, 10) : parseFloat(v);
+                                    if (!Number.isNaN(num)) handleChange(num);
+                                  }}
+                                />
+                                {description && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {description}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          // Boolean
+                          if (type === "boolean") {
+                            return (
+                              <div key={fieldName} className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  className="h-3 w-3"
+                                  checked={Boolean(value)}
+                                  onChange={(e) => handleChange(e.target.checked)}
+                                />
+                                <div className="flex flex-col">
+                                  <span className="text-xs">{label}</span>
+                                  {description && (
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {description}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          // Array of strings -> comma-separated
+                          if (type === "array" && schema.items?.type === "string") {
+                            const arr = Array.isArray(value) ? (value as unknown[]) : [];
+                            return (
+                              <div key={fieldName} className="space-y-1.5">
+                                <Label className="text-xs">{label}</Label>
+                                <Input
+                                  className="text-sm"
+                                  placeholder="comma,separated,values"
+                                  value={arr.join(", ")}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    if (!raw.trim()) {
+                                      handleChange([]);
+                                      return;
+                                    }
+                                    const parts = raw
+                                      .split(",")
+                                      .map((p) => p.trim())
+                                      .filter(Boolean);
+                                    handleChange(parts);
+                                  }}
+                                />
+                                {description && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {description}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          // Fallback: string / JSON text
+                          const isLongText =
+                            typeof schema.maxLength === "number" && schema.maxLength > 500;
+                          const commonProps = {
+                            key: fieldName,
+                          };
+
+                          if (isLongText) {
+                            return (
+                              <div {...commonProps} className="space-y-1.5">
+                                <Label className="text-xs">{label}</Label>
+                                <Textarea
+                                  className="text-sm"
+                                  rows={3}
+                                  value={value === undefined || value === null ? "" : String(value)}
+                                  onChange={(e) => handleChange(e.target.value)}
+                                />
+                                {description && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {description}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div {...commonProps} className="space-y-1.5">
+                              <Label className="text-xs">{label}</Label>
+                              <Input
+                                className="text-sm"
+                                value={value === undefined || value === null ? "" : String(value)}
+                                onChange={(e) => handleChange(e.target.value)}
+                              />
+                              {description && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {description}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                     <div className="space-y-1.5">
                       <Label className="text-xs">Arguments (JSON, optional)</Label>
                       <Textarea
                         className="text-sm"
                         rows={4}
                         placeholder='Tool arguments as JSON, e.g. {"query": "hello"}'
-                        value={(selectedNode.data as Record<string, string>).prompt ?? ""}
-                        onChange={(e) => updateNodeData("prompt", e.target.value)}
+                        value={(() => {
+                          const data = selectedNode.data as Record<string, unknown>;
+                          const args = (data.args ?? {}) as Record<string, unknown>;
+                          try {
+                            const keys = Object.keys(args);
+                            if (keys.length === 0) return "";
+                            return JSON.stringify(args, null, 2);
+                          } catch {
+                            return "";
+                          }
+                        })()}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (!raw.trim()) {
+                            updateNodeArgs({});
+                            return;
+                          }
+                          try {
+                            const parsed = JSON.parse(raw) as Record<string, unknown>;
+                            updateNodeArgs(parsed);
+                          } catch {
+                            // Keep args unchanged on invalid JSON; user can correct and try again
+                          }
+                        }}
                       />
+                      <p className="text-[11px] text-muted-foreground">
+                        Use <code>{`{{nodeId.output}}`}</code> to reference previous node outputs.
+                      </p>
+                      {nodes.length > 1 && (
+                        <p className="text-[11px] text-muted-foreground mt-1">
+                          Available outputs:{" "}
+                          {nodes
+                            .filter((n) => n.id !== selectedNode.id)
+                            .map((n) => (
+                              <code key={n.id} className="mr-1">
+                                {`{{${n.id}.output}}`}
+                              </code>
+                            ))}
+                        </p>
+                      )}
                     </div>
                   </>
                 )}
@@ -675,6 +1171,44 @@ export default function WorkflowsPage() {
               </div>
             )}
           </div>
+
+          {runs.length > 0 && (
+            <div className="px-4 pb-4">
+              <div className="mt-2 border-t pt-3">
+                <h4 className="text-xs font-semibold mb-2">Run History</h4>
+                <div className="space-y-1 max-h-48 overflow-auto">
+                  {runs.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className="w-full text-left rounded px-2 py-1 text-xs hover:bg-muted"
+                      onClick={() => {
+                        setLastRun(r);
+                        applyRunStatuses(r);
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          {new Date(r.startedAt).toLocaleTimeString()}
+                        </span>
+                        <span
+                          className={
+                            r.status === "completed"
+                              ? "text-green-500"
+                              : r.status === "failed"
+                                ? "text-red-500"
+                                : "text-yellow-500"
+                          }
+                        >
+                          {r.status}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -15,6 +15,7 @@ def _node(
     prompt: str | None = None,
     condition: str | None = None,
     args: dict[str, Any] | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {"label": label}
     if agent_id is not None:
@@ -27,6 +28,8 @@ def _node(
         data["condition"] = condition
     if args is not None:
         data["args"] = args
+    if variables is not None:
+        data["variables"] = variables
     return {"id": id, "type": type, "position": {"x": 0, "y": 0}, "data": data}
 
 
@@ -42,7 +45,7 @@ WEB_RESEARCH_PIPELINE: dict[str, Any] = {
     "nodes": [
         _node("start", "start", "Start"),
         _node("research", "agent_call", "Web Research", agent_id="", prompt="Search for the given topic. Summarize key findings."),
-        _node("scrape", "tool_call", "Scrape", tool_name="web_scrape", args={"url": ""}),
+        _node("scrape", "tool_call", "Scrape", tool_name="web_scrape", args={"url": "https://example.com"}),
         _node("summarize", "agent_call", "Summarize", agent_id="", prompt="Summarize the research findings from the previous step."),
         _node("mem", "tool_call", "Save to memory", tool_name="memory_add", args={"text": "{{summarize.output}}"}),
         _node("end", "end", "End"),
@@ -59,7 +62,7 @@ WEB_RESEARCH_PIPELINE: dict[str, Any] = {
 # 2. Content Creation Pipeline
 CONTENT_CREATION_PIPELINE: dict[str, Any] = {
     "nodes": [
-        _node("start", "start", "Start"),
+        _node("start", "start", "Start", variables={"topic": "<topic>"}),
         _node("research", "agent_call", "Research", agent_id="", prompt="Research: {{topic}} for content."),
         _node("draft", "agent_call", "Draft", agent_id="", prompt="Draft article from research. Topic: {{topic}}."),
         _node("end", "end", "End"),
@@ -74,10 +77,10 @@ CONTENT_CREATION_PIPELINE: dict[str, Any] = {
 # 3. Daily News Digest
 DAILY_NEWS_DIGEST: dict[str, Any] = {
     "nodes": [
-        _node("start", "start", "Start"),
+        _node("start", "start", "Start", variables={"topic": "<topic>"}),
         _node("search", "tool_call", "Search news", tool_name="web_search", args={"query": "{{topic}} latest news", "max_results": 5}),
         _node("digest", "agent_call", "Summarize digest", agent_id="", prompt="Summarize these search results into a short daily digest."),
-        _node("email", "tool_call", "Send email", tool_name="email_send", args={"to": [], "subject": "Daily digest", "body": "{{digest.output}}"}),
+        _node("email", "tool_call", "Send email", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Daily News Digest", "body": "{{digest.output}}"}),
         _node("end", "end", "End"),
     ],
     "edges": [
@@ -131,7 +134,7 @@ DATA_ETL_PIPELINE: dict[str, Any] = {
 # 6. Customer Query Router
 CUSTOMER_QUERY_ROUTER: dict[str, Any] = {
     "nodes": [
-        _node("start", "start", "Start"),
+        _node("start", "start", "Start", variables={"query": "<customer query>"}),
         _node("classify", "agent_call", "Classify query", agent_id="", prompt="Classify this customer query: {{query}}. Reply with needs_escalation if it needs human escalation."),
         _node("cond", "condition", "Needs escalation?", condition="needs_escalation"),
         _node("escalate", "tool_call", "Escalate", tool_name="notification_send", args={"channel": "slack", "message": "Customer query needs escalation."}),
@@ -195,7 +198,7 @@ HEALTH_CHECK_ALERTING: dict[str, Any] = {
 AGENT_ONBOARDING: dict[str, Any] = {
     "nodes": [
         _node("start", "start", "Start"),
-        _node("create", "tool_call", "Create agent", tool_name="agents_create", args={}),
+        _node("create", "tool_call", "Create agent", tool_name="agents_create", args={"name": "New Agent", "kind": "sub"}),
         _node("mem", "tool_call", "Store context", tool_name="memory_add", args={"text": "{{create.output}}"}),
         _node("skills", "agent_call", "Recommend skills", agent_id="", prompt="Recommend skills for the newly created agent."),
         _node("guide", "agent_call", "Usage guide", agent_id="", prompt="Create a short usage guide for the new agent."),
@@ -217,7 +220,7 @@ SCHEDULED_REPORT_GENERATOR: dict[str, Any] = {
         _node("fetch", "tool_call", "Fetch metrics", tool_name="data_store", args={"operation": "get", "key": "metrics"}),
         _node("analyze", "agent_call", "Analyze trends", agent_id="", prompt="Analyze the metrics and generate insights."),
         _node("format", "agent_call", "Format report", agent_id="", prompt="Format the analysis into a clear report."),
-        _node("send", "tool_call", "Deliver report", tool_name="email_send", args={"to": [], "subject": "Weekly report", "body": "{{format.output}}"}),
+        _node("send", "tool_call", "Deliver report", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Weekly Report", "body": "{{format.output}}"}),
         _node("end", "end", "End"),
     ],
     "edges": [
@@ -226,6 +229,179 @@ SCHEDULED_REPORT_GENERATOR: dict[str, Any] = {
         _edge("e3", "analyze", "format"),
         _edge("e4", "format", "send"),
         _edge("e5", "send", "end"),
+    ],
+}
+
+
+# 11. Morning News Briefing
+MORNING_NEWS_BRIEFING: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start"),
+        _node("tech", "tool_call", "Tech news", tool_name="web_search", args={"query": "top technology news today", "max_results": 5}),
+        _node("business", "tool_call", "Business news", tool_name="web_search", args={"query": "top business and finance news today", "max_results": 5}),
+        _node("compile", "agent_call", "Compile briefing", agent_id="", prompt="Compile a morning news briefing from the tech and business search results. Format with sections: Tech Headlines, Business Headlines. Keep each item to 2-3 sentences."),
+        _node("email", "tool_call", "Send briefing", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Your Morning News Briefing", "body": "{{compile.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "tech"),
+        _edge("e2", "tech", "business"),
+        _edge("e3", "business", "compile"),
+        _edge("e4", "compile", "email"),
+        _edge("e5", "email", "end"),
+    ],
+}
+
+# 12. Weekly Industry Trends Report
+WEEKLY_INDUSTRY_TRENDS: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start"),
+        _node("search", "tool_call", "Search trends", tool_name="web_search", args={"query": "AI and technology industry trends this week", "max_results": 10}),
+        _node("analyze", "agent_call", "Analyze trends", agent_id="", prompt="Analyze the search results and identify the top 5 industry trends. For each trend, explain what it is, why it matters, and potential impact."),
+        _node("store", "tool_call", "Store trends", tool_name="data_store", args={"operation": "set", "key": "weekly_trends", "value": "{{analyze.output}}"}),
+        _node("format", "agent_call", "Format email", agent_id="", prompt="Format the trend analysis into a professional weekly newsletter. Include an intro paragraph, numbered trends, and a closing summary."),
+        _node("send", "tool_call", "Send report", tool_name="send_email_from_app", args={"to": [], "subject": "Weekly Industry Trends Report", "body": "{{format.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "search"),
+        _edge("e2", "search", "analyze"),
+        _edge("e3", "analyze", "store"),
+        _edge("e4", "store", "format"),
+        _edge("e5", "format", "send"),
+        _edge("e6", "send", "end"),
+    ],
+}
+
+# 13. Competitor Watch
+COMPETITOR_WATCH: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"company": "<company name>"}),
+        _node("search", "tool_call", "Search competitors", tool_name="web_search", args={"query": "{{company}} competitor news announcements", "max_results": 8}),
+        _node("analyze", "agent_call", "Analyze findings", agent_id="", prompt="Analyze the competitor news. Highlight new product launches, funding rounds, partnerships, and strategic moves. Flag anything that could impact our business."),
+        _node("cond", "condition", "Urgent findings?", condition="urgent"),
+        _node("urgent_email", "tool_call", "Send urgent alert", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "URGENT: Competitor Activity Alert", "body": "{{analyze.output}}"}),
+        _node("store", "tool_call", "Log findings", tool_name="data_store", args={"operation": "set", "key": "competitor_watch", "value": "{{analyze.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "search"),
+        _edge("e2", "search", "analyze"),
+        _edge("e3", "analyze", "cond"),
+        _edge("e4", "cond", "urgent_email", "true"),
+        _edge("e5", "cond", "store", "false"),
+        _edge("e6", "urgent_email", "end"),
+        _edge("e7", "store", "end"),
+    ],
+}
+
+# 14. Lead Welcome Email Sequence
+LEAD_WELCOME_SEQUENCE: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"company_name": "<company name>", "lead_name": "<lead name>"}),
+        _node("research", "tool_call", "Research lead", tool_name="web_search", args={"query": "{{company_name}} company overview", "max_results": 3}),
+        _node("personalize", "agent_call", "Personalize email", agent_id="", prompt="Based on the company research, write a personalized welcome email for a new lead named {{lead_name}} from {{company_name}}. Be warm, professional, and highlight how our platform can help their specific industry."),
+        _node("send", "tool_call", "Send welcome", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Welcome to Multi-Agent Playground, {{lead_name}}!", "body": "{{personalize.output}}"}),
+        _node("log", "tool_call", "Log outreach", tool_name="memory_add", args={"text": "Welcome email sent to {{lead_name}} at {{company_name}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "research"),
+        _edge("e2", "research", "personalize"),
+        _edge("e3", "personalize", "send"),
+        _edge("e4", "send", "log"),
+        _edge("e5", "log", "end"),
+    ],
+}
+
+# 15. Website Uptime Monitor with Email Alert
+UPTIME_MONITOR_EMAIL: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"monitor_url": "https://example.com"}),
+        _node("check", "tool_call", "Check endpoint", tool_name="http_request", args={"method": "GET", "url": "{{monitor_url}}"}),
+        _node("cond", "condition", "Is down?", condition="error"),
+        _node("alert", "tool_call", "Send alert email", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "ALERT: Website Down - {{monitor_url}}", "body": "The monitored endpoint {{monitor_url}} is not responding. Immediate attention required.\n\nCheck output: {{check.output}}"}),
+        _node("log_ok", "tool_call", "Log healthy", tool_name="data_store", args={"operation": "set", "key": "uptime_last_ok", "value": "{{check.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "check"),
+        _edge("e2", "check", "cond"),
+        _edge("e3", "cond", "alert", "true"),
+        _edge("e4", "cond", "log_ok", "false"),
+        _edge("e5", "alert", "end"),
+        _edge("e6", "log_ok", "end"),
+    ],
+}
+
+# 16. Meeting Summary & Action Items
+MEETING_SUMMARY: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"notes": "<meeting notes>"}),
+        _node("summarize", "agent_call", "Summarize notes", agent_id="", prompt="Summarize the following meeting notes into: 1) Key Discussion Points, 2) Decisions Made, 3) Action Items with owners and deadlines. Meeting notes: {{notes}}"),
+        _node("store", "tool_call", "Store summary", tool_name="memory_add", args={"text": "Meeting summary: {{summarize.output}}"}),
+        _node("email", "tool_call", "Send summary", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Meeting Summary & Action Items", "body": "{{summarize.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "summarize"),
+        _edge("e2", "summarize", "store"),
+        _edge("e3", "store", "email"),
+        _edge("e4", "email", "end"),
+    ],
+}
+
+# 17. Social Media Content Calendar
+SOCIAL_MEDIA_CALENDAR: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"industry": "<industry>"}),
+        _node("trends", "tool_call", "Search trending", tool_name="web_search", args={"query": "{{industry}} trending topics social media this week", "max_results": 5}),
+        _node("generate", "agent_call", "Generate posts", agent_id="", prompt="Based on these trending topics, create a 5-day social media content calendar (Mon-Fri). For each day, provide: platform (Twitter/LinkedIn/both), post text, suggested hashtags, and best posting time."),
+        _node("store", "tool_call", "Save calendar", tool_name="data_store", args={"operation": "set", "key": "social_calendar", "value": "{{generate.output}}"}),
+        _node("email", "tool_call", "Email calendar", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "Your Weekly Social Media Content Calendar", "body": "{{generate.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "trends"),
+        _edge("e2", "trends", "generate"),
+        _edge("e3", "generate", "store"),
+        _edge("e4", "store", "email"),
+        _edge("e5", "email", "end"),
+    ],
+}
+
+# 18. Bug Report Triage
+BUG_REPORT_TRIAGE: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start", variables={"bug_report": "<bug report>"}),
+        _node("classify", "agent_call", "Classify bug", agent_id="", prompt="Classify this bug report by severity (critical/high/medium/low) and category (UI/backend/performance/security). Bug report: {{bug_report}}. If severity is critical, include the word 'critical' in your response."),
+        _node("cond", "condition", "Is critical?", condition="critical"),
+        _node("critical_alert", "tool_call", "Critical alert", tool_name="send_email_from_app", args={"to": ["<recipient@example.com>"], "subject": "CRITICAL BUG: Immediate Action Required", "body": "A critical bug has been reported and needs immediate attention.\n\n{{classify.output}}"}),
+        _node("log", "tool_call", "Log bug", tool_name="memory_add", args={"text": "Bug triaged: {{classify.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "classify"),
+        _edge("e2", "classify", "cond"),
+        _edge("e3", "cond", "critical_alert", "true"),
+        _edge("e4", "cond", "log", "false"),
+        _edge("e5", "critical_alert", "end"),
+        _edge("e6", "log", "end"),
+    ],
+}
+
+# 19. Simple Web Search Demo
+SIMPLE_WEB_SEARCH: dict[str, Any] = {
+    "nodes": [
+        _node("start", "start", "Start"),
+        _node("search", "tool_call", "Web search", tool_name="web_search", args={"query": "current weather in San Francisco", "max_results": 3}),
+        _node("store", "tool_call", "Save results", tool_name="memory_add", args={"text": "{{search.output}}"}),
+        _node("end", "end", "End"),
+    ],
+    "edges": [
+        _edge("e1", "start", "search"),
+        _edge("e2", "search", "store"),
+        _edge("e3", "store", "end"),
     ],
 }
 
@@ -241,4 +417,13 @@ STARTER_WORKFLOW_TEMPLATES: list[dict[str, Any]] = [
     {"name": "Health Check & Alerting", "description": "Simple uptime monitoring with alerts.", "category": "Monitoring", "graph": HEALTH_CHECK_ALERTING},
     {"name": "Agent Onboarding", "description": "Guided setup of new specialized agents.", "category": "Setup", "graph": AGENT_ONBOARDING},
     {"name": "Scheduled Report Generator", "description": "Automated periodic reporting with analysis.", "category": "Reporting", "graph": SCHEDULED_REPORT_GENERATOR},
+    {"name": "Morning News Briefing", "description": "Daily tech and business news briefing delivered to your inbox.", "category": "Automation", "graph": MORNING_NEWS_BRIEFING},
+    {"name": "Weekly Industry Trends", "description": "Weekly newsletter analyzing top industry trends and their impact.", "category": "Reporting", "graph": WEEKLY_INDUSTRY_TRENDS},
+    {"name": "Competitor Watch", "description": "Monitor competitor activity and get urgent alerts for major moves.", "category": "Research", "graph": COMPETITOR_WATCH},
+    {"name": "Lead Welcome Sequence", "description": "Personalized welcome emails for new leads with company research.", "category": "Sales", "graph": LEAD_WELCOME_SEQUENCE},
+    {"name": "Uptime Monitor with Email Alert", "description": "Monitor website endpoints and send email alerts when they go down.", "category": "Monitoring", "graph": UPTIME_MONITOR_EMAIL},
+    {"name": "Meeting Summary & Action Items", "description": "Summarize meeting notes and email action items to attendees.", "category": "Productivity", "graph": MEETING_SUMMARY},
+    {"name": "Social Media Content Calendar", "description": "Generate a weekly social media content calendar based on trending topics.", "category": "Content", "graph": SOCIAL_MEDIA_CALENDAR},
+    {"name": "Bug Report Triage", "description": "Automatically classify bug reports and send critical alerts via email.", "category": "Development", "graph": BUG_REPORT_TRIAGE},
+    {"name": "Simple Web Search Demo", "description": "A simple workflow that performs a web search and stores the results. Great for testing!", "category": "Demo", "graph": SIMPLE_WEB_SEARCH},
 ]

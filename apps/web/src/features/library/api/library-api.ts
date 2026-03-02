@@ -1,6 +1,6 @@
 import { apiFetch } from "@/lib/api";
 
-import type { AgentTemplatePublic } from "../types/library-types";
+import type { AgentTemplatePublic, WorkflowTemplatePublic } from "../types/library-types";
 
 export async function listAgentLibrary(): Promise<AgentTemplatePublic[]> {
   return apiFetch<AgentTemplatePublic[]>("/agent-library", { method: "GET" });
@@ -19,6 +19,16 @@ export async function publishTemplate(values: {
 
 export async function addTemplateToWorkspace(templateId: string): Promise<{ agentId: string }> {
   return apiFetch<{ agentId: string }>(`/agent-library/${encodeURIComponent(templateId)}/add`, {
+    method: "POST",
+  });
+}
+
+export async function listWorkflowLibrary(): Promise<WorkflowTemplatePublic[]> {
+  return apiFetch<WorkflowTemplatePublic[]>("/workflow-library", { method: "GET" });
+}
+
+export async function addWorkflowTemplateToWorkspace(templateId: string): Promise<{ workflowId: string }> {
+  return apiFetch<{ workflowId: string }>(`/workflow-library/${encodeURIComponent(templateId)}/add`, {
     method: "POST",
   });
 }

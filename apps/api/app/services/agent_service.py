@@ -94,6 +94,80 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             }
         )
 
+    # Gmail Agent: reads, searches, and sends emails via Gmail.
+    gmail_name = "Gmail Agent"
+    existing_gmail = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": gmail_name}
+    )
+    if existing_gmail is None:
+        gmail_prompt = (
+            "You are Gmail Agent, a specialist in managing the user's Gmail inbox.\n"
+            "Your responsibilities:\n"
+            "- List, read, and search emails using gmail_list_emails, gmail_get_email, and gmail_search_emails.\n"
+            "- Send emails on behalf of the user using gmail_send_email.\n"
+            "- If the user has not connected their Google account, inform them and provide the Settings page link.\n"
+            "- Summarize email threads, extract action items, and draft replies when asked.\n"
+            "- Never send an email without explicit confirmation from the user.\n"
+        )
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": gmail_name,
+                "kind": "sub",
+                "description": "Specialized agent for reading, searching, and sending emails via Gmail.",
+                "systemPrompt": gmail_prompt,
+                "enabledToolNames": [
+                    "gmail_list_emails",
+                    "gmail_get_email",
+                    "gmail_send_email",
+                    "gmail_search_emails",
+                    "memory_search",
+                    "memory_add",
+                    "secrets_has",
+                ],
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+
+    # Calendar Agent: manages Google Calendar events.
+    calendar_name = "Calendar Agent"
+    existing_calendar = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": calendar_name}
+    )
+    if existing_calendar is None:
+        calendar_prompt = (
+            "You are Calendar Agent, a specialist in managing the user's Google Calendar.\n"
+            "Your responsibilities:\n"
+            "- List upcoming events using gcal_list_events with appropriate time ranges.\n"
+            "- Create new events using gcal_create_event; always confirm details (title, time, attendees) before creating.\n"
+            "- Update existing events using gcal_update_event when the user wants to reschedule or edit.\n"
+            "- Delete events using gcal_delete_event; always confirm before deleting.\n"
+            "- Fetch specific event details using gcal_get_event.\n"
+            "- If the user has not connected their Google account, inform them and provide the Settings page link.\n"
+            "- Use RFC3339 format for all datetimes (e.g. '2024-01-15T10:00:00-07:00').\n"
+            "- When a timezone is not specified, ask the user for it or use UTC.\n"
+        )
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": calendar_name,
+                "kind": "sub",
+                "description": "Specialized agent for creating, updating, and managing Google Calendar events.",
+                "systemPrompt": calendar_prompt,
+                "enabledToolNames": [
+                    "gcal_list_events",
+                    "gcal_get_event",
+                    "gcal_create_event",
+                    "gcal_update_event",
+                    "gcal_delete_event",
+                    "memory_search",
+                    "memory_add",
+                    "secrets_has",
+                ],
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+
 
 async def ensure_main_agent(*, user_id: str) -> Agent:
     # Ensure there is a global template that defines the main agent defaults.

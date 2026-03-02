@@ -6,6 +6,7 @@ from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.cron import router as cron_router
+from app.api.routes.google_auth import router as google_auth_router
 from app.api.routes.health import router as health_router
 from app.api.routes.me import router as me_router
 from app.api.routes.skills import router as skills_router
@@ -18,6 +19,7 @@ api_router = APIRouter()
 
 api_router.include_router(health_router, prefix="/health", tags=["health"])
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
+api_router.include_router(google_auth_router, prefix="/auth/google", tags=["google-auth"])
 api_router.include_router(me_router, prefix="/me", tags=["me"])
 api_router.include_router(agents_router, prefix="/agents", tags=["agents"])
 api_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
