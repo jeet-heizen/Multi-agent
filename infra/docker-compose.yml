@@ -38,10 +38,10 @@ services:
   web:
     build:
       context: ../
-      dockerfile: apps/web/Dockerfile
+      dockerfile: apps/frontend/Dockerfile
     restart: unless-stopped
     env_file:
-      - ../apps/web/.env.local
+      - ../apps/frontend/.env.local
     environment:
       PORT: "3000"
     depends_on:
