@@ -1,0 +1,97 @@
+import { ApiError } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
+import { getAccessToken } from "@/features/auth/utils/token-storage";
+
+import type { ConversationPublic, MessagePublic } from "../types/chat-types";
+
+export async function listConversations(): Promise<ConversationPublic[]> {
+  return apiFetch<ConversationPublic[]>("/conversations", { method: "GET" });
+}
+
+export async function createConversation(values: {
+  agentId: string;
+  title?: string | null;
+}): Promise<ConversationPublic> {
+  return apiFetch<ConversationPublic>("/conversations", { method: "POST", body: values });
+}
+
+export async function listMessages(conversationId: string): Promise<MessagePublic[]> {
+  return apiFetch<MessagePublic[]>(`/conversations/${conversationId}/messages`, { method: "GET" });
+}
+
+export type RunTurnParams = { conversationId: string; content: string };
+export type StreamEvent =
+  | { type: "token"; value: string }
+  | { type: "replace"; value: string }
+  | { type: "title"; value: string }
+  | { type: "tool_start"; tool: string; args?: Record<string, unknown> }
+  | { type: "tool_end"; tool: string }
+  | { type: "delegate_start"; agent: string; task: string }
+  | { type: "delegate_end"; agent: string }
+  | { type: "done" };
+
+export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<StreamEvent> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  if (!token) throw new ApiError("Not authenticated", 401);
+
+  const res = await fetch(`${baseUrl}/conversations/${params.conversationId}/run`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ content: params.content }),
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || res.statusText, res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const rawEvent = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+
+      const dataLine = rawEvent
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.startsWith("data:"));
+
+      const data = dataLine ? dataLine.replace(/^data:\s?/, "") : "";
+      if (data === "[DONE]") {
+        yield { type: "done" };
+        return;
+      }
+      if (data.startsWith("[REPLACE]")) {
+        yield { type: "replace", value: data.slice("[REPLACE]".length) };
+        continue;
+      }
+      if (data.startsWith("[TITLE]")) {
+        yield { type: "title", value: data.slice("[TITLE]".length) };
+        continue;
+      }
+      if (data.startsWith("[EVENT]")) {
+        try {
+          const parsed = JSON.parse(data.slice("[EVENT]".length));
+          yield parsed as StreamEvent;
+        } catch {
+          // ignore malformed events
+        }
+        continue;
+      }
+      if (data) yield { type: "token", value: data };
+    }
+  }
+}
+
