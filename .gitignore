@@ -24,6 +24,7 @@ package-lock.json
 pnpm-lock.yaml
 pnpm-workspace.yaml
 tsconfig.json
+!apps/web/tsconfig.json
 tsconfig.base.json
 tsconfig.app.json
 tsconfig.node.json
