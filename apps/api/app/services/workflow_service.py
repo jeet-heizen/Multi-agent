@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import defaultdict, deque
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -107,9 +107,7 @@ async def delete_workflow(*, user_id: str, workflow_id: str) -> None:
     if wf is None or wf.userId != user_id:
         raise WorkflowError("Workflow not found")
 
-    # Ensure any scheduled cron is removed
     await unregister_workflow_cron(workflow_id)
-
     await prisma.workflow.delete(where={"id": workflow_id})
 
 
@@ -124,7 +122,7 @@ async def list_workflow_runs(*, workflow_id: str) -> list[object]:
     )
 
 
-async def run_workflow(*, user_id: str, workflow_id: str) -> object:
+async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None) -> object:
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
         raise WorkflowError("Workflow not found")
@@ -137,20 +135,25 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
     for e in edges:
         outgoing[e["source"]].append(e)
 
-    # Find start node and any workflow-level input variables defined there
+    # Extract workflow-level variables from start node data if not provided
+    if variables is None:
+        variables = {}
+    for node in nodes_by_id.values():
+        if node.get("type") == "start":
+            node_vars = node.get("data", {}).get("variables", {})
+            if isinstance(node_vars, dict):
+                # Merge node-level variables with provided variables (provided take precedence)
+                merged = {**node_vars, **variables}
+                variables = merged
+            break
+
+    # Find start node
     start_node_id: str | None = None
-    workflow_variables: dict[str, Any] = {}
     for nid, node in nodes_by_id.items():
         if node.get("type") == "start":
             start_node_id = nid
-            data = node.get("data", {}) or {}
-            vars_raw = data.get("variables") or {}
-            if isinstance(vars_raw, dict):
-                workflow_variables = vars_raw
             break
-
     if start_node_id is None and nodes_by_id:
-        # Fallback: pick an arbitrary node
         start_node_id = next(iter(nodes_by_id.keys()))
 
     run = await prisma.workflowrun.create(
@@ -174,41 +177,44 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
 
             node_type = node.get("type", "")
             node_id = node.get("id", "")
+            next_id: str | None = None
 
             try:
                 if node_type == "start":
                     node_outputs[node_id] = {"status": "completed"}
+
                 elif node_type == "end":
                     node_outputs[node_id] = {"status": "completed"}
+                    break  # Reached the end node, stop execution
+
                 elif node_type == "agent_call":
                     result = await _execute_agent_node(
-                        user_id=user_id,
-                        node=node,
-                        previous_outputs=node_outputs,
-                        variables=workflow_variables,
+                        user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
                     )
                     node_outputs[node_id] = result
+
                 elif node_type == "tool_call":
                     result = await _execute_tool_node(
-                        user_id=user_id,
-                        node=node,
-                        previous_outputs=node_outputs,
-                        variables=workflow_variables,
+                        user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
                     )
                     node_outputs[node_id] = result
+
                 elif node_type == "condition":
-                    # Evaluate condition to decide branch
                     data = node.get("data", {}) or {}
                     condition_expr = data.get("condition") or ""
 
                     cond_result = False
                     if condition_expr:
                         try:
-                            # Very simple heuristic: check if expression string is contained
-                            # in the JSON representation of previous outputs.
                             cond_result = condition_expr in json.dumps(node_outputs)
                         except Exception:
                             cond_result = False
+
+                    node_outputs[node_id] = {
+                        "status": "evaluated",
+                        "condition": condition_expr,
+                        "result": cond_result,
+                    }
 
                     outs = outgoing.get(node_id, [])
                     preferred_handle = "true" if cond_result else "false"
@@ -220,18 +226,11 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
                     if next_edge is None and outs:
                         next_edge = outs[0]
 
-                    node_outputs[node_id] = {
-                        "status": "evaluated",
-                        "condition": condition_expr,
-                        "result": cond_result,
-                    }
-
                     current_id = next_edge.get("target") if next_edge else None
-                    continue
+                    continue  # Skip the generic edge-following below
 
-                # Default: follow the first outgoing edge (if any)
+                # Generic edge-following for start / end / agent_call / tool_call
                 outs = outgoing.get(node_id, [])
-                next_id: str | None = None
                 for e in outs:
                     tgt = e.get("target")
                     if isinstance(tgt, str):
@@ -239,6 +238,7 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
                         break
 
                 current_id = next_id
+
             except Exception as node_exc:
                 logger.exception("Node %s execution failed", node_id)
                 node_outputs[node_id] = {
@@ -246,9 +246,9 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
                     "status": "failed",
                     "error_type": type(node_exc).__name__,
                 }
-                # Continue to next node instead of failing entire workflow
+                # Continue to next node on failure
                 outs = outgoing.get(node_id, [])
-                next_id: str | None = None
+                next_id = None
                 for e in outs:
                     tgt = e.get("target")
                     if isinstance(tgt, str):
@@ -256,7 +256,6 @@ async def run_workflow(*, user_id: str, workflow_id: str) -> object:
                         break
                 current_id = next_id
 
-        # Check if any nodes failed
         has_failures = any(
             isinstance(output, dict) and output.get("status") == "failed"
             for output in node_outputs.values()
@@ -299,77 +298,56 @@ def _parse_graph(raw: Any) -> dict[str, Any]:
     raise WorkflowError("Invalid workflow graph format")
 
 
-def _topological_sort(graph: dict[str, Any]) -> list[dict[str, Any]]:  # Deprecated
-    """Kept for backward compatibility; no longer used."""
-    nodes = {n["id"]: n for n in graph.get("nodes", [])}
-    return list(nodes.values())
-
-
-def _render_template(value: Any, previous_outputs: dict[str, Any], variables: dict[str, Any]) -> Any:
-    """
-    Simple templating for workflow nodes.
-
-    Supports:
-    - {{nodeId.output}} to reference outputs from previous nodes
-    - {{varName}} to reference workflow-level input variables (from the start node)
-    """
+def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, Any]) -> Any:
+    """Recursively replace {{nodeId.output}} and {{variableName}} in string values."""
     if isinstance(value, str):
         rendered = value
-
-        # First substitute workflow variables like {{topic}}
-        for var_name, var_value in variables.items():
-            placeholder = f"{{{{{var_name}}}}}"
-            if placeholder in rendered:
-                # For strings, insert as-is; for other types, JSON-encode
-                if isinstance(var_value, str):
-                    replacement = var_value
-                else:
-                    replacement = json.dumps(var_value)
-                rendered = rendered.replace(placeholder, replacement)
-
-        # Then substitute node outputs like {{nodeId.output}}
+        # Replace node output references: {{nodeId.output}}
         for nid, out in previous_outputs.items():
             placeholder = f"{{{{{nid}.output}}}}"
             if placeholder in rendered:
-                rendered = rendered.replace(placeholder, json.dumps(out))
-
+                out_val = out.get("output", out) if isinstance(out, dict) else out
+                rendered = rendered.replace(placeholder, json.dumps(out_val) if not isinstance(out_val, str) else out_val)
+        # Replace user-defined variables: {{variableName}}
+        for var_name, var_value in variables.items():
+            placeholder = f"{{{{{var_name}}}}}"
+            if placeholder in rendered:
+                rendered = rendered.replace(
+                    placeholder,
+                    str(var_value) if not isinstance(var_value, str) else var_value,
+                )
         return rendered
-
     if isinstance(value, dict):
-        return {k: _render_template(v, previous_outputs, variables) for k, v in value.items()}
+        return {k: _render(v, previous_outputs, variables) for k, v in value.items()}
     if isinstance(value, list):
-        return [_render_template(v, previous_outputs, variables) for v in value]
+        return [_render(v, previous_outputs, variables) for v in value]
     return value
 
 
 async def _execute_agent_node(
-    *,
-    user_id: str,
-    node: dict[str, Any],
-    previous_outputs: dict[str, Any],
-    variables: dict[str, Any],
+    *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     data = node.get("data", {})
     agent_id = data.get("agentId")
     prompt = data.get("prompt", "Execute the assigned task.")
 
-    # Apply templating to the prompt so it can reference variables and previous node outputs
-    prompt = _render_template(prompt, previous_outputs, variables)
+    # Render template variables in the prompt
+    if variables is None:
+        variables = {}
+    prompt = _render(prompt, previous_outputs, variables)
 
-    # Inject context from previous nodes in a lightweight way
+    # Inject context from previous nodes
     if previous_outputs:
         try:
             context_snippet = json.dumps(previous_outputs)
             prompt = f"{prompt}\n\n[Context from previous steps]\n{context_snippet}"
         except Exception:
-            # If serialization fails, fall back to original prompt
             pass
 
     if not agent_id:
-        return {"error": "No agentId specified on agent_call node. Please configure an agent in the workflow editor."}
+        return {"error": "No agentId specified on agent_call node. Please configure an agent in the workflow editor.", "status": "failed"}
 
     try:
-        # Create a temp conversation for this workflow step
         conversation = await prisma.conversation.create(
             data={
                 "userId": user_id,
@@ -413,11 +391,7 @@ async def _execute_agent_node(
 
 
 async def _execute_tool_node(
-    *,
-    user_id: str,
-    node: dict[str, Any],
-    previous_outputs: dict[str, Any],
-    variables: dict[str, Any],
+    *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     data = node.get("data", {})
     tool_name = data.get("toolName")
@@ -432,11 +406,11 @@ async def _execute_tool_node(
         registry = build_tool_registry()
         ctx = ToolContext(user_id=user_id, agent_id=None, conversation_id=None)
 
-        raw_args = data.get("args", {})
+        if variables is None:
+            variables = {}
 
-        # Simple templating: replace {{nodeId.output}} with previous node outputs
-        # and {{varName}} with workflow-level variables.
-        rendered_args = _render_template(raw_args, previous_outputs, variables)
+        raw_args = data.get("args", {})
+        rendered_args = _render(raw_args, previous_outputs, variables)
 
         result = await registry.invoke(
             name=tool_name,

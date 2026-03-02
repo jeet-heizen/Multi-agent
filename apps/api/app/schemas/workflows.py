@@ -12,10 +12,10 @@ class WorkflowNodeData(BaseModel):
     toolName: str | None = None
     prompt: str | None = None
     condition: str | None = None
-    # Optional structured arguments for tool_call nodes
+    # Optional structured tool arguments for tool_call nodes
     args: dict[str, Any] | None = None
-    # Optional workflow-level input variables on the start node
-    variables: dict[str, Any] | None = None
+    # Optional workflow-level variables (only used on start nodes)
+    variables: dict[str, str] | None = None
 
 
 class WorkflowNode(BaseModel):

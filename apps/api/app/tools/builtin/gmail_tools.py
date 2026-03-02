@@ -3,12 +3,16 @@ from __future__ import annotations
 import anyio
 from dataclasses import dataclass
 from typing import cast
+import logging
 
 from pydantic import BaseModel, Field
 
 from app.core.settings import settings
 from app.services.google_oauth_service import get_app_sender_credentials, get_credentials
 from app.tools.types import ToolContext
+
+
+logger = logging.getLogger(__name__)
 
 
 def _google_auth_required() -> dict[str, object]:
@@ -279,6 +283,10 @@ class SendEmailFromAppTool:
         p = cast(SendEmailFromAppInput, payload)
         creds = await get_app_sender_credentials()
         if creds is None:
+            logger.warning(
+                "send_email_from_app: app sender not connected (APP_GMAIL_SENDER=%s)",
+                settings.APP_GMAIL_SENDER,
+            )
             return {
                 "error": "app_sender_not_connected",
                 "message": (
@@ -295,6 +303,14 @@ class SendEmailFromAppTool:
             from email.mime.text import MIMEText
             from googleapiclient.discovery import build
             service = build("gmail", "v1", credentials=creds)
+            logger.info(
+                "send_email_from_app: sending email",
+                extra={
+                    "from": sender,
+                    "to": p.to,
+                    "subject": p.subject,
+                },
+            )
             msg = MIMEText(p.body, "plain", "utf-8")
             msg["From"] = sender
             msg["To"] = ", ".join(p.to)
@@ -303,9 +319,19 @@ class SendEmailFromAppTool:
                 msg["Reply-To"] = p.reply_to
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
             sent = service.users().messages().send(userId="me", body={"raw": raw}).execute()
+            logger.info(
+                "send_email_from_app: email sent successfully",
+                extra={
+                    "from": sender,
+                    "to": p.to,
+                    "subject": p.subject,
+                    "messageId": sent.get("id", ""),
+                },
+            )
             return {"sent": True, "from": sender, "to": p.to, "messageId": sent.get("id", "")}
 
         try:
             return await anyio.to_thread.run_sync(_send)
         except Exception as e:
+            logger.exception("send_email_from_app: failed to send email")
             return {"sent": False, "error": str(e)}

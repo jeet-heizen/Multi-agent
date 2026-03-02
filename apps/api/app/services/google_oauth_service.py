@@ -182,6 +182,13 @@ async def get_credentials(*, user_id: str):
     access_token = decrypt_str(key=aes_key, packed_b64=token_row.encryptedAccessToken)
     refresh_token = decrypt_str(key=aes_key, packed_b64=token_row.encryptedRefreshToken)
 
+    # google-auth's utcnow() helper returns a naive datetime, so we normalise
+    # stored expiry timestamps to be naive UTC as well to avoid naive/aware
+    # comparison issues when checking creds.expired.
+    expiry = token_row.accessTokenExpiresAt
+    if expiry is not None and expiry.tzinfo is not None:
+        expiry = expiry.replace(tzinfo=None)
+
     creds = Credentials(
         token=access_token,
         refresh_token=refresh_token,
@@ -189,7 +196,7 @@ async def get_credentials(*, user_id: str):
         client_id=settings.GOOGLE_CLIENT_ID,
         client_secret=settings.GOOGLE_CLIENT_SECRET,
         scopes=SCOPES,
-        expiry=token_row.accessTokenExpiresAt.replace(tzinfo=UTC) if token_row.accessTokenExpiresAt else None,
+        expiry=expiry,
     )
 
     if creds.expired and creds.refresh_token:
@@ -228,6 +235,10 @@ async def get_app_sender_credentials():
     access_token = decrypt_str(key=aes_key, packed_b64=token_row.encryptedAccessToken)
     refresh_token = decrypt_str(key=aes_key, packed_b64=token_row.encryptedRefreshToken)
 
+    expiry = token_row.accessTokenExpiresAt
+    if expiry is not None and expiry.tzinfo is not None:
+        expiry = expiry.replace(tzinfo=None)
+
     creds = Credentials(
         token=access_token,
         refresh_token=refresh_token,
@@ -235,7 +246,7 @@ async def get_app_sender_credentials():
         client_id=settings.GOOGLE_CLIENT_ID,
         client_secret=settings.GOOGLE_CLIENT_SECRET,
         scopes=SCOPES,
-        expiry=token_row.accessTokenExpiresAt.replace(tzinfo=UTC) if token_row.accessTokenExpiresAt else None,
+        expiry=expiry,
     )
 
     if creds.expired and creds.refresh_token:

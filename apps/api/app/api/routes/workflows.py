@@ -3,6 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from prisma.models import User
+from pydantic import BaseModel
 
 from app.api.deps import get_current_user
 from app.schemas.workflows import (
@@ -132,13 +133,19 @@ async def del_workflow(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
+class WorkflowRunRequest(BaseModel):
+    variables: dict[str, Any] | None = None
+
+
 @router.post("/{workflow_id}/run", response_model=WorkflowRunPublic)
 async def post_workflow_run(
     workflow_id: str,
+    payload: WorkflowRunRequest | None = None,
     current_user: User = Depends(get_current_user),
 ) -> WorkflowRunPublic:
+    variables = payload.variables if payload else None
     try:
-        r = await run_workflow(user_id=current_user.id, workflow_id=workflow_id)
+        r = await run_workflow(user_id=current_user.id, workflow_id=workflow_id, variables=variables)
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return _run_to_public(r)
