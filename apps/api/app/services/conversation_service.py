@@ -26,3 +26,18 @@ async def create_conversation(*, user_id: str, agent_id: str, title: str | None)
 
     return await prisma.conversation.create(data={"userId": user_id, "agentId": agent_id, "title": title})
 
+
+async def rename_conversation(*, user_id: str, conversation_id: str, title: str) -> Conversation:
+    conversation = await get_conversation(user_id=user_id, conversation_id=conversation_id)
+    if conversation is None:
+        raise ConversationError("Conversation not found")
+    return await prisma.conversation.update(where={"id": conversation_id}, data={"title": title})
+
+
+async def delete_conversation(*, user_id: str, conversation_id: str) -> None:
+    conversation = await get_conversation(user_id=user_id, conversation_id=conversation_id)
+    if conversation is None:
+        raise ConversationError("Conversation not found")
+    await prisma.message.delete_many(where={"conversationId": conversation_id})
+    await prisma.conversation.delete(where={"id": conversation_id})
+

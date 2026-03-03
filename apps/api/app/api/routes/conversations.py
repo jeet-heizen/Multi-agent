@@ -5,12 +5,12 @@ from fastapi.responses import StreamingResponse
 from prisma.models import User
 
 from app.api.deps import get_current_user
-from app.schemas.conversations import ConversationCreateRequest, ConversationPublic
+from app.schemas.conversations import ConversationCreateRequest, ConversationPublic, ConversationUpdateRequest
 from app.schemas.messages import MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
 from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
-from app.services.conversation_service import ConversationError, create_conversation, get_conversation, list_conversations
+from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
 from app.services.message_service import MessageError, add_user_message, list_messages
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
@@ -89,6 +89,36 @@ async def get_conversation_messages(
         )
         for m in messages
     ]
+
+
+@router.patch("/{conversation_id}", response_model=ConversationPublic)
+async def patch_conversation(
+    conversation_id: str,
+    payload: ConversationUpdateRequest,
+    current_user: User = Depends(get_current_user),
+) -> ConversationPublic:
+    try:
+        conversation = await rename_conversation(user_id=current_user.id, conversation_id=conversation_id, title=payload.title)
+    except ConversationError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return ConversationPublic(
+        id=conversation.id,
+        agentId=conversation.agentId,
+        title=conversation.title,
+        createdAt=conversation.createdAt,
+        updatedAt=conversation.updatedAt,
+    )
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation_route(
+    conversation_id: str,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    try:
+        await delete_conversation(user_id=current_user.id, conversation_id=conversation_id)
+    except ConversationError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
 @router.post("/{conversation_id}/messages", response_model=MessagePublic, status_code=status.HTTP_201_CREATED)

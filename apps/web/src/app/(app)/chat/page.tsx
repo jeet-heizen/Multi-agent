@@ -2,12 +2,11 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, Mic } from "lucide-react";
+import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -16,8 +15,10 @@ import { createAgent, listAgents } from "@/features/agents/api/agents-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
 import {
   createConversation,
+  deleteConversation,
   listConversations,
   listMessages,
+  renameConversation,
   runTurnStream,
 } from "@/features/chat/api/chat-api";
 import type { ActivityItemRaw, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
@@ -159,7 +160,11 @@ function ChatInner(): React.JSX.Element {
   const [error, setError] = React.useState<string | null>(null);
   const [activitiesMap, setActivitiesMap] = React.useState<Record<string, ActivityItem[]>>({});
   const [newAgentName, setNewAgentName] = React.useState("");
+  const [renamingId, setRenamingId] = React.useState<string | null>(null);
+  const [renameValue, setRenameValue] = React.useState("");
+  const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const renameInputRef = React.useRef<HTMLInputElement>(null);
 
   const selectedAgent = React.useMemo(
     () => agents.find((a) => a.id === selectedAgentId) ?? null,
@@ -352,6 +357,45 @@ function ChatInner(): React.JSX.Element {
     }
   }
 
+  function startRename(c: ConversationPublic) {
+    setOpenMenuId(null);
+    setRenamingId(c.id);
+    setRenameValue(c.title ?? "");
+    setTimeout(() => renameInputRef.current?.select(), 0);
+  }
+
+  async function commitRename(conversationId: string) {
+    const title = renameValue.trim();
+    setRenamingId(null);
+    if (!title) return;
+    try {
+      const updated = await renameConversation(conversationId, title);
+      setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, title: updated.title } : c)));
+    } catch {
+      // silently ignore — title stays as-is
+    }
+  }
+
+  async function onDeleteConversation(conversationId: string) {
+    setOpenMenuId(null);
+    try {
+      await deleteConversation(conversationId);
+      setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+      if (selectedConversationId === conversationId) {
+        const remaining = conversations.filter((c) => c.id !== conversationId && c.agentId === selectedAgentId);
+        if (remaining.length > 0) {
+          void onSelectConversation(remaining[0].id);
+        } else {
+          setSelectedConversationId(null);
+          setMessages([]);
+          router.replace(selectedAgentId ? `/chat?agent=${selectedAgentId}` : "/chat");
+        }
+      }
+    } catch {
+      // silently ignore
+    }
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -419,7 +463,7 @@ function ChatInner(): React.JSX.Element {
         </div>
 
         {/* Conversation list */}
-        <ScrollArea className="flex-1">
+        <div className="flex-1 overflow-y-auto">
           <div className="p-2">
             {groupedConversations.map((group) => (
               <div key={group.label} className="mb-3">
@@ -427,23 +471,82 @@ function ChatInner(): React.JSX.Element {
                   {group.label}
                 </div>
                 {group.items.map((c) => (
-                  <button
+                  <div
                     key={c.id}
                     className={[
-                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                      "group relative flex items-center rounded-lg text-sm transition-colors",
                       selectedConversationId === c.id
                         ? "bg-accent text-accent-foreground"
                         : "text-foreground/80 hover:bg-accent/50",
                     ].join(" ")}
-                    onClick={() => void onSelectConversation(c.id)}
                   >
-                    <span className="truncate">{c.title ?? "Untitled"}</span>
-                  </button>
+                    {renamingId === c.id ? (
+                      <input
+                        ref={renameInputRef}
+                        className="flex-1 min-w-0 rounded-lg bg-background border border-border px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={() => void commitRename(c.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") { e.preventDefault(); void commitRename(c.id); }
+                          if (e.key === "Escape") { setRenamingId(null); }
+                        }}
+                        autoFocus
+                      />
+                    ) : (
+                      <>
+                        <button
+                          className="flex-1 min-w-0 px-3 py-2 text-left"
+                          onClick={() => void onSelectConversation(c.id)}
+                        >
+                          <span className="truncate block">{c.title ?? "Untitled"}</span>
+                        </button>
+
+                        {/* actions — visible on hover or when menu is open */}
+                        <div className={[
+                          "flex items-center pr-1 shrink-0",
+                          openMenuId === c.id ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                        ].join(" ")}>
+                          <div className="relative">
+                            <button
+                              className="flex size-6 items-center justify-center rounded hover:bg-background/60"
+                              onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === c.id ? null : c.id); }}
+                            >
+                              <MoreHorizontal className="size-3.5" />
+                            </button>
+
+                            {openMenuId === c.id && (
+                              <>
+                                {/* backdrop to close on outside click */}
+                                <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
+                                <div className="absolute right-0 top-7 z-20 w-36 rounded-lg border border-border bg-popover py-1 shadow-md">
+                                  <button
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
+                                    onClick={() => startRename(c)}
+                                  >
+                                    <Pencil className="size-3" />
+                                    Rename
+                                  </button>
+                                  <button
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-destructive hover:bg-accent"
+                                    onClick={() => void onDeleteConversation(c.id)}
+                                  >
+                                    <Trash2 className="size-3" />
+                                    Delete
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 ))}
               </div>
             ))}
           </div>
-        </ScrollArea>
+        </div>
       </aside>
 
       {/* Chat area */}

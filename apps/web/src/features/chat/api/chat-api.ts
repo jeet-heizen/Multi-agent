@@ -15,6 +15,14 @@ export async function createConversation(values: {
   return apiFetch<ConversationPublic>("/conversations", { method: "POST", body: values });
 }
 
+export async function renameConversation(conversationId: string, title: string): Promise<ConversationPublic> {
+  return apiFetch<ConversationPublic>(`/conversations/${conversationId}`, { method: "PATCH", body: { title } });
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  await apiFetch<void>(`/conversations/${conversationId}`, { method: "DELETE" });
+}
+
 export async function listMessages(conversationId: string): Promise<MessagePublic[]> {
   return apiFetch<MessagePublic[]>(`/conversations/${conversationId}/messages`, { method: "GET" });
 }
