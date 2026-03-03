@@ -27,6 +27,7 @@ model User {
   dataStores       DataStore[]
   workflowTemplates WorkflowTemplate[]
   googleOAuthToken GoogleOAuthToken?
+  chatChannels     ChatChannel[]
 }
 
 model DataStore {
@@ -268,4 +269,37 @@ model GoogleOAuthToken {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+model ChatChannel {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String   @db.ObjectId
+  kind        String
+  displayName String
+  isEnabled   Boolean  @default(true)
+  webhookToken String?
+  config      Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secrets ChatChannelSecret[]
+
+  @@index([userId])
+  @@index([userId, kind])
+}
+
+model ChatChannelSecret {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  channelId      String   @db.ObjectId
+  key            String
+  encryptedValue String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@index([channelId])
+  @@unique([channelId, key])
+}
+
 

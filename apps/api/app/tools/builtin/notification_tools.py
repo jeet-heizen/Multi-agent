@@ -7,6 +7,7 @@ from typing import cast
 import httpx
 from pydantic import BaseModel, Field
 
+from app.services.chat_channel_service import get_channel_secret_value
 from app.services.secrets_service import get_secret
 from app.tools.types import ToolContext
 
@@ -17,7 +18,16 @@ class NotificationSendInput(BaseModel):
         description="Target: slack, discord, or webhook.",
     )
     message: str = Field(min_length=1, max_length=4000, description="Message text to send.")
-    webhookUrl: str | None = Field(default=None, max_length=2000, description="Override webhook URL (else from secrets).")
+    webhookUrl: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Override webhook URL (else from secrets or chat channel).",
+    )
+    channelId: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Optional ChatChannel id to send through (for Discord or generic webhooks).",
+    )
 
 
 def _slack_payload(message: str) -> dict[str, object]:
@@ -40,6 +50,13 @@ class NotificationSendTool:
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         p = cast(NotificationSendInput, payload)
         url = p.webhookUrl
+
+        # Prefer explicitly provided channelId from ChatChannel configuration for discord/webhook.
+        if not url and p.channelId and p.channel in {"discord", "webhook"}:
+            url = await get_channel_secret_value(
+                user_id=ctx.user_id, channel_id=p.channelId, key="discordWebhookUrl"
+            )
+
         if not url and p.channel == "slack":
             url = await get_secret(user_id=ctx.user_id, key="SLACK_WEBHOOK_URL")
         if not url and p.channel == "discord":

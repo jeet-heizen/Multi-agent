@@ -12,7 +12,13 @@ import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { deleteSecret, listSecretKeys, upsertSecret } from "@/features/settings/api/secrets-api";
 import { GoogleIntegrationCard } from "@/features/settings/components/GoogleIntegrationCard";
+import { ChatChannelsPanel } from "@/features/settings/components/ChatChannelsPanel";
+import { apiFetch } from "@/lib/api";
 import type { SecretKeyItem } from "@/features/settings/types/secrets-types";
+
+function getApiBaseUrlFromEnv(): string {
+  return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+}
 
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
@@ -178,6 +184,9 @@ export default function SettingsPage(): React.JSX.Element {
         </section>
 
         <Separator className="my-8" />
+
+        {/* Chat Channels */}
+        <ChatChannelsPanel apiBaseUrl={getApiBaseUrlFromEnv()} />
 
         {/* Danger Zone */}
         <section className="mb-8">

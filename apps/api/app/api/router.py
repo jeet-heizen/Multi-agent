@@ -9,6 +9,8 @@ from app.api.routes.cron import router as cron_router
 from app.api.routes.google_auth import router as google_auth_router
 from app.api.routes.health import router as health_router
 from app.api.routes.me import router as me_router
+from app.api.routes.chat_channels import router as chat_channels_router
+from app.api.routes.webhooks_telegram import router as webhooks_telegram_router
 from app.api.routes.skills import router as skills_router
 from app.api.routes.tools import router as tools_router
 from app.api.routes.user_tools import router as user_tools_router
@@ -21,6 +23,8 @@ api_router.include_router(health_router, prefix="/health", tags=["health"])
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
 api_router.include_router(google_auth_router, prefix="/auth/google", tags=["google-auth"])
 api_router.include_router(me_router, prefix="/me", tags=["me"])
+api_router.include_router(chat_channels_router, prefix="/settings/chat-channels", tags=["settings"])
+api_router.include_router(webhooks_telegram_router, prefix="/webhooks/telegram", tags=["webhooks"])
 api_router.include_router(agents_router, prefix="/agents", tags=["agents"])
 api_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])

@@ -91,3 +91,4 @@ zstandard==0.25.0
 google-auth
 google-auth-oauthlib
 google-api-python-client
+python-telegram-bot

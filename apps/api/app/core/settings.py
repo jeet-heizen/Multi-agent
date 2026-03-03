@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
     APP_GMAIL_SENDER: str = "jeetghoshmem@gmail.com"
+    TUNNEL_URL: str | None = None
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

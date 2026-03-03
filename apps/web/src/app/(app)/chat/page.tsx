@@ -362,7 +362,7 @@ function ChatInner(): React.JSX.Element {
   return (
     <div className="flex h-full min-h-0">
       {/* Conversation sidebar */}
-      <aside className="flex w-72 flex-col border-r border-border bg-card">
+      <aside className="flex w-72 min-h-0 flex-col overflow-hidden border-r border-border bg-card">
         <div className="flex items-center justify-between border-b border-border p-4">
           <h2 className="text-sm font-semibold">Playground</h2>
           <Button
@@ -466,7 +466,7 @@ function ChatInner(): React.JSX.Element {
         </header>
 
         {/* Messages (only this area scrolls) */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
             {messages.map((m) => (
               <div

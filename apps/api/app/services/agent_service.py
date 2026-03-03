@@ -20,6 +20,7 @@ def _default_main_tools() -> list[str]:
         "memory_search",
         "memory_delete",
         "secrets_has",
+        "chat_channels_list",
         "shell_exec",
     ]
 
@@ -269,6 +270,12 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
         "IF NO specialized agent exists:\n"
         "  → Handle the query yourself using your available tools.\n"
         "  → OR tell the user you cannot handle this type of request.\n\n"
+        "AVAILABLE CHAT CHANNELS\n"
+        "- The user may have configured external chat channels such as Telegram and Discord in Settings.\n"
+        "- Use the `chat_channels_list` tool to discover available channels and their kinds.\n"
+        "- To send messages to Telegram chats, use the `telegram_send_message` tool with the appropriate channel_id.\n"
+        "- To send notifications to Discord or generic webhooks, use `notification_send` with the correct channel and channelId.\n"
+        "- Prefer the web UI for interactive back-and-forth, and use external chat channels for alerts, summaries, or when explicitly requested.\n\n"
         "WHEN ASKING QUESTIONS\n"
         "- Only ask for information that is REQUIRED to complete the task.\n"
         "- Do NOT ask for optional or nice-to-have details.\n"

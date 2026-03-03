@@ -496,6 +496,65 @@ UPTIME_MONITOR_EMAIL: dict[str, Any] = {
 }
 
 # ---------------------------------------------------------------------------
+# 15b. Website Uptime Monitor with Telegram Alert
+# ---------------------------------------------------------------------------
+UPTIME_MONITOR_TELEGRAM: dict[str, Any] = {
+    "nodes": [
+        _node(
+            "start",
+            "start",
+            "Start",
+            _X,
+            _ys(0),
+            variables={
+                "monitor_url": "https://example.com",
+                "telegram_channel_id": "<chat-channel-id>",
+            },
+        ),
+        _node(
+            "check",
+            "tool_call",
+            "Check endpoint",
+            _X,
+            _ys(1),
+            tool_name="http_request",
+            args={"method": "GET", "url": "{{monitor_url}}"},
+        ),
+        _node("cond", "condition", "Has error?", _X, _ys(2), condition="error"),
+        _node(
+            "alert_telegram",
+            "tool_call",
+            "Send Telegram alert",
+            _BX,
+            _ys(3),
+            tool_name="telegram_send_message",
+            args={
+                "channel_id": "{{telegram_channel_id}}",
+                "text": "ALERT: Website {{monitor_url}} appears down. Check output: {{check.output}}",
+            },
+        ),
+        _node(
+            "log_ok",
+            "tool_call",
+            "Log healthy",
+            _BX2,
+            _ys(3),
+            tool_name="data_store",
+            args={"operation": "set", "key": "uptime_last_ok", "value": "{{check.output}}"},
+        ),
+        _node("end", "end", "End", _X, _ys(4)),
+    ],
+    "edges": [
+        _edge("e1", "start", "check"),
+        _edge("e2", "check", "cond"),
+        _edge("e3", "cond", "alert_telegram", "true"),
+        _edge("e4", "cond", "log_ok", "false"),
+        _edge("e5", "alert_telegram", "end"),
+        _edge("e6", "log_ok", "end"),
+    ],
+}
+
+# ---------------------------------------------------------------------------
 # 16. Meeting Summary & Action Items
 # ---------------------------------------------------------------------------
 MEETING_SUMMARY: dict[str, Any] = {
@@ -615,6 +674,7 @@ STARTER_WORKFLOW_TEMPLATES: list[dict[str, Any]] = [
     {"name": "Competitor Watch", "description": "Monitor competitor activity and get urgent alerts for major moves.", "category": "Research", "graph": COMPETITOR_WATCH},
     {"name": "Lead Welcome Sequence", "description": "Personalized welcome emails for new leads with company research.", "category": "Sales", "graph": LEAD_WELCOME_SEQUENCE},
     {"name": "Uptime Monitor with Email Alert", "description": "Monitor website endpoints and send email alerts when they go down.", "category": "Monitoring", "graph": UPTIME_MONITOR_EMAIL},
+    {"name": "Uptime Monitor with Telegram Alert", "description": "Monitor website endpoints and send Telegram alerts via a configured chat channel.", "category": "Monitoring", "graph": UPTIME_MONITOR_TELEGRAM},
     {"name": "Meeting Summary & Action Items", "description": "Summarize meeting notes and email action items to attendees.", "category": "Productivity", "graph": MEETING_SUMMARY},
     {"name": "Social Media Content Calendar", "description": "Generate a weekly social media content calendar based on trending topics.", "category": "Content", "graph": SOCIAL_MEDIA_CALENDAR},
     {"name": "Bug Report Triage", "description": "Automatically classify bug reports and send critical alerts via email.", "category": "Development", "graph": BUG_REPORT_TRIAGE},
