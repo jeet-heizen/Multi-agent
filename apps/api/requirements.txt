@@ -93,3 +93,5 @@ google-auth-oauthlib
 google-api-python-client
 python-telegram-bot
 langchain
+langchain-anthropic
+langchain-google-genai

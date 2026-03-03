@@ -2,12 +2,19 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from prisma.models import User
 
 from app.api.deps import get_current_user
+from app.llm.langgraph.model import PROVIDER_MODELS
 from app.schemas.agents import AgentCreateRequest, AgentPublic, AgentUpdateRequest, coerce_agent_kind
 from app.services.agent_library.service import get_template
 from app.services.agent_service import AgentError, create_agent, delete_agent, ensure_main_agent, list_agents, update_agent
 from app.services.agent_tooling_service import get_agent_tooling
 
 router = APIRouter()
+
+
+@router.get("/providers", response_model=dict[str, list[str]])
+async def get_providers(current_user: User = Depends(get_current_user)) -> dict[str, list[str]]:
+    """Returns the map of supported providers to their available model names."""
+    return PROVIDER_MODELS
 
 
 @router.get("", response_model=list[AgentPublic])
@@ -36,6 +43,8 @@ async def get_agents(current_user: User = Depends(get_current_user)) -> list[Age
                 description=a.description,
                 enabledToolNames=enabled_tools,
                 enabledSkillNames=enabled_skills,
+                provider=a.provider,
+                model=a.model,
                 createdAt=a.createdAt,
                 updatedAt=a.updatedAt,
             )
@@ -65,8 +74,11 @@ async def post_agent(
         name=agent.name,
         kind=coerce_agent_kind(agent.kind),
         systemPrompt=agent.systemPrompt,
+        description=getattr(agent, "description", None),
         enabledToolNames=agent.enabledToolNames,
         enabledSkillNames=agent.enabledSkillNames,
+        provider=getattr(agent, "provider", None),
+        model=getattr(agent, "model", None),
         createdAt=agent.createdAt,
         updatedAt=agent.updatedAt,
     )
@@ -87,6 +99,9 @@ async def patch_agent(
             enabled_tool_names=payload.enabledToolNames,
             enabled_skill_names=payload.enabledSkillNames,
             description=payload.description,
+            provider=payload.provider,
+            model=payload.model,
+            clear_model=payload.clearModel,
         )
     except AgentError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -100,6 +115,8 @@ async def patch_agent(
         description=agent.description,
         enabledToolNames=agent.enabledToolNames,
         enabledSkillNames=agent.enabledSkillNames,
+        provider=agent.provider,
+        model=agent.model,
         createdAt=agent.createdAt,
         updatedAt=agent.updatedAt,
     )
@@ -111,4 +128,3 @@ async def delete_agent_endpoint(agent_id: str, current_user: User = Depends(get_
         await delete_agent(user_id=current_user.id, agent_id=agent_id)
     except AgentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-

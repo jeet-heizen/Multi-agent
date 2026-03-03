@@ -22,6 +22,8 @@ class AgentCreateRequest(BaseModel):
         max_length=200,
         description="A short one-line description of the agent's role.",
     )
+    provider: str | None = None
+    model: str | None = None
 
 
 class AgentUpdateRequest(BaseModel):
@@ -34,6 +36,9 @@ class AgentUpdateRequest(BaseModel):
         max_length=200,
         description="A short one-line description of the agent's role.",
     )
+    provider: str | None = None
+    model: str | None = None
+    clearModel: bool = False  # set True to reset agent back to system default
 
 
 class AgentPublic(BaseModel):
@@ -45,6 +50,7 @@ class AgentPublic(BaseModel):
     description: str | None
     enabledToolNames: list[str]
     enabledSkillNames: list[str]
+    provider: str | None = None
+    model: str | None = None
     createdAt: datetime
     updatedAt: datetime
-

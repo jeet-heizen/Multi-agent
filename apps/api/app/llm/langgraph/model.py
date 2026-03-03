@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from langchain_openai import ChatOpenAI
+from dataclasses import dataclass
+
+from langchain_core.language_models import BaseChatModel
 
 from app.core.settings import settings
 
@@ -9,26 +11,106 @@ class LangGraphModelError(Exception):
     pass
 
 
-def build_chat_model(*, streaming: bool) -> ChatOpenAI:
-    if settings.OPENAI_API_KEY is None or settings.OPENAI_MODEL is None:
-        raise LangGraphModelError("OPENAI_API_KEY and OPENAI_MODEL must be set")
+# Supported providers and their available models.
+# This is the single source of truth — consumed by the /agents/providers endpoint
+# and the frontend model selector.
+PROVIDER_MODELS: dict[str, list[str]] = {
+    "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
+    "anthropic": ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"],
+    "google": ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
+    "moonshot": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+}
 
-    return ChatOpenAI(
-        api_key=settings.OPENAI_API_KEY,
-        model=settings.OPENAI_MODEL,
-        base_url=settings.OPENAI_BASE_URL,
-        streaming=streaming,
-    )
+# Maps provider name → secret key name users must store in Settings → Secrets.
+KEY_NAME_FOR_PROVIDER: dict[str, str] = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "google": "GOOGLE_API_KEY",
+    "moonshot": "MOONSHOT_API_KEY",
+}
 
 
-def build_reviewer_model() -> ChatOpenAI:
+@dataclass(frozen=True)
+class ModelConfig:
+    """Carries per-agent provider/model selection from the DB record to the builder."""
+    provider: str
+    model: str
+    api_key: str  # pre-decrypted by the caller
+
+
+def build_chat_model(
+    *,
+    streaming: bool,
+    config: ModelConfig | None = None,
+) -> BaseChatModel:
+    """
+    Build a LangChain chat model.
+
+    When `config` is None (agent has no provider/model set), falls back to the
+    environment-configured OpenAI defaults — preserving existing behavior.
+
+    When `config` is provided, constructs the appropriate provider-specific model.
+    """
+    if config is None:
+        # Default: environment-configured OpenAI
+        if settings.OPENAI_API_KEY is None or settings.OPENAI_MODEL is None:
+            raise LangGraphModelError("OPENAI_API_KEY and OPENAI_MODEL must be set")
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(
+            api_key=settings.OPENAI_API_KEY,
+            model=settings.OPENAI_MODEL,
+            base_url=settings.OPENAI_BASE_URL,
+            streaming=streaming,
+        )
+
+    provider = config.provider
+    model = config.model
+    api_key = config.api_key
+
+    if provider == "openai":
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(
+            api_key=api_key,
+            model=model,
+            streaming=streaming,
+        )
+
+    if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(
+            api_key=api_key,
+            model_name=model,
+            streaming=streaming,
+        )
+
+    if provider == "google":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        return ChatGoogleGenerativeAI(
+            google_api_key=api_key,
+            model=model,
+            streaming=streaming,
+        )
+
+    if provider == "moonshot":
+        # Moonshot uses the OpenAI-compatible API
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(
+            api_key=api_key,
+            model=model,
+            base_url="https://api.moonshot.cn/v1",
+            streaming=streaming,
+        )
+
+    raise LangGraphModelError(f"Unknown provider: {provider!r}")
+
+
+def build_reviewer_model() -> BaseChatModel:
     if settings.OPENAI_API_KEY is None:
         raise LangGraphModelError("OPENAI_API_KEY must be set")
-
+    from langchain_openai import ChatOpenAI
     return ChatOpenAI(
         api_key=settings.OPENAI_API_KEY,
         model=settings.REVIEWER_MODEL,
         base_url=settings.OPENAI_BASE_URL,
         streaming=False,
     )
-

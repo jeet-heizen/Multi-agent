@@ -9,7 +9,7 @@ from typing import Any
 from langchain.agents import create_agent
 from pydantic import BaseModel, Field
 
-from app.llm.langgraph.model import build_chat_model
+from app.llm.langgraph.model import ModelConfig, build_chat_model
 from app.llm.langgraph.tool_adapter import make_worker_tool, registry_tools_to_langchain
 from app.tools.registry import ToolRegistry
 from app.tools.types import ToolContext
@@ -33,6 +33,7 @@ class WorkerSpec:
     description: str
     registry: ToolRegistry
     context_messages: tuple = ()  # Last N messages from the main conversation for context
+    model_config: ModelConfig | None = None  # Per-agent model override; None = env default
 
 
 def build_supervisor_app(
@@ -41,14 +42,15 @@ def build_supervisor_app(
     worker_specs: list[WorkerSpec],
     ctx: ToolContext,
     supervisor_registry: ToolRegistry,
+    supervisor_model_config: ModelConfig | None = None,
 ) -> object:
     base_tools = registry_tools_to_langchain(registry=supervisor_registry, ctx=ctx, allowed_tool_names=None)
 
-    model = build_chat_model(streaming=True)
+    model = build_chat_model(streaming=True, config=supervisor_model_config)
 
     worker_tools = []
     for w in worker_specs:
-        worker_model = build_chat_model(streaming=False)
+        worker_model = build_chat_model(streaming=False, config=w.model_config)
         worker_tools_lc = registry_tools_to_langchain(
             registry=w.registry,
             ctx=ToolContext(user_id=ctx.user_id, agent_id=w.id, conversation_id=ctx.conversation_id),

@@ -6,9 +6,11 @@ export type AgentPublic = {
   name: string;
   kind: AgentKind;
   systemPrompt: string | null;
+  description?: string | null;
   enabledToolNames: string[];
   enabledSkillNames: string[];
+  provider: string | null;
+  model: string | null;
   createdAt: string;
   updatedAt: string;
 };
-

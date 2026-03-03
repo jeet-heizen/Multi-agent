@@ -2,6 +2,8 @@ import { apiFetch } from "@/lib/api";
 
 import type { AgentPublic } from "../types/agents-types";
 
+export type ProviderModelsMap = Record<string, string[]>;
+
 export async function listAgents(): Promise<AgentPublic[]> {
   return apiFetch<AgentPublic[]>("/agents", { method: "GET" });
 }
@@ -10,13 +12,17 @@ export async function createAgent(values: {
   name: string;
   kind?: "sub" | "main";
   systemPrompt?: string | null;
+  provider?: string | null;
+  model?: string | null;
 }): Promise<AgentPublic> {
   return apiFetch<AgentPublic>("/agents", { method: "POST", body: values });
 }
 
 export async function updateAgent(
   agentId: string,
-  values: Partial<Pick<AgentPublic, "name" | "systemPrompt" | "enabledToolNames" | "enabledSkillNames">>,
+  values: Partial<
+    Pick<AgentPublic, "name" | "systemPrompt" | "enabledToolNames" | "enabledSkillNames" | "provider" | "model">
+  > & { clearModel?: boolean },
 ): Promise<AgentPublic> {
   return apiFetch<AgentPublic>(`/agents/${encodeURIComponent(agentId)}`, {
     method: "PATCH",
@@ -24,3 +30,6 @@ export async function updateAgent(
   });
 }
 
+export async function listProviders(): Promise<ProviderModelsMap> {
+  return apiFetch<ProviderModelsMap>("/agents/providers", { method: "GET" });
+}

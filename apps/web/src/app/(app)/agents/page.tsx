@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { listAgents, updateAgent } from "@/features/agents/api/agents-api";
+import { listAgents, listProviders, updateAgent } from "@/features/agents/api/agents-api";
+import type { ProviderModelsMap } from "@/features/agents/api/agents-api";
 import { listBuiltinTools } from "@/features/agents/api/tools-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
@@ -45,9 +46,12 @@ export default function AgentsSettingsPage(): React.JSX.Element {
   const [tools, setTools] = React.useState<BuiltinTool[]>([]);
   const [customTools, setCustomTools] = React.useState<{ name: string; description: string }[]>([]);
   const [skills, setSkills] = React.useState<SkillPublic[]>([]);
+  const [providers, setProviders] = React.useState<ProviderModelsMap>({});
   const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
+  const [modelSaving, setModelSaving] = React.useState(false);
+  const [modelError, setModelError] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [viewMode, setViewMode] = React.useState<"list" | "detail">("list");
 
@@ -66,16 +70,18 @@ export default function AgentsSettingsPage(): React.JSX.Element {
     if (state.status !== "authenticated") return;
 
     async function load() {
-      const [a, t, u, s] = await Promise.all([
+      const [a, t, u, s, p] = await Promise.all([
         listAgents(),
         listBuiltinTools(),
         listUserTools(),
         listSkills(),
+        listProviders(),
       ]);
       setAgents(a);
       setTools(t);
       setCustomTools(u.map((x) => ({ name: x.name, description: x.description })));
       setSkills(s);
+      setProviders(p);
     }
 
     load().catch((e) => setError(e instanceof Error ? e.message : "Failed to load"));
@@ -121,6 +127,21 @@ export default function AgentsSettingsPage(): React.JSX.Element {
     }
   }
 
+  async function updateModel(provider: string | null, model: string | null) {
+    if (!selected) return;
+    setModelSaving(true);
+    setModelError(null);
+    try {
+      const payload = provider && model ? { provider, model } : { clearModel: true };
+      const updated = await updateAgent(selected.id, payload);
+      setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    } catch (e) {
+      setModelError(e instanceof Error ? e.message : "Failed to save model");
+    } finally {
+      setModelSaving(false);
+    }
+  }
+
   // Detail view for configuring a specific agent
   if (viewMode === "detail" && selected) {
     return (
@@ -139,6 +160,65 @@ export default function AgentsSettingsPage(): React.JSX.Element {
           <div className="mx-auto max-w-3xl">
             <Card>
               <CardContent className="p-6">
+                {/* AI Model selection */}
+                <div className="mb-6 rounded-lg border border-border p-4">
+                  <div className="mb-3">
+                    <div className="text-sm font-semibold">AI Model</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      Choose the LLM provider and model for this agent. Store your API key in{" "}
+                      <Link href="/settings" className="text-primary hover:underline">
+                        Settings &rarr; Secrets
+                      </Link>{" "}
+                      using the key name for your provider (e.g. ANTHROPIC_API_KEY, GOOGLE_API_KEY, MOONSHOT_API_KEY).
+                      Leave unset to use the system default.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      value={selected.provider ?? ""}
+                      disabled={modelSaving}
+                      onChange={(e) => {
+                        const newProvider = e.target.value || null;
+                        const firstModel = newProvider ? (providers[newProvider]?.[0] ?? null) : null;
+                        void updateModel(newProvider, firstModel);
+                      }}
+                    >
+                      <option value="">-- System Default --</option>
+                      {Object.keys(providers).map((p) => (
+                        <option key={p} value={p}>
+                          {p.charAt(0).toUpperCase() + p.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                    {selected.provider && providers[selected.provider] ? (
+                      <select
+                        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                        value={selected.model ?? ""}
+                        disabled={modelSaving}
+                        onChange={(e) => {
+                          void updateModel(selected.provider, e.target.value || null);
+                        }}
+                      >
+                        {providers[selected.provider].map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    ) : null}
+                    {selected.provider ? (
+                      <button
+                        className="text-xs text-muted-foreground hover:text-destructive"
+                        disabled={modelSaving}
+                        onClick={() => void updateModel(null, null)}
+                      >
+                        Reset to default
+                      </button>
+                    ) : null}
+                  </div>
+                  {modelError ? <p className="mt-2 text-xs text-destructive">{modelError}</p> : null}
+                  {modelSaving ? <p className="mt-2 text-xs text-muted-foreground">Saving…</p> : null}
+                </div>
+
                 <Tabs defaultValue="tools">
                   <TabsList>
                     <TabsTrigger value="tools">Tools</TabsTrigger>
@@ -297,6 +377,11 @@ export default function AgentsSettingsPage(): React.JSX.Element {
               <div className="mt-3">
                 <div className="text-sm font-semibold">{agent.name}</div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{agent.kind} agent</div>
+                {agent.provider && agent.model ? (
+                  <div className="mt-0.5 text-xs text-primary/70">
+                    {agent.provider} / {agent.model}
+                  </div>
+                ) : null}
               </div>
 
               {/* Capabilities */}

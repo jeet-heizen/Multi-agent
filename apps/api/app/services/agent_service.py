@@ -482,6 +482,9 @@ async def update_agent(
     enabled_tool_names: list[str] | None = None,
     enabled_skill_names: list[str] | None = None,
     description: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    clear_model: bool = False,
 ) -> Agent:
     agent = await get_agent(user_id=user_id, agent_id=agent_id)
     if agent is None:
@@ -498,6 +501,14 @@ async def update_agent(
         data["enabledSkillNames"] = enabled_skill_names
     if description is not None:
         data["description"] = description
+    if clear_model:
+        data["provider"] = None
+        data["model"] = None
+    else:
+        if provider is not None:
+            data["provider"] = provider
+        if model is not None:
+            data["model"] = model
 
     return await prisma.agent.update(where={"id": agent_id}, data=data)
 
