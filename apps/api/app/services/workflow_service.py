@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
@@ -20,6 +21,23 @@ class WorkflowError(Exception):
 # CRUD
 # ---------------------------------------------------------------------------
 
+async def _resolve_agent_ids_in_graph(graph: dict[str, Any], user_id: str) -> dict[str, Any]:
+    """Walk the graph and resolve placeholder agentIds in agent_call nodes to real DB IDs."""
+    nodes = graph.get("nodes", [])
+    resolved_nodes = []
+    for node in nodes:
+        if node.get("type") == "agent_call":
+            data = dict(node.get("data") or {})
+            raw_id = data.get("agentId")
+            if raw_id:
+                real_id = await _resolve_agent_id(str(raw_id), user_id)
+                if real_id:
+                    data["agentId"] = real_id
+                    node = {**node, "data": data}
+        resolved_nodes.append(node)
+    return {**graph, "nodes": resolved_nodes}
+
+
 async def create_workflow(
     *,
     user_id: str,
@@ -33,6 +51,9 @@ async def create_workflow(
             raise WorkflowError("cronExpression is required when triggerType is 'cron'")
         if not validate_cron_expression(cron_expression):
             raise WorkflowError("Invalid cron expression")
+
+    # Resolve placeholder agent IDs (e.g. {{MainAgent}}) to real DB IDs before saving
+    graph = await _resolve_agent_ids_in_graph(graph, user_id)
 
     wf = await prisma.workflow.create(
         data={
@@ -73,7 +94,8 @@ async def update_workflow(*, user_id: str, workflow_id: str, data: dict[str, Any
     if "name" in data:
         update_data["name"] = data["name"]
     if "graph" in data:
-        update_data["graph"] = json.dumps(data["graph"])
+        resolved_graph = await _resolve_agent_ids_in_graph(data["graph"], user_id)
+        update_data["graph"] = json.dumps(resolved_graph)
     if "enabled" in data:
         update_data["enabled"] = data["enabled"]
 
@@ -298,6 +320,20 @@ def _parse_graph(raw: Any) -> dict[str, Any]:
     raise WorkflowError("Invalid workflow graph format")
 
 
+def _find_unresolved_placeholders(value: Any) -> list[str]:
+    """Return list of {{...}} placeholders that were not substituted."""
+    found: list[str] = []
+    if isinstance(value, str):
+        found.extend(re.findall(r"\{\{[^}]+\}\}", value))
+    elif isinstance(value, dict):
+        for v in value.values():
+            found.extend(_find_unresolved_placeholders(v))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_find_unresolved_placeholders(item))
+    return found
+
+
 def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, Any]) -> Any:
     """Recursively replace {{nodeId.output}} and {{variableName}} in string values."""
     if isinstance(value, str):
@@ -324,17 +360,63 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
     return value
 
 
+async def _resolve_agent_id(agent_id: str | None, user_id: str) -> str | None:
+    """Resolve an agentId that may be a {{PlaceholderName}} to a real DB ID."""
+    if not agent_id:
+        return None
+
+    # Already looks like a real ObjectId (24 hex chars) — use as-is
+    if re.fullmatch(r"[0-9a-fA-F]{24}", agent_id):
+        return agent_id
+
+    # Extract name hint from {{AgentName}} pattern
+    m = re.fullmatch(r"\{\{(.+?)\}\}", agent_id.strip())
+    name_hint = m.group(1).strip() if m else agent_id.strip()
+
+    agents = await prisma.agent.find_many(where={"userId": user_id})
+
+    # 1. Exact name match (case-insensitive)
+    for a in agents:
+        if a.name.lower() == name_hint.lower():
+            return a.id
+
+    # 2. Partial match: hint words appear in agent name
+    hint_words = [w for w in re.split(r"\W+", name_hint.lower()) if w and w != "agent"]
+    for a in agents:
+        name_lower = a.name.lower()
+        if hint_words and all(w in name_lower for w in hint_words):
+            return a.id
+
+    # 3. Any word from hint in agent name
+    for a in agents:
+        name_lower = a.name.lower()
+        if hint_words and any(w in name_lower for w in hint_words):
+            return a.id
+
+    # 4. Fall back to main agent
+    for a in agents:
+        if a.kind == "main":
+            return a.id
+
+    return None
+
+
 async def _execute_agent_node(
     *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     data = node.get("data", {})
-    agent_id = data.get("agentId")
+    raw_agent_id = data.get("agentId")
     prompt = data.get("prompt", "Execute the assigned task.")
 
-    # Render template variables in the prompt
     if variables is None:
         variables = {}
+
+    # Render template variables in agentId and prompt
+    rendered_agent_id = _render(raw_agent_id, previous_outputs, variables) if raw_agent_id else raw_agent_id
     prompt = _render(prompt, previous_outputs, variables)
+
+    # Resolve placeholder names (e.g. {{MainAgent}}) to real DB agent IDs
+    agent_id = await _resolve_agent_id(rendered_agent_id, user_id)
 
     # Inject context from previous nodes
     if previous_outputs:
@@ -411,6 +493,14 @@ async def _execute_tool_node(
 
         raw_args = data.get("args", {})
         rendered_args = _render(raw_args, previous_outputs, variables)
+
+        # Warn about unresolved placeholders (they likely indicate missing variables)
+        unresolved = _find_unresolved_placeholders(rendered_args)
+        if unresolved:
+            logger.warning(
+                "Tool node %s has unresolved placeholders in args: %s",
+                node.get("id"), unresolved,
+            )
 
         result = await registry.invoke(
             name=tool_name,

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from langgraph.prebuilt import create_react_agent  # noqa: deprecation moved to langchain.agents
+from langchain.agents import create_agent
 from pydantic import BaseModel, Field
 
 from app.llm.langgraph.model import build_chat_model
@@ -32,6 +32,7 @@ class WorkerSpec:
     prompt: str
     description: str
     registry: ToolRegistry
+    context_messages: tuple = ()  # Last N messages from the main conversation for context
 
 
 def build_supervisor_app(
@@ -53,17 +54,24 @@ def build_supervisor_app(
             ctx=ToolContext(user_id=ctx.user_id, agent_id=w.id, conversation_id=ctx.conversation_id),
             allowed_tool_names=None,
         )
-        worker_app = create_react_agent(
+        worker_app = create_agent(
             model=worker_model,
             tools=worker_tools_lc,
             name=f"worker_{_safe_tool_suffix(w.id)}",
-            prompt=w.prompt,
+            system_prompt=w.prompt,
         )
 
-        async def _delegate(task: str, *, _worker_app: object = worker_app) -> str:
+        async def _delegate(
+            task: str,
+            *,
+            _worker_app: object = worker_app,
+            _ctx: tuple = w.context_messages,
+        ) -> str:
             if not hasattr(_worker_app, "ainvoke"):
                 return "Worker unavailable"
-            result = await getattr(_worker_app, "ainvoke")({"messages": [{"role": "user", "content": task}]})
+            # Prepend recent conversation context so the sub-agent has background
+            messages: list[dict[str, str]] = [*_ctx, {"role": "user", "content": task}]
+            result = await getattr(_worker_app, "ainvoke")({"messages": messages})
             if isinstance(result, dict) and "messages" in result:
                 msgs = result.get("messages")
                 if isinstance(msgs, list) and msgs:
@@ -87,11 +95,11 @@ def build_supervisor_app(
             )
         )
 
-    supervisor_app = create_react_agent(
+    supervisor_app = create_agent(
         model=model,
         tools=[*base_tools, *worker_tools],
         name="supervisor",
-        prompt=supervisor_prompt,
+        system_prompt=supervisor_prompt,
     )
     return supervisor_app
 

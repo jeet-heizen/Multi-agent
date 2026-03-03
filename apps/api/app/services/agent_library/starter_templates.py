@@ -92,7 +92,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "You are ContentWriter. Create engaging, well-structured content tailored to the target audience and platform. "
             "Research topics thoroughly before writing. Maintain consistent tone and style. Support SEO best practices for web content."
         ),
-        default_tools=["web_search", "web_scrape", "memory_search", "file_write"],
+        default_tools=["web_search", "memory_search", "file_write"],
         default_skills=["summarize", "memory"],
     ),
     StarterTemplate(
@@ -156,7 +156,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "Summarize, compare, and transform documents as requested. Preserve important formatting and structure. "
             "Handle large documents by processing in sections."
         ),
-        default_tools=["pdf_extract", "image_describe", "web_scrape", "file_read", "file_write", "json_transform", "memory_add"],
+        default_tools=["pdf_extract", "image_describe", "file_read", "file_write", "json_transform", "memory_add"],
         default_skills=["summarize", "memory"],
     ),
     StarterTemplate(

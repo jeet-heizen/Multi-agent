@@ -30,7 +30,7 @@ from app.tools.builtin.secrets_tools import SecretsHasTool
 from app.tools.builtin.shell_tools import ShellExecTool
 from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
 from app.tools.builtin.telegram_tools import TelegramSendMessageTool
-from app.tools.builtin.web_tools import WebScrapeTool, WebSearchTool
+from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.workflows_tools import WorkflowCreateTool
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.registry import ToolRegistry
@@ -51,7 +51,6 @@ def _builtin_tool_instances() -> list:
             SecretsHasTool(),
             ShellExecTool(),
             WebSearchTool(),
-            WebScrapeTool(),
             CronCreateTool(),
             CronListTool(),
             CronDeleteTool(),

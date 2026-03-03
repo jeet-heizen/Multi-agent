@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from langgraph.prebuilt import create_react_agent  # noqa: deprecation moved to langchain.agents
+from langchain.agents import create_agent
 
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
@@ -39,6 +39,11 @@ async def build_conversation_turn_app(
     if agent.kind == "main":
         supervisor_registry = await build_registry_for_agent(agent=agent, ctx=ctx)
         sub_agents = await prisma.agent.find_many(where={"userId": user_id, "kind": "sub"})
+
+        # Pass last 5 messages (excluding the current user message) as context to sub-agents.
+        # This gives sub-agents background on the conversation without duplicating the task.
+        context_messages: tuple = tuple(messages[-6:-1]) if len(messages) > 1 else ()
+
         worker_specs = [
             WorkerSpec(
                 id=a.id,
@@ -48,6 +53,7 @@ async def build_conversation_turn_app(
                 registry=await build_registry_for_agent(
                     agent=a, ctx=ToolContext(user_id=user_id, agent_id=a.id, conversation_id=conversation.id)
                 ),
+                context_messages=context_messages,
             )
             for a in sub_agents
         ]
@@ -69,11 +75,11 @@ async def build_conversation_turn_app(
     registry = await build_registry_for_agent(agent=agent, ctx=ctx)
     tools = registry_tools_to_langchain(registry=registry, ctx=ctx, allowed_tool_names=None)
     model = build_chat_model(streaming=True)
-    app = create_react_agent(
+    app = create_agent(
         model=model,
         tools=tools,
         name=agent.name,
-        prompt=agent.systemPrompt or "You are a helpful assistant.",
+        system_prompt=agent.systemPrompt or "You are a helpful assistant.",
     )
     return app, input_state
 

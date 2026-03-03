@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,13 @@ def load_main_agent_prompt() -> str:
     return _BASE_PROMPT
 
 
+def _safe_suffix(value: str) -> str:
+    """Mirror of supervisor._safe_tool_suffix — keep in sync."""
+    lowered = value.lower()
+    cleaned = re.sub(r"[^a-z0-9]+", "_", lowered).strip("_")
+    return cleaned[:40] or "agent"
+
+
 def build_supervisor_prompt(
     *,
     base_prompt: str | None,
@@ -27,18 +35,39 @@ def build_supervisor_prompt(
     # --- dynamic tools section ---
     tools = registry.list_tools()
     if tools:
-        lines = ["\n\n## Available Tools\n"]
+        lines = ["\n\n## Your Direct Tools\n"]
         for t in tools:
             lines.append(f"- `{t.name}` — {t.description}")
         prompt += "\n".join(lines)
 
-    # --- dynamic sub-agents section ---
+    # --- dynamic sub-agents section with rich per-agent delegation guide ---
     if sub_agents:
         lines = ["\n\n## Available Sub-Agents\n"]
-        lines.append("Use the corresponding `delegate_to_*` tool to hand off work.\n")
+        lines.append(
+            "> **IMPORTANT — Delegate whenever possible.** "
+            "When a task falls within any agent's specialization, use their delegation tool immediately. "
+            "Sub-agents have specialized tools and training that make them more effective in their domain. "
+            "Sub-agents receive the last few conversation messages as background context automatically, "
+            "but you must still include all key specifics in your task description.\n"
+        )
+
         for a in sub_agents:
             desc = _agent_one_liner(a)
-            lines.append(f"- **{a.name}** — {desc}")
+            tool_name = f"delegate_to_{_safe_suffix(a.name)}_{_safe_suffix(a.id)}"
+            lines.append(f"### {a.name}")
+            lines.append(f"**Specialization**: {desc}")
+            lines.append(f"**Delegation tool**: `{tool_name}`")
+            lines.append(
+                f"**Usage**: Call `{tool_name}(task=...)` with a clear, complete task description. "
+                "Include all relevant context (dates, names, IDs, URLs, constraints) the agent needs."
+            )
+            lines.append("")
+
+        lines.append(
+            "**Delegation reminder**: If you are unsure which agent to use, pick the closest match "
+            "and include a note in the task. Always prefer delegation to a specialist over handling "
+            "domain-specific tasks yourself."
+        )
         prompt += "\n".join(lines)
     else:
         prompt += (
@@ -55,7 +84,6 @@ def _agent_one_liner(agent: Agent) -> str:
     Prefer the explicit `description` field when present; otherwise derive a one-liner
     from the system prompt, and finally fall back to a generic label.
     """
-    # Prefer explicit description when available.
     desc = getattr(agent, "description", None)
     if isinstance(desc, str):
         desc = desc.strip()
@@ -65,7 +93,6 @@ def _agent_one_liner(agent: Agent) -> str:
     sp = (agent.systemPrompt or "").strip()
     if not sp:
         return "General-purpose assistant."
-    # Use the first sentence (up to 200 chars) as the description.
     first_line = sp.split("\n")[0].strip()
     if len(first_line) > 200:
         return first_line[:197] + "..."
