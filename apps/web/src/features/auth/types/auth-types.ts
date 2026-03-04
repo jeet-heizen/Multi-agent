@@ -6,6 +6,9 @@ export type TokenPair = {
 export type UserPublic = {
   id: string;
   email: string;
+  plan: string;
+  credits: number;
+  creditsResetAt: string;
   createdAt: string;
 };
 

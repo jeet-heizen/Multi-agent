@@ -2,6 +2,29 @@ import { apiFetch } from "@/lib/api";
 
 import type { AgentTemplatePublic } from "@/features/library/types/library-types";
 
+export type AdminUserPublic = {
+  id: string;
+  email: string;
+  plan: string;
+  credits: number;
+  creditsResetAt: string;
+  createdAt: string;
+};
+
+export async function adminListUsers(skip = 0, limit = 50): Promise<AdminUserPublic[]> {
+  return apiFetch<AdminUserPublic[]>(`/admin/users?skip=${skip}&limit=${limit}`, { method: "GET" });
+}
+
+export async function adminUpdateUser(
+  userId: string,
+  data: { plan?: string; credits?: number },
+): Promise<AdminUserPublic> {
+  return apiFetch<AdminUserPublic>(`/admin/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: data,
+  });
+}
+
 export async function adminListTemplates(): Promise<AgentTemplatePublic[]> {
   return apiFetch<AgentTemplatePublic[]>("/admin/agent-library", { method: "GET" });
 }

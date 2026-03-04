@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.schemas.auth import AuthResponse, LoginRequest, RefreshRequest, RegisterRequest, TokenPair
@@ -7,6 +9,18 @@ from app.services.agent_service import ensure_main_agent
 from app.services.user_service import get_user_by_email
 
 router = APIRouter()
+
+
+def _user_to_public(user: object) -> UserPublic:
+    """Build UserPublic with safe defaults for legacy users missing credit fields."""
+    return UserPublic(
+        id=getattr(user, "id"),
+        email=getattr(user, "email"),
+        plan=getattr(user, "plan", None) or "free",
+        credits=getattr(user, "credits", None) if getattr(user, "credits", None) is not None else 100,
+        creditsResetAt=getattr(user, "creditsResetAt", None) or datetime.now(timezone.utc),
+        createdAt=getattr(user, "createdAt"),
+    )
 
 
 @router.post("/register", response_model=AuthResponse)
@@ -19,7 +33,7 @@ async def register(payload: RegisterRequest) -> AuthResponse:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     return AuthResponse(
-        user=UserPublic(id=user.id, email=user.email, createdAt=user.createdAt),
+        user=_user_to_public(user),
         tokens=TokenPair(accessToken=tokens.access_token, refreshToken=tokens.refresh_token),
     )
 
@@ -40,7 +54,7 @@ async def login(payload: LoginRequest) -> AuthResponse:
     await ensure_main_agent(user_id=user.id)
 
     return AuthResponse(
-        user=UserPublic(id=user.id, email=user.email, createdAt=user.createdAt),
+        user=_user_to_public(user),
         tokens=TokenPair(accessToken=tokens.access_token, refreshToken=tokens.refresh_token),
     )
 

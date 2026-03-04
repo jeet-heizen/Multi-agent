@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, status
 from prisma.models import User
 
@@ -11,7 +13,14 @@ router = APIRouter()
 
 @router.get("", response_model=UserPublic)
 async def get_me(current_user: User = Depends(get_current_user)) -> UserPublic:
-    return UserPublic(id=current_user.id, email=current_user.email, createdAt=current_user.createdAt)
+    return UserPublic(
+        id=current_user.id,
+        email=current_user.email,
+        plan=getattr(current_user, "plan", None) or "free",
+        credits=getattr(current_user, "credits", None) if getattr(current_user, "credits", None) is not None else 100,
+        creditsResetAt=getattr(current_user, "creditsResetAt", None) or datetime.now(timezone.utc),
+        createdAt=current_user.createdAt,
+    )
 
 
 @router.get("/secrets", response_model=list[SecretKeyItem])

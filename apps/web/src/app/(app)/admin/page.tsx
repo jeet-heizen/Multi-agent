@@ -20,13 +20,185 @@ import {
   adminCreateTemplate,
   adminDeleteTemplate,
   adminListTemplates,
+  adminListUsers,
   adminUpdateTemplate,
+  adminUpdateUser,
 } from "@/features/admin/api/admin-api";
+import type { AdminUserPublic } from "@/features/admin/api/admin-api";
 import { listBuiltinTools } from "@/features/agents/api/tools-api";
 import { listSkills } from "@/features/skills/api/skills-api";
 import type { AgentTemplatePublic } from "@/features/library/types/library-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
+
+const PLANS = ["free", "plus", "pro"] as const;
+const PLAN_CREDITS: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
+
+// ─── Users panel ────────────────────────────────────────────────────────────
+
+function UsersPanel(): React.JSX.Element {
+  const [users, setUsers] = React.useState<AdminUserPublic[]>([]);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [editPlan, setEditPlan] = React.useState("");
+  const [editCredits, setEditCredits] = React.useState("");
+
+  async function reload() {
+    const u = await adminListUsers(0, 100);
+    setUsers(u);
+  }
+
+  React.useEffect(() => {
+    reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to load users"));
+  }, []);
+
+  function startEdit(u: AdminUserPublic) {
+    setEditingId(u.id);
+    setEditPlan(u.plan);
+    setEditCredits(String(u.credits));
+  }
+
+  async function saveEdit(userId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const data: { plan?: string; credits?: number } = {};
+      const originalUser = users.find((u) => u.id === userId);
+      if (editPlan && editPlan !== originalUser?.plan) data.plan = editPlan;
+      const parsedCredits = parseInt(editCredits, 10);
+      if (!isNaN(parsedCredits) && parsedCredits !== originalUser?.credits) data.credits = parsedCredits;
+      if (Object.keys(data).length > 0) {
+        const updated = await adminUpdateUser(userId, data);
+        setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+      }
+      setEditingId(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update user");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="p-6">
+      {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
+      <div className="rounded-xl border border-border overflow-hidden">
+        <div className="grid grid-cols-[1fr_120px_120px_160px_140px] gap-4 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div>Email</div>
+          <div>Plan</div>
+          <div>Credits</div>
+          <div>Joined</div>
+          <div>Actions</div>
+        </div>
+        <ScrollArea className="max-h-[calc(100vh-220px)]">
+          {users.map((u) => {
+            const isEditing = editingId === u.id;
+            const maxCredits = PLAN_CREDITS[u.plan] ?? 100;
+            return (
+              <div
+                key={u.id}
+                className="grid grid-cols-[1fr_120px_120px_160px_140px] items-center gap-4 border-b border-border px-4 py-3 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{u.email}</p>
+                </div>
+
+                {/* Plan */}
+                <div>
+                  {isEditing ? (
+                    <select
+                      className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                      value={editPlan}
+                      onChange={(e) => setEditPlan(e.target.value)}
+                    >
+                      {PLANS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="rounded-full border border-border px-2 py-0.5 text-xs capitalize">
+                      {u.plan}
+                    </span>
+                  )}
+                </div>
+
+                {/* Credits */}
+                <div>
+                  {isEditing ? (
+                    <Input
+                      type="number"
+                      className="h-7 w-full text-xs"
+                      value={editCredits}
+                      onChange={(e) => setEditCredits(e.target.value)}
+                      min={0}
+                      max={maxCredits * 10}
+                    />
+                  ) : (
+                    <span className="text-sm">
+                      {u.credits.toLocaleString()}
+                      <span className="text-muted-foreground text-xs"> / {maxCredits.toLocaleString()}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Joined */}
+                <div className="text-xs text-muted-foreground">
+                  {new Date(u.createdAt).toLocaleDateString(undefined, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-2">
+                  {isEditing ? (
+                    <>
+                      <Button
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy}
+                        onClick={() => void saveEdit(u.id)}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy}
+                        onClick={() => setEditingId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => startEdit(u)}
+                    >
+                      Edit
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {users.length === 0 && (
+            <div className="px-4 py-8 text-center text-sm text-muted-foreground">No users found.</div>
+          )}
+        </ScrollArea>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main admin page ────────────────────────────────────────────────────────
 
 export default function AdminPage(): React.JSX.Element {
   const router = useRouter();
@@ -180,213 +352,243 @@ export default function AdminPage(): React.JSX.Element {
   }
 
   return (
-    <div className="grid min-h-screen grid-cols-[300px_1fr]">
-      {/* Sidebar: template list */}
-      <aside className="border-r bg-card">
-        <div className="flex items-center justify-between p-4">
-          <div className="text-sm font-medium">Admin - Templates</div>
-          <Button variant="ghost" size="sm" asChild>
-            <Link href="/chat">Back</Link>
-          </Button>
+    <div className="flex min-h-screen flex-col">
+      {/* Top nav */}
+      <div className="flex items-center justify-between border-b px-4 py-3">
+        <span className="text-sm font-semibold">Admin</span>
+        <Button variant="ghost" size="sm" asChild>
+          <Link href="/chat">Back to Chat</Link>
+        </Button>
+      </div>
+
+      <Tabs defaultValue="templates" className="flex flex-1 flex-col">
+        <div className="border-b px-4">
+          <TabsList className="h-10 bg-transparent p-0 gap-0">
+            <TabsTrigger
+              value="templates"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Agent Library
+            </TabsTrigger>
+            <TabsTrigger
+              value="users"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Users
+            </TabsTrigger>
+          </TabsList>
         </div>
-        <Separator />
-        <div className="p-2">
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <Button variant="secondary" size="sm" className="w-full">
-                New template
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create agent template</DialogTitle>
-              </DialogHeader>
-              <div className="grid gap-3">
-                <div className="grid gap-2">
-                  <Label htmlFor="admin-name">Name</Label>
-                  <Input id="admin-name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="admin-desc">Description</Label>
-                  <Input id="admin-desc" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="admin-prompt">System prompt (optional)</Label>
-                  <Textarea
-                    id="admin-prompt"
-                    value={newPrompt}
-                    onChange={(e) => setNewPrompt(e.target.value)}
-                    rows={6}
-                  />
-                </div>
-                <Button
-                  onClick={() => void onCreate()}
-                  disabled={isBusy || !newName.trim() || !newDesc.trim()}
-                >
-                  Create
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
-        </div>
-        <Separator />
-        <ScrollArea className="h-[calc(100vh-130px)]">
-          <div className="p-2">
-            {templates.map((t) => (
-              <button
-                key={t.id}
-                className={[
-                  "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm",
-                  selectedId === t.id ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-                ].join(" ")}
-                onClick={() => setSelectedId(t.id)}
-              >
-                <span className="truncate">{t.name}</span>
-                <span className="text-xs text-muted-foreground">{t.visibility}</span>
-              </button>
-            ))}
-          </div>
-        </ScrollArea>
-      </aside>
 
-      {/* Main content: edit selected template */}
-      <main className="p-4">
-        {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
-
-        {selected ? (
-          <div className="grid gap-4">
-            <Card>
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <CardTitle>{selected.name}</CardTitle>
-                    <CardDescription>{selected.description}</CardDescription>
-                  </div>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={isBusy}
-                    onClick={() => void onDelete(selected.id)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  Visibility: {selected.visibility} &middot; Owner: {selected.ownerUserId ?? "system"}
-                </div>
-              </CardHeader>
-            </Card>
-
-            {/* System Prompt */}
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">System Prompt</CardTitle>
-                  {!editingPrompt ? (
-                    <Button variant="outline" size="sm" onClick={() => setEditingPrompt(true)}>
-                      Edit
+        {/* ── Agent Library tab ── */}
+        <TabsContent value="templates" className="m-0 flex-1">
+          <div className="grid h-full grid-cols-[300px_1fr]">
+            {/* Sidebar: template list */}
+            <aside className="border-r bg-card">
+              <div className="p-2">
+                <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+                  <DialogTrigger asChild>
+                    <Button variant="secondary" size="sm" className="w-full">
+                      New template
                     </Button>
-                  ) : (
-                    <div className="flex gap-2">
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Create agent template</DialogTitle>
+                    </DialogHeader>
+                    <div className="grid gap-3">
+                      <div className="grid gap-2">
+                        <Label htmlFor="admin-name">Name</Label>
+                        <Input id="admin-name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                      </div>
+                      <div className="grid gap-2">
+                        <Label htmlFor="admin-desc">Description</Label>
+                        <Input id="admin-desc" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
+                      </div>
+                      <div className="grid gap-2">
+                        <Label htmlFor="admin-prompt">System prompt (optional)</Label>
+                        <Textarea
+                          id="admin-prompt"
+                          value={newPrompt}
+                          onChange={(e) => setNewPrompt(e.target.value)}
+                          rows={6}
+                        />
+                      </div>
                       <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setPromptDraft(selected.systemPrompt ?? "");
-                          setEditingPrompt(false);
-                        }}
+                        onClick={() => void onCreate()}
+                        disabled={isBusy || !newName.trim() || !newDesc.trim()}
                       >
-                        Cancel
-                      </Button>
-                      <Button size="sm" disabled={isBusy} onClick={() => void onSavePrompt()}>
-                        Save
+                        Create
                       </Button>
                     </div>
-                  )}
+                  </DialogContent>
+                </Dialog>
+              </div>
+              <Separator />
+              <ScrollArea className="h-[calc(100vh-160px)]">
+                <div className="p-2">
+                  {templates.map((t) => (
+                    <button
+                      key={t.id}
+                      className={[
+                        "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm",
+                        selectedId === t.id ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+                      ].join(" ")}
+                      onClick={() => setSelectedId(t.id)}
+                    >
+                      <span className="truncate">{t.name}</span>
+                      <span className="text-xs text-muted-foreground">{t.visibility}</span>
+                    </button>
+                  ))}
                 </div>
-              </CardHeader>
-              <CardContent>
-                {editingPrompt ? (
-                  <Textarea
-                    value={promptDraft}
-                    onChange={(e) => setPromptDraft(e.target.value)}
-                    rows={10}
-                    className="font-mono text-sm"
-                  />
-                ) : (
-                  <pre className="whitespace-pre-wrap rounded-md bg-muted p-3 text-sm">
-                    {selected.systemPrompt || "(no system prompt)"}
-                  </pre>
-                )}
-              </CardContent>
-            </Card>
+              </ScrollArea>
+            </aside>
 
-            {/* Tools & Skills */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Default Tools &amp; Skills</CardTitle>
-                <CardDescription>
-                  These are assigned to agents created from this template.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Tabs defaultValue="tools">
-                  <TabsList>
-                    <TabsTrigger value="tools">Tools ({selected.defaultEnabledToolNames.length})</TabsTrigger>
-                    <TabsTrigger value="skills">Skills ({selected.defaultEnabledSkillNames.length})</TabsTrigger>
-                  </TabsList>
+            {/* Main content: edit selected template */}
+            <main className="p-4">
+              {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
 
-                  <TabsContent value="tools" className="mt-4">
-                    <div className="grid gap-2">
-                      {tools.map((t) => {
-                        const checked = selected.defaultEnabledToolNames.includes(t.name);
-                        return (
-                          <label key={t.name} className="flex items-start gap-3 rounded-md border p-3">
-                            <Checkbox
-                              checked={checked}
-                              disabled={isBusy}
-                              onCheckedChange={() => void toggleTool(t.name)}
-                            />
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium">{t.name}</div>
-                              <div className="text-sm text-muted-foreground">{t.description}</div>
-                            </div>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </TabsContent>
+              {selected ? (
+                <div className="grid gap-4">
+                  <Card>
+                    <CardHeader>
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <CardTitle>{selected.name}</CardTitle>
+                          <CardDescription>{selected.description}</CardDescription>
+                        </div>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => void onDelete(selected.id)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        Visibility: {selected.visibility} &middot; Owner: {selected.ownerUserId ?? "system"}
+                      </div>
+                    </CardHeader>
+                  </Card>
 
-                  <TabsContent value="skills" className="mt-4">
-                    <div className="grid gap-2">
-                      {skills.map((s) => {
-                        const checked = selected.defaultEnabledSkillNames.includes(s.name);
-                        return (
-                          <label key={s.name} className="flex items-start gap-3 rounded-md border p-3">
-                            <Checkbox
-                              checked={checked}
-                              disabled={isBusy}
-                              onCheckedChange={() => void toggleSkill(s.name)}
-                            />
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium">{s.name}</div>
-                              <div className="text-sm text-muted-foreground">{s.description}</div>
-                            </div>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </TabsContent>
-                </Tabs>
-              </CardContent>
-            </Card>
+                  {/* System Prompt */}
+                  <Card>
+                    <CardHeader>
+                      <div className="flex items-center justify-between">
+                        <CardTitle className="text-base">System Prompt</CardTitle>
+                        {!editingPrompt ? (
+                          <Button variant="outline" size="sm" onClick={() => setEditingPrompt(true)}>
+                            Edit
+                          </Button>
+                        ) : (
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setPromptDraft(selected.systemPrompt ?? "");
+                                setEditingPrompt(false);
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                            <Button size="sm" disabled={isBusy} onClick={() => void onSavePrompt()}>
+                              Save
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {editingPrompt ? (
+                        <Textarea
+                          value={promptDraft}
+                          onChange={(e) => setPromptDraft(e.target.value)}
+                          rows={10}
+                          className="font-mono text-sm"
+                        />
+                      ) : (
+                        <pre className="whitespace-pre-wrap rounded-md bg-muted p-3 text-sm">
+                          {selected.systemPrompt || "(no system prompt)"}
+                        </pre>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  {/* Tools & Skills */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-base">Default Tools &amp; Skills</CardTitle>
+                      <CardDescription>
+                        These are assigned to agents created from this template.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Tabs defaultValue="tools">
+                        <TabsList>
+                          <TabsTrigger value="tools">Tools ({selected.defaultEnabledToolNames.length})</TabsTrigger>
+                          <TabsTrigger value="skills">Skills ({selected.defaultEnabledSkillNames.length})</TabsTrigger>
+                        </TabsList>
+
+                        <TabsContent value="tools" className="mt-4">
+                          <div className="grid gap-2">
+                            {tools.map((t) => {
+                              const checked = selected.defaultEnabledToolNames.includes(t.name);
+                              return (
+                                <label key={t.name} className="flex items-start gap-3 rounded-md border p-3">
+                                  <Checkbox
+                                    checked={checked}
+                                    disabled={isBusy}
+                                    onCheckedChange={() => void toggleTool(t.name)}
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-sm font-medium">{t.name}</div>
+                                    <div className="text-sm text-muted-foreground">{t.description}</div>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </TabsContent>
+
+                        <TabsContent value="skills" className="mt-4">
+                          <div className="grid gap-2">
+                            {skills.map((s) => {
+                              const checked = selected.defaultEnabledSkillNames.includes(s.name);
+                              return (
+                                <label key={s.name} className="flex items-start gap-3 rounded-md border p-3">
+                                  <Checkbox
+                                    checked={checked}
+                                    disabled={isBusy}
+                                    onCheckedChange={() => void toggleSkill(s.name)}
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-sm font-medium">{s.name}</div>
+                                    <div className="text-sm text-muted-foreground">{s.description}</div>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </TabsContent>
+                      </Tabs>
+                    </CardContent>
+                  </Card>
+                </div>
+              ) : (
+                <Card className="p-6">
+                  <p className="text-sm text-muted-foreground">Select a template to edit.</p>
+                </Card>
+              )}
+            </main>
           </div>
-        ) : (
-          <Card className="p-6">
-            <p className="text-sm text-muted-foreground">Select a template to edit.</p>
-          </Card>
-        )}
-      </main>
+        </TabsContent>
+
+        {/* ── Users tab ── */}
+        <TabsContent value="users" className="m-0 flex-1">
+          <UsersPanel />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

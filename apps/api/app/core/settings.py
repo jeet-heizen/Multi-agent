@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     EXA_API_KEY: str | None = None
     TAVILY_API_KEY: str | None = None
     ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
+    PLAN_CREDITS: dict[str, int] = {"free": 100, "plus": 1000, "pro": 5000}
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
@@ -40,6 +41,7 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
     APP_GMAIL_SENDER: str = "jeetghoshmem@gmail.com"
     TUNNEL_URL: str | None = None
+    google_api_key: str | None = None
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

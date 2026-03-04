@@ -1,13 +1,17 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from prisma.models import User
 
 from app.api.deps import get_admin_user
+from app.db.client import prisma
 from app.schemas.agent_library import (
     AgentTemplateCreateRequest,
     AgentTemplatePublic,
     AgentTemplateUpdateRequest,
     coerce_template_visibility,
 )
+from app.schemas.user import AdminUserPublic, AdminUserUpdateRequest
 from app.services.agent_library.service import (
     create_template,
     delete_template,
@@ -15,6 +19,7 @@ from app.services.agent_library.service import (
     list_all_templates,
     update_template,
 )
+from app.services.credit_service import admin_set_credits, admin_set_plan
 
 router = APIRouter()
 
@@ -103,3 +108,40 @@ async def admin_delete_template(
     deleted = await delete_template(template_id=template_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+
+
+def _user_to_public(u: User) -> AdminUserPublic:
+    return AdminUserPublic(
+        id=u.id,
+        email=u.email,
+        plan=getattr(u, "plan", None) or "free",
+        credits=getattr(u, "credits", None) if getattr(u, "credits", None) is not None else 100,
+        creditsResetAt=getattr(u, "creditsResetAt", None) or datetime.now(timezone.utc),
+        createdAt=u.createdAt,
+    )
+
+
+@router.get("/users", response_model=list[AdminUserPublic])
+async def admin_list_users(
+    skip: int = 0,
+    limit: int = 50,
+    _admin: User = Depends(get_admin_user),
+) -> list[AdminUserPublic]:
+    users = await prisma.user.find_many(skip=skip, take=limit, order={"createdAt": "desc"})
+    return [_user_to_public(u) for u in users]
+
+
+@router.patch("/users/{user_id}", response_model=AdminUserPublic)
+async def admin_update_user(
+    user_id: str,
+    payload: AdminUserUpdateRequest,
+    _admin: User = Depends(get_admin_user),
+) -> AdminUserPublic:
+    user = await prisma.user.find_unique(where={"id": user_id})
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if payload.plan is not None:
+        user = await admin_set_plan(user_id=user_id, plan=payload.plan)
+    if payload.credits is not None:
+        user = await admin_set_credits(user_id=user_id, credits=payload.credits)
+    return _user_to_public(user)

@@ -14,6 +14,7 @@ import {
   LogOut,
   Hammer,
   Clock,
+  Zap,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -39,6 +40,12 @@ export function AppSidebar() {
     if (state.status !== "authenticated") return "?";
     return (state.user.email?.[0] ?? "U").toUpperCase();
   }, [state]);
+
+  const planCredits: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
+  const credits = state.status === "authenticated" ? state.user.credits : null;
+  const plan = state.status === "authenticated" ? state.user.plan : null;
+  const maxCredits = plan ? (planCredits[plan] ?? 100) : 100;
+  const creditPct = credits !== null ? Math.max(0, Math.min(100, (credits / maxCredits) * 100)) : 0;
 
   return (
     <aside className="flex h-screen w-16 flex-col items-center border-r border-sidebar-border bg-sidebar py-4">
@@ -76,6 +83,29 @@ export function AppSidebar() {
           );
         })}
       </nav>
+
+      {/* Credits indicator */}
+      {credits !== null && (
+        <Link
+          href="/settings"
+          title={`${credits} / ${maxCredits} credits (${plan})`}
+          className="group relative mb-2 flex flex-col items-center gap-0.5"
+        >
+          <div className="flex size-10 items-center justify-center rounded-lg text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors">
+            <Zap className="size-4" />
+          </div>
+          <div className="h-1 w-8 rounded-full bg-sidebar-accent overflow-hidden">
+            <div
+              className="h-full rounded-full bg-primary transition-all"
+              style={{ width: `${creditPct}%` }}
+            />
+          </div>
+          <span className="pointer-events-none absolute left-full ml-2 hidden rounded-md bg-popover px-2 py-1.5 text-xs text-popover-foreground shadow-md group-hover:block whitespace-nowrap">
+            <span className="font-semibold capitalize">{plan}</span> plan<br />
+            {credits.toLocaleString()} / {maxCredits.toLocaleString()} credits
+          </span>
+        </Link>
+      )}
 
       {/* Bottom actions */}
       <div className="flex flex-col items-center gap-2">

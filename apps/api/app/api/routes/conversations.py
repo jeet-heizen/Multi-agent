@@ -12,6 +12,7 @@ from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
 from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
 from app.services.message_service import MessageError, add_user_message, list_messages
+from app.services.credit_service import check_and_reset_monthly, deduct_credit
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
 
@@ -150,6 +151,11 @@ async def run_chat_turn(
     payload: MessageCreateRequest,
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
+    # Check and reset monthly credits if needed, then enforce credit limit
+    user = await check_and_reset_monthly(current_user)
+    if user.credits <= 0:
+        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail="No credits remaining. Please upgrade your plan.")
+
     try:
         await add_user_message(
             user_id=current_user.id,
@@ -197,6 +203,7 @@ async def run_chat_turn(
                     "metadata": json.dumps(metadata) if metadata else None,
                 }
             )
+            await deduct_credit(user_id=current_user.id, amount=1, conversation_id=conversation_id)
         if needs_title:
             title = await generate_title(
                 conversation_id=conversation_id,

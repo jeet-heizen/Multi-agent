@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Key, Trash2, Plus, AlertTriangle } from "lucide-react";
+import { Key, Trash2, Plus, AlertTriangle, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,13 @@ import type { SecretKeyItem } from "@/features/settings/types/secrets-types";
 function getApiBaseUrlFromEnv(): string {
   return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 }
+
+const PLAN_CREDITS: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
+const PLAN_COLORS: Record<string, string> = {
+  free: "text-muted-foreground border-border",
+  plus: "text-blue-600 border-blue-300 dark:text-blue-400 dark:border-blue-700",
+  pro: "text-purple-600 border-purple-300 dark:text-purple-400 dark:border-purple-700",
+};
 
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
@@ -70,6 +77,15 @@ export default function SettingsPage(): React.JSX.Element {
     }
   }
 
+  const user = state.status === "authenticated" ? state.user : null;
+  const userPlan = user?.plan ?? "free";
+  const userCredits = user?.credits ?? 0;
+  const maxCredits = PLAN_CREDITS[userPlan] ?? 100;
+  const creditPct = Math.max(0, Math.min(100, (userCredits / maxCredits) * 100));
+  const nextReset = user?.creditsResetAt
+    ? new Date(new Date(user.creditsResetAt).getFullYear(), new Date(user.creditsResetAt).getMonth() + 1, 1).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+    : null;
+
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto max-w-4xl p-6">
@@ -80,6 +96,62 @@ export default function SettingsPage(): React.JSX.Element {
             Manage your API keys, secrets, and external account connections to power your agents.
           </p>
         </div>
+
+        {/* Subscription section */}
+        <section className="mb-8">
+          <h2 className="mb-4 text-lg font-semibold">Subscription</h2>
+          <Card className="border-border">
+            <CardContent className="p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10">
+                    <Zap className="size-5 text-primary" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold">Current Plan</span>
+                      <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${PLAN_COLORS[userPlan] ?? PLAN_COLORS.free}`}>
+                        {userPlan}
+                      </span>
+                    </div>
+                    {nextReset && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">Resets {nextReset}</p>
+                    )}
+                  </div>
+                </div>
+                <div className="text-right text-sm">
+                  <span className="font-semibold">{userCredits.toLocaleString()}</span>
+                  <span className="text-muted-foreground"> / {maxCredits.toLocaleString()} credits</span>
+                </div>
+              </div>
+              <div className="mt-4">
+                <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                  <span>Credits used</span>
+                  <span>{Math.round(100 - creditPct)}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: `${creditPct}%` }}
+                  />
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-3 gap-3 text-center text-xs">
+                {(["free", "plus", "pro"] as const).map((p) => (
+                  <div
+                    key={p}
+                    className={`rounded-lg border p-3 ${userPlan === p ? "border-primary bg-primary/5" : "border-border"}`}
+                  >
+                    <div className="font-semibold capitalize">{p}</div>
+                    <div className="text-muted-foreground">{PLAN_CREDITS[p]?.toLocaleString()} credits/mo</div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </section>
+
+        <Separator className="my-8" />
 
         {/* Secrets section */}
         <section className="mb-8">

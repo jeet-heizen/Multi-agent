@@ -8,11 +8,14 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
-  email        String   @unique
-  passwordHash String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  email           String   @unique
+  passwordHash    String
+  plan            String?
+  credits         Int?
+  creditsResetAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   refreshTokens    RefreshToken[]
   secrets          Secret[]
@@ -28,6 +31,20 @@ model User {
   workflowTemplates WorkflowTemplate[]
   googleOAuthToken GoogleOAuthToken?
   chatChannels     ChatChannel[]
+  creditLogs       CreditLog[]
+}
+
+model CreditLog {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  conversationId String?
+  amount         Int
+  reason         String
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model DataStore {
