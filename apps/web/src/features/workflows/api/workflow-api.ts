@@ -1,4 +1,7 @@
-import { apiFetch } from "@/lib/api";
+import { apiFetch, ApiError } from "@/lib/api";
+import { getAccessToken } from "@/features/auth/utils/token-storage";
+
+export type ApiHeader = { key: string; value: string };
 
 export type WorkflowNode = {
   id: string;
@@ -12,6 +15,12 @@ export type WorkflowNode = {
     condition?: string;
     args?: Record<string, unknown>;
     variables?: Record<string, string>;
+    // api_call node fields
+    url?: string;
+    method?: string;
+    apiHeaders?: ApiHeader[];
+    bodyType?: "none" | "json" | "text";
+    bodyContent?: string;
     // Execution status overlay (populated after a run)
     executionStatus?: "completed" | "failed" | "evaluated" | "running";
     executionOutput?: unknown;
@@ -49,6 +58,11 @@ export type WorkflowRunPublic = {
   output: Record<string, NodeOutput> | null;
   startedAt: string;
   finishedAt: string | null;
+};
+
+export type WorkflowRunResponse = {
+  run: WorkflowRunPublic;
+  missingSecrets: string[];
 };
 
 export type NodeOutput = {
@@ -128,8 +142,8 @@ export async function deleteWorkflow(id: string): Promise<void> {
 export async function runWorkflow(
   id: string,
   variables?: Record<string, string>,
-): Promise<WorkflowRunPublic> {
-  return apiFetch<WorkflowRunPublic>(`/workflows/${id}/run`, {
+): Promise<WorkflowRunResponse> {
+  return apiFetch<WorkflowRunResponse>(`/workflows/${id}/run`, {
     method: "POST",
     body: variables ? { variables } : {},
   });
@@ -139,6 +153,92 @@ export async function listWorkflowRuns(id: string): Promise<WorkflowRunPublic[]>
   return apiFetch<WorkflowRunPublic[]>(`/workflows/${id}/runs`, { method: "GET" });
 }
 
+export async function rerunWorkflowNode(
+  workflowId: string,
+  runId: string,
+  nodeId: string,
+): Promise<NodeOutput> {
+  return apiFetch<NodeOutput>(`/workflows/${workflowId}/runs/${runId}/rerun-node`, {
+    method: "POST",
+    body: { nodeId },
+  });
+}
+
+export async function aiEditWorkflow(id: string, instruction: string): Promise<WorkflowPublic> {
+  return apiFetch<WorkflowPublic>(`/workflows/${id}/ai-edit`, {
+    method: "POST",
+    body: { instruction },
+  });
+}
+
 export async function listTools(): Promise<ToolPublic[]> {
   return apiFetch<ToolPublic[]>("/tools", { method: "GET" });
+}
+
+// ─── Workflow streaming types ────────────────────────────────────────────────
+
+export type WorkflowStreamEvent =
+  | { type: "node_start"; nodeId: string; nodeType: string }
+  | { type: "node_done"; nodeId: string; status: "completed" | "failed" | "evaluated"; output: Record<string, unknown> }
+  | { type: "run_done"; runId: string; status: string }
+  | { type: "missing_secrets"; keys: string[] }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
+export async function* runWorkflowStream(
+  id: string,
+  variables?: Record<string, string>,
+): AsyncGenerator<WorkflowStreamEvent> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  if (!token) throw new ApiError("Not authenticated", 401);
+
+  const res = await fetch(`${baseUrl}/workflows/${id}/run-stream`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(variables ? { variables } : {}),
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || res.statusText, res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const rawEvent = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+
+      const dataLine = rawEvent
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.startsWith("data:"));
+
+      const data = dataLine ? dataLine.replace(/^data:\s?/, "") : "";
+      if (data === "[DONE]") {
+        yield { type: "done" };
+        return;
+      }
+      if (data.startsWith("[EVENT]")) {
+        try {
+          const parsed = JSON.parse(data.slice("[EVENT]".length));
+          yield parsed as WorkflowStreamEvent;
+        } catch {
+          // ignore malformed events
+        }
+      }
+    }
+  }
 }

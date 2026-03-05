@@ -33,3 +33,13 @@ export async function addWorkflowTemplateToWorkspace(templateId: string): Promis
   });
 }
 
+export async function publishWorkflowAsTemplate(
+  workflowId: string,
+  values: { name: string; description: string; category: string },
+): Promise<WorkflowTemplatePublic> {
+  return apiFetch<WorkflowTemplatePublic>(
+    `/workflow-library?workflow_id=${encodeURIComponent(workflowId)}`,
+    { method: "POST", body: values },
+  );
+}
+

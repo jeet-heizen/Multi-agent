@@ -28,6 +28,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { listAgents } from "@/features/agents/api/agents-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
@@ -36,9 +44,11 @@ import {
   createWorkflow,
   updateWorkflow,
   deleteWorkflow,
-  runWorkflow,
+  runWorkflowStream,
   listWorkflowRuns,
   listTools,
+  aiEditWorkflow,
+  rerunWorkflowNode,
   type WorkflowNode,
   type WorkflowPublic,
   type WorkflowRunPublic,
@@ -46,7 +56,9 @@ import {
   type ToolPublic,
   type JsonSchema,
   type JsonSchemaProperty,
+  type ApiHeader,
 } from "@/features/workflows/api/workflow-api";
+import { publishWorkflowAsTemplate } from "@/features/library/api/library-api";
 
 /* -------------------------------------------------------------------------- */
 /*  Auto-layout helper                                                         */
@@ -227,12 +239,34 @@ function ConditionNode({ data }: { data: NodeData }) {
   );
 }
 
+function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: string } }) {
+  const status = data.executionStatus;
+  const borderCls =
+    status === "completed"
+      ? "border-green-400 shadow-green-500/20 shadow-md"
+      : status === "failed"
+        ? "border-red-400 shadow-red-500/20 shadow-md"
+        : "border-orange-500";
+  return (
+    <div className={`relative min-w-[150px] rounded-lg border-2 bg-orange-500/10 px-4 py-3 text-sm ${borderCls}`}>
+      <StatusRing status={status} />
+      <Handle type="target" position={Position.Top} className="!bg-orange-500!" />
+      <div className="font-semibold text-orange-400">API Call</div>
+      <div className="mt-1 text-[10px] text-muted-foreground font-mono">
+        {data.method || "GET"} {data.url ? data.url.replace(/^https?:\/\//, "").slice(0, 28) + (data.url.length > 35 ? "…" : "") : "No URL set"}
+      </div>
+      <Handle type="source" position={Position.Bottom} className="!bg-orange-500!" />
+    </div>
+  );
+}
+
 const nodeTypes: NodeTypes = {
   start: StartNode,
   end: EndNode,
   agent_call: AgentCallNode,
   tool_call: ToolCallNode,
   condition: ConditionNode,
+  api_call: ApiCallNode,
 };
 
 /* -------------------------------------------------------------------------- */
@@ -288,22 +322,20 @@ function extractEnumValues(pattern?: string): string[] {
   return m[1].split("|");
 }
 
+type UpstreamNodeRef = { id: string; label: string; type: string; refs: Array<{ path: string; label: string }> };
+
 interface FieldProps {
   fieldKey: string;
   prop: JsonSchemaProperty;
   value: unknown;
   onChange: (val: unknown) => void;
-  upstreamNodes: Array<{ id: string; label: string }>;
+  upstreamNodes: UpstreamNodeRef[];
   isRequired: boolean;
 }
 
 function SchemaField({ fieldKey, prop, value, onChange, upstreamNodes, isRequired }: FieldProps) {
   const fieldType = inferFieldType(fieldKey, prop);
   const displayName = fieldKey.replace(/_/g, " ").replace(/([A-Z])/g, " $1").trim();
-
-  const insertTemplate = (curVal: string, nodeId: string) => {
-    return curVal + `{{${nodeId}.output}}`;
-  };
 
   const UpstreamHelper = ({ currentVal, onInsert }: { currentVal: string; onInsert: (v: string) => void }) => {
     if (!upstreamNodes.length) return null;
@@ -313,14 +345,18 @@ function SchemaField({ fieldKey, prop, value, onChange, upstreamNodes, isRequire
         defaultValue=""
         onChange={(e) => {
           if (e.target.value) {
-            onInsert(insertTemplate(currentVal, e.target.value));
+            onInsert(currentVal + `{{${e.target.value}}}`);
             e.target.value = "";
           }
         }}
       >
         <option value="">+ ref</option>
         {upstreamNodes.map((n) => (
-          <option key={n.id} value={n.id}>{n.label}</option>
+          <optgroup key={n.id} label={n.label}>
+            {n.refs.map((r) => (
+              <option key={r.path} value={r.path}>{r.label}</option>
+            ))}
+          </optgroup>
         ))}
       </select>
     );
@@ -535,7 +571,7 @@ interface SchemaFormProps {
   schema: JsonSchema;
   value: Record<string, unknown>;
   onChange: (val: Record<string, unknown>) => void;
-  upstreamNodes: Array<{ id: string; label: string }>;
+  upstreamNodes: UpstreamNodeRef[];
 }
 
 function SchemaForm({ schema, value, onChange, upstreamNodes }: SchemaFormProps) {
@@ -571,8 +607,8 @@ function SchemaForm({ schema, value, onChange, upstreamNodes }: SchemaFormProps)
             prop={resolvedProp}
             value={fieldVal}
             onChange={(v) => onChange({ ...value, [key]: v })}
-            upstreamNodes={upstreamNodes}
-            isRequired={required.has(key)}
+            upstreamNodes={upstreamNodes.map((n) => ({ id: n.id, label: n.label, type: n.type ?? "", refs: n.refs }))}
+            isRequired={required.has(key) as boolean}
           />
         );
       })}
@@ -584,35 +620,231 @@ function SchemaForm({ schema, value, onChange, upstreamNodes }: SchemaFormProps)
 /*  Run Output Panel                                                           */
 /* -------------------------------------------------------------------------- */
 
-function NodeOutputCard({
+/* Detect if a string looks like markdown (has headers, lists, bold, code blocks, etc.) */
+function looksLikeMarkdown(str: string): boolean {
+  return /^#{1,6} |^[-*+] |\*\*|^```|`[^`]|\[.+\]\(|^> /m.test(str);
+}
+
+/* Render a single value: markdown string, plain string, or primitive */
+function ValueRenderer({ value }: { value: unknown }) {
+  if (typeof value === "string") {
+    if (looksLikeMarkdown(value)) {
+      return (
+        <div className="prose prose-sm prose-invert max-w-none text-sm leading-relaxed">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{value}</ReactMarkdown>
+        </div>
+      );
+    }
+    return <span className="text-sm text-foreground whitespace-pre-wrap wrap-break-word">{value}</span>;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return <span className="text-sm font-mono text-blue-300">{String(value)}</span>;
+  }
+  if (value === null) {
+    return <span className="text-sm font-mono text-muted-foreground">null</span>;
+  }
+  return null;
+}
+
+/* Recursive accordion for objects and arrays */
+function JsonAccordion({ data, depth = 0 }: { data: unknown; depth?: number }) {
+  if (Array.isArray(data)) {
+    return (
+      <div className="space-y-1">
+        {data.map((item, i) => (
+          <JsonAccordionNode key={i} label={String(i)} value={item} depth={depth} />
+        ))}
+      </div>
+    );
+  }
+  if (data !== null && typeof data === "object") {
+    return (
+      <div className="space-y-1">
+        {Object.entries(data as Record<string, unknown>).map(([k, v]) => (
+          <JsonAccordionNode key={k} label={k} value={v} depth={depth} />
+        ))}
+      </div>
+    );
+  }
+  return <ValueRenderer value={data} />;
+}
+
+function JsonAccordionNode({ label, value, depth }: { label: string; value: unknown; depth: number }) {
+  const isComplex = value !== null && typeof value === "object";
+  const [open, setOpen] = React.useState(depth < 1);
+
+  if (!isComplex) {
+    return (
+      <div className={`flex gap-2 items-start rounded px-2 py-1 ${depth === 0 ? "bg-muted/30" : ""}`}>
+        <span className="text-xs font-mono text-muted-foreground shrink-0 pt-0.5">{label}:</span>
+        <ValueRenderer value={value} />
+      </div>
+    );
+  }
+
+  const childCount = Array.isArray(value) ? value.length : Object.keys(value as object).length;
+
+  return (
+    <div className={`rounded border border-border/40 ${depth === 0 ? "bg-muted/20" : "bg-muted/10"}`}>
+      <button
+        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-muted/30 transition-colors"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="text-[10px] text-muted-foreground shrink-0">{open ? "▼" : "▶"}</span>
+        <span className="text-xs font-mono font-medium text-foreground">{label}</span>
+        {!open && (
+          <span className="text-[10px] text-muted-foreground ml-1">
+            {Array.isArray(value) ? `[${childCount}]` : `{${childCount}}`}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="px-3 pb-2 pt-1 border-t border-border/30 space-y-1">
+          <JsonAccordion data={value} depth={depth + 1} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Render any output value — accordion for objects, markdown/text for strings */
+function tryParseJson(val: unknown): unknown {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  if ((trimmed.startsWith("{") || trimmed.startsWith("[")) ) {
+    try { return JSON.parse(trimmed); } catch { /* not valid JSON */ }
+  }
+  return val;
+}
+
+function OutputSection({ label, value }: { label: string; value: unknown }) {
+  const resolved = tryParseJson(value);
+  const isComplex = resolved !== null && typeof resolved === "object";
+  return (
+    <section className="space-y-2">
+      <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</div>
+      {isComplex ? (
+        <JsonAccordion data={resolved} depth={0} />
+      ) : (
+        <div className="rounded-md bg-muted/30 px-3 py-2">
+          <ValueRenderer value={resolved} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NodeDetailModal({
   nodeId,
   nodeLabel,
   output,
-  onHighlight,
+  open,
+  onClose,
 }: {
   nodeId: string;
   nodeLabel: string;
   output: NodeOutput;
-  onHighlight: (id: string) => void;
+  open: boolean;
+  onClose: () => void;
 }) {
-  const [expanded, setExpanded] = React.useState(false);
+  const statusColor =
+    output.status === "completed"
+      ? "text-green-400"
+      : output.status === "failed"
+        ? "text-red-400"
+        : "text-yellow-400";
 
-  // Build a short one-line preview of the tool/agent output so users can
-  // see the actual result without expanding every node.
+  const outputVal = output.output;
+  const inputVal = (output as Record<string, unknown>).input;
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-2xl w-full p-0 gap-0 overflow-hidden" style={{ maxHeight: "85vh", display: "flex", flexDirection: "column" }}>
+        <DialogHeader className="px-6 pt-5 pb-3 border-b" style={{ flexShrink: 0 }}>
+          <DialogTitle className="flex items-center gap-3 text-base">
+            <span>{nodeLabel}</span>
+            <span className="text-xs font-mono text-muted-foreground">{nodeId}</span>
+            <Badge variant="outline" className={`text-[10px] ml-auto ${statusColor} border-current`}>
+              {output.status}
+            </Badge>
+          </DialogTitle>
+        </DialogHeader>
+
+        <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+          <div className="px-6 py-5 space-y-6">
+            {/* Error */}
+            {output.status === "failed" && output.error && (
+              <section className="space-y-2">
+                <div className="text-xs font-semibold text-red-400 uppercase tracking-wide">Error</div>
+                <div className="rounded-md bg-red-500/10 px-3 py-2 space-y-1">
+                  <p className="text-sm text-red-300 whitespace-pre-wrap wrap-break-word">{output.error}</p>
+                  {output.error_type && (
+                    <p className="text-xs text-red-400/70 font-mono">Type: {output.error_type}</p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Condition result */}
+            {output.status === "evaluated" && (
+              <section className="space-y-2">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Condition</div>
+                <div className="rounded-md bg-muted/30 px-3 py-2 space-y-1 text-sm font-mono">
+                  <div><span className="text-muted-foreground">Expression: </span>{output.condition ?? "—"}</div>
+                  <div>
+                    <span className="text-muted-foreground">Result: </span>
+                    <span className={output.result ? "text-green-400" : "text-red-400"}>{String(output.result)}</span>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Input */}
+            {inputVal !== undefined && inputVal !== null && (
+              <OutputSection label="Input" value={inputVal} />
+            )}
+
+            {/* Output */}
+            {outputVal !== undefined && outputVal !== null && output.status !== "failed" && (
+              <OutputSection label="Output" value={outputVal} />
+            )}
+
+            {/* Fallback */}
+            {outputVal === undefined && output.status !== "failed" && output.status !== "evaluated" && (
+              <OutputSection label="Raw" value={output} />
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NodeOutputCard({
+  nodeId,
+  nodeLabel,
+  output: initialOutput,
+  workflowId,
+  runId,
+}: {
+  nodeId: string;
+  nodeLabel: string;
+  output: NodeOutput;
+  workflowId: string;
+  runId: string;
+}) {
+  const [modalOpen, setModalOpen] = React.useState(false);
+  const [output, setOutput] = React.useState<NodeOutput>(initialOutput);
+  const [rerunning, setRerunning] = React.useState(false);
+
   const raw = output.output ?? output;
   let previewText = "";
   if (typeof raw === "string") {
     previewText = raw;
   } else {
-    try {
-      previewText = JSON.stringify(raw);
-    } catch {
-      previewText = String(raw);
-    }
+    try { previewText = JSON.stringify(raw); } catch { previewText = String(raw); }
   }
-  if (previewText.length > 160) {
-    previewText = `${previewText.slice(0, 157)}...`;
-  }
+  if (previewText.length > 120) previewText = `${previewText.slice(0, 117)}...`;
 
   const statusColor =
     output.status === "completed"
@@ -621,44 +853,60 @@ function NodeOutputCard({
         ? "bg-red-500/20 text-red-400 border-red-500/30"
         : "bg-yellow-500/20 text-yellow-400 border-yellow-500/30";
 
+  async function handleRerun(e: React.MouseEvent) {
+    e.stopPropagation();
+    setRerunning(true);
+    try {
+      const result = await rerunWorkflowNode(workflowId, runId, nodeId);
+      setOutput(result);
+    } catch {
+      // keep existing output on error
+    } finally {
+      setRerunning(false);
+    }
+  }
+
   return (
-    <div
-      className={`rounded-lg border p-3 cursor-pointer ${statusColor} hover:opacity-80 transition-opacity`}
-      onClick={() => { onHighlight(nodeId); setExpanded((e) => !e); }}
-    >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-muted-foreground">{nodeId}</span>
-          <span className="text-sm font-medium">{nodeLabel}</span>
+    <>
+      <div
+        className={`rounded-lg border p-3 cursor-pointer ${statusColor} hover:opacity-80 transition-opacity`}
+        onClick={() => setModalOpen(true)}
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium truncate flex-1 mr-2">{nodeLabel}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Badge variant="outline" className={`text-[10px] border ${statusColor}`}>
+              {output.status}
+            </Badge>
+            <button
+              className="text-[10px] px-1.5 py-0.5 rounded border border-current hover:opacity-70 transition-opacity disabled:opacity-40"
+              onClick={handleRerun}
+              disabled={rerunning}
+              title="Re-run this node using outputs from previous upstream nodes"
+            >
+              {rerunning ? "..." : "↺ rerun"}
+            </button>
+            <span className="text-[10px] text-muted-foreground">↗</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className={`text-[10px] border ${statusColor}`}>
-            {output.status}
-          </Badge>
-          <span className="text-[10px] text-muted-foreground">{expanded ? "▲" : "▼"}</span>
-        </div>
+        {previewText && output.status !== "failed" && (
+          <div className="mt-1 text-[10px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden text-ellipsis">
+            {previewText}
+          </div>
+        )}
+        {output.status === "failed" && output.error && (
+          <div className="mt-1 text-[10px] text-red-400 font-mono truncate">{output.error}</div>
+        )}
       </div>
 
-      {!expanded && previewText && output.status !== "failed" && (
-        <div className="mt-1 text-[10px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden text-ellipsis">
-          {previewText}
-        </div>
-      )}
-
-      {output.status === "failed" && output.error && (
-        <div className="mt-2 text-xs text-red-400 font-mono bg-red-500/10 rounded px-2 py-1">
-          {output.error}
-        </div>
-      )}
-
-      {expanded && output.status !== "failed" && (
-        <div className="mt-2 text-xs font-mono bg-black/20 rounded p-2 overflow-auto max-h-48">
-          <pre className="whitespace-pre-wrap break-words">
-            {JSON.stringify(output.output ?? { status: output.status, result: output.result }, null, 2)}
-          </pre>
-        </div>
-      )}
-    </div>
+      <NodeDetailModal
+        nodeId={nodeId}
+        nodeLabel={nodeLabel}
+        output={output}
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+      />
+    </>
   );
 }
 
@@ -669,11 +917,11 @@ function NodeOutputCard({
 function RunHistoryItem({
   run,
   nodes,
-  onHighlight,
+  workflowId,
 }: {
   run: WorkflowRunPublic;
   nodes: Node[];
-  onHighlight: (id: string) => void;
+  workflowId: string;
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const statusColor =
@@ -712,12 +960,211 @@ function RunHistoryItem({
                 nodeId={nodeId}
                 nodeLabel={label}
                 output={nodeOut}
-                onHighlight={onHighlight}
+                workflowId={workflowId}
+                runId={run.id}
               />
             );
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  API Call Panel                                                             */
+/* -------------------------------------------------------------------------- */
+
+function ApiCallPanel({
+  nodeData,
+  updateNodeData,
+  upstreamNodes,
+  nodeId,
+}: {
+  nodeData: Record<string, unknown> | undefined;
+  updateNodeData: (key: string, value: unknown) => void;
+  upstreamNodes: UpstreamNodeRef[];
+  nodeId: string;
+}) {
+  const method = (nodeData?.method as string) ?? "GET";
+  const url = (nodeData?.url as string) ?? "";
+  const apiHeaders = (nodeData?.apiHeaders as ApiHeader[]) ?? [];
+  const bodyType = (nodeData?.bodyType as string) ?? "none";
+  const bodyContent = (nodeData?.bodyContent as string) ?? "";
+
+  // Detect {{UPPERCASE}} secret refs in the node config
+  const secretPattern = /\{\{([A-Z][A-Z0-9_]*)\}\}/g;
+  const allText = `${url} ${apiHeaders.map((h) => h.value).join(" ")} ${bodyContent}`;
+  const secretRefs = [...new Set([...allText.matchAll(secretPattern)].map((m) => m[1]))];
+
+  const RefHelper = ({ field, currentVal }: { field: string; currentVal: string }) => {
+    if (!upstreamNodes.length) return null;
+    return (
+      <select
+        className="ml-1 h-5 rounded border bg-background px-1 text-[10px] text-muted-foreground"
+        defaultValue=""
+        onChange={(e) => {
+          if (e.target.value) {
+            updateNodeData(field, currentVal + `{{${e.target.value}}}`);
+            e.target.value = "";
+          }
+        }}
+      >
+        <option value="">+ ref</option>
+        {upstreamNodes.map((n) => (
+          <optgroup key={n.id} label={n.label}>
+            {n.refs.map((r) => (
+              <option key={r.path} value={r.path}>{r.label}</option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {secretRefs.length > 0 && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+          <span className="font-semibold">⚠ Requires secrets: </span>
+          <span className="font-mono">{secretRefs.join(", ")}</span>
+          <Link href={`/settings?tab=secrets&prefill=${encodeURIComponent(secretRefs[0] ?? "")}`} className="ml-2 underline hover:text-amber-300">
+            Add in Settings →
+          </Link>
+        </div>
+      )}
+
+      <div className="flex gap-2">
+        <div className="space-y-1 w-24 shrink-0">
+          <Label className="text-xs">Method</Label>
+          <select
+            className="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
+            value={method}
+            onChange={(e) => updateNodeData("method", e.target.value)}
+          >
+            {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1 flex-1 min-w-0">
+          <div className="flex items-center gap-1">
+            <Label className="text-xs">URL</Label>
+            <RefHelper field="url" currentVal={url} />
+          </div>
+          <Input
+            className="text-sm font-mono"
+            placeholder="https://api.example.com/endpoint"
+            value={url}
+            onChange={(e) => {
+              updateNodeData("url", e.target.value);
+              updateNodeData("label", e.target.value ? `${method} ${e.target.value.replace(/^https?:\/\//, "").slice(0, 30)}` : "API Call");
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs">Headers</Label>
+          <button
+            className="text-[10px] text-muted-foreground hover:text-foreground underline"
+            onClick={() => updateNodeData("apiHeaders", [...apiHeaders, { key: "", value: "" }])}
+          >
+            + Add header
+          </button>
+        </div>
+        {apiHeaders.length === 0 && (
+          <p className="text-[10px] text-muted-foreground">No headers. Click "+ Add header" to add one.</p>
+        )}
+        {apiHeaders.map((h, i) => (
+          <div key={i} className="flex gap-1.5 items-center">
+            <Input
+              className="text-xs w-28 shrink-0"
+              placeholder="Header name"
+              value={h.key}
+              onChange={(e) => {
+                const next = [...apiHeaders];
+                next[i] = { ...next[i], key: e.target.value };
+                updateNodeData("apiHeaders", next);
+              }}
+            />
+            <div className="flex-1 flex items-center gap-0.5">
+              <Input
+                className="text-xs font-mono flex-1"
+                placeholder="Value or {{SECRET}}"
+                value={h.value}
+                onChange={(e) => {
+                  const next = [...apiHeaders];
+                  next[i] = { ...next[i], value: e.target.value };
+                  updateNodeData("apiHeaders", next);
+                }}
+              />
+              <select
+                className="h-7 rounded border bg-background px-1 text-[10px] text-muted-foreground shrink-0"
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) {
+                    const next = [...apiHeaders];
+                    next[i] = { ...next[i], value: next[i].value + `{{${e.target.value}}}` };
+                    updateNodeData("apiHeaders", next);
+                    e.target.value = "";
+                  }
+                }}
+              >
+                <option value="">+</option>
+                {upstreamNodes.map((n) => (
+                  <optgroup key={n.id} label={n.label}>
+                    {n.refs.map((r) => (
+                      <option key={r.path} value={r.path}>{r.label}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <button
+              className="text-muted-foreground hover:text-red-400 text-xs shrink-0"
+              onClick={() => updateNodeData("apiHeaders", apiHeaders.filter((_, j) => j !== i))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-xs">Body</Label>
+        <div className="flex gap-2 text-xs">
+          {(["none", "json", "text"] as const).map((bt) => (
+            <label key={bt} className="flex items-center gap-1 cursor-pointer">
+              <input type="radio" name={`bodyType-${nodeId}`} value={bt} checked={bodyType === bt} onChange={() => updateNodeData("bodyType", bt)} />
+              {bt}
+            </label>
+          ))}
+        </div>
+        {bodyType !== "none" && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
+              <span className="text-[10px] text-muted-foreground">{bodyType === "json" ? "JSON body" : "Text body"}</span>
+              <RefHelper field="bodyContent" currentVal={bodyContent} />
+            </div>
+            <Textarea
+              className="text-xs font-mono"
+              rows={4}
+              placeholder={bodyType === "json" ? '{"key": "{{variable}}"}' : "plain text body"}
+              value={bodyContent}
+              onChange={(e) => updateNodeData("bodyContent", e.target.value)}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-md bg-muted/40 px-3 py-2 text-[10px] text-muted-foreground space-y-0.5">
+        <div className="font-semibold text-foreground mb-1">Output references (use in next steps):</div>
+        <div><code className="text-green-400">{`{{${nodeId}.output}}`}</code> — response body text</div>
+        <div><code className="text-green-400">{`{{${nodeId}.body}}`}</code> — response body text</div>
+        <div><code className="text-green-400">{`{{${nodeId}.status_code}}`}</code> — HTTP status code (e.g. 200)</div>
+      </div>
     </div>
   );
 }
@@ -756,10 +1203,20 @@ export default function WorkflowsPage() {
   const [lastRun, setLastRun] = React.useState<WorkflowRunPublic | null>(null);
   const [runHistory, setRunHistory] = React.useState<WorkflowRunPublic[]>([]);
   const [error, setError] = React.useState<string | null>(null);
-  const [rightTab, setRightTab] = React.useState<"properties" | "output" | "history">("properties");
+  const [rightTab, setRightTab] = React.useState<"properties" | "output" | "history" | "ai">("properties");
   const [showRunVariables, setShowRunVariables] = React.useState(false);
   const [runVariables, setRunVariables] = React.useState<Record<string, string>>({});
   const [toolArgsRaw, setToolArgsRaw] = React.useState(false);
+  const [missingSecrets, setMissingSecrets] = React.useState<string[]>([]);
+  const [currentRunningNodeId, setCurrentRunningNodeId] = React.useState<string | null>(null);
+  const [showPublishDialog, setShowPublishDialog] = React.useState(false);
+  const [publishForm, setPublishForm] = React.useState({ name: "", description: "", category: "Custom" });
+  const [publishing, setPublishing] = React.useState(false);
+  const [publishSuccess, setPublishSuccess] = React.useState(false);
+  const [aiInstruction, setAiInstruction] = React.useState("");
+  const [aiEditing, setAiEditing] = React.useState(false);
+  const [aiHistory, setAiHistory] = React.useState<{ role: "user" | "ai"; text: string }[]>([]);
+  const aiHistoryEndRef = React.useRef<HTMLDivElement>(null);
 
   const selectedNode = React.useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -878,7 +1335,7 @@ export default function WorkflowsPage() {
       nodeCounter.current += 1;
       const id = `${type}-${Date.now()}-${nodeCounter.current}`;
       const label =
-        type === "agent_call" ? "Agent Call" : type === "tool_call" ? "Tool Call" : type === "condition" ? "Condition" : type;
+        type === "agent_call" ? "Agent Call" : type === "tool_call" ? "Tool Call" : type === "condition" ? "Condition" : type === "api_call" ? "API Call" : type;
       const newNode: Node = {
         id,
         type,
@@ -902,12 +1359,12 @@ export default function WorkflowsPage() {
     [selectedNodeId, setNodes],
   );
 
-  // Get upstream nodes (nodes connected before the selected node)
+  // Get upstream nodes with type-specific path references
   const upstreamNodes = React.useMemo(() => {
     if (!selectedNodeId) return [];
     const visited = new Set<string>();
     const queue = [selectedNodeId];
-    const result: Array<{ id: string; label: string }> = [];
+    const result: Array<{ id: string; label: string; type: string; refs: Array<{ path: string; label: string }> }> = [];
     while (queue.length) {
       const cur = queue.shift()!;
       for (const e of edges) {
@@ -915,7 +1372,24 @@ export default function WorkflowsPage() {
           visited.add(e.source);
           const n = nodes.find((nd) => nd.id === e.source);
           if (n && n.type !== "start") {
-            result.push({ id: n.id, label: (n.data as Record<string, string>).label || n.id });
+            const nodeLabel = (n.data as Record<string, string>).label || n.id;
+            const refs: Array<{ path: string; label: string }> = [];
+            if (n.type === "agent_call") {
+              refs.push({ path: `${n.id}.output`, label: "output (text)" });
+            } else if (n.type === "api_call") {
+              refs.push({ path: `${n.id}.output`, label: "output / body (text)" });
+              refs.push({ path: `${n.id}.status_code`, label: "status_code (number)" });
+              refs.push({ path: `${n.id}.body`, label: "body (text)" });
+            } else if (n.type === "tool_call") {
+              refs.push({ path: `${n.id}.output`, label: "output" });
+              refs.push({ path: `${n.id}.output.body`, label: "output.body" });
+              refs.push({ path: `${n.id}.output.status`, label: "output.status" });
+            } else if (n.type === "condition") {
+              refs.push({ path: `${n.id}.result`, label: "result (boolean)" });
+            } else {
+              refs.push({ path: `${n.id}.output`, label: "output" });
+            }
+            result.push({ id: n.id, label: nodeLabel, type: n.type ?? "", refs });
           }
           queue.push(e.source);
         }
@@ -984,38 +1458,79 @@ export default function WorkflowsPage() {
     if (!selectedWorkflowId) return;
     setRunning(true);
     setError(null);
+    setMissingSecrets([]);
     setRightTab("output");
-    // Clear previous execution status from nodes
-    setNodes((nds) =>
-      nds.map((n) => ({
-        ...n,
-        data: { ...n.data, executionStatus: "running" as const },
-      })),
-    );
-    try {
-      const result = await runWorkflow(selectedWorkflowId, vars && Object.keys(vars).length ? vars : undefined);
-      setLastRun(result);
 
-      // Apply execution status to nodes
-      const outputs = result.output;
-      if (outputs) {
-        setNodes((nds) =>
-          nds.map((n) => {
-            const nodeOut = outputs[n.id];
-            if (!nodeOut) return { ...n, data: { ...n.data, executionStatus: undefined } };
-            return {
-              ...n,
-              data: {
-                ...n.data,
-                executionStatus: nodeOut.status,
-                executionOutput: nodeOut.output ?? nodeOut,
-              },
-            };
-          }),
-        );
+    // Reset all nodes to idle first, then mark start-reachable nodes as pending
+    setNodes((nds) =>
+      nds.map((n) => ({ ...n, data: { ...n.data, executionStatus: undefined, executionOutput: undefined } })),
+    );
+
+    // Track accumulated outputs for the final run summary
+    const accOutputs: Record<string, NodeOutput> = {};
+
+    try {
+      const stream = runWorkflowStream(
+        selectedWorkflowId,
+        vars && Object.keys(vars).length ? vars : undefined,
+      );
+
+      for await (const event of stream) {
+        if (event.type === "missing_secrets") {
+          setMissingSecrets(event.keys);
+
+        } else if (event.type === "node_start") {
+          setCurrentRunningNodeId(event.nodeId);
+          // Mark this specific node as currently running
+          setNodes((nds) =>
+            nds.map((n) =>
+              n.id === event.nodeId
+                ? { ...n, data: { ...n.data, executionStatus: "running" as const } }
+                : n,
+            ),
+          );
+
+        } else if (event.type === "node_done") {
+          setCurrentRunningNodeId(null);
+          const status = event.status as "completed" | "failed" | "evaluated";
+          accOutputs[event.nodeId] = { status, ...event.output } as NodeOutput;
+          // Update that node's final status
+          setNodes((nds) =>
+            nds.map((n) =>
+              n.id === event.nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      executionStatus: status,
+                      executionOutput: event.output,
+                    },
+                  }
+                : n,
+            ),
+          );
+
+        } else if (event.type === "run_done") {
+          setCurrentRunningNodeId(null);
+          // Build a synthetic lastRun object so the output tab populates
+          setLastRun({
+            id: event.runId,
+            workflowId: selectedWorkflowId,
+            status: event.status,
+            output: accOutputs,
+            startedAt: new Date().toISOString(),
+            finishedAt: new Date().toISOString(),
+          });
+          // Refresh run history
+          void listWorkflowRuns(selectedWorkflowId).then(setRunHistory).catch(() => {});
+
+        } else if (event.type === "error") {
+          setError(event.message);
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to run workflow");
+      setCurrentRunningNodeId(null);
       setNodes((nds) =>
         nds.map((n) => ({ ...n, data: { ...n.data, executionStatus: undefined } })),
       );
@@ -1035,6 +1550,42 @@ export default function WorkflowsPage() {
       setError(e instanceof Error ? e.message : "Failed to delete workflow");
     }
   }, [selectedWorkflowId, selectWorkflow]);
+
+  async function handleAiEdit() {
+    if (!selectedWorkflowId || !aiInstruction.trim()) return;
+    const instruction = aiInstruction.trim();
+    setAiInstruction("");
+    setAiHistory((h) => [...h, { role: "user", text: instruction }]);
+    setAiEditing(true);
+    setTimeout(() => aiHistoryEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
+    try {
+      const updated = await aiEditWorkflow(selectedWorkflowId, instruction);
+      // Apply the updated graph to the canvas
+      const rawNodes = updated.graph.nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+      }));
+      const rawEdges = updated.graph.edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        label: e.label ?? undefined,
+        markerEnd: { type: MarkerType.ArrowClosed },
+      }));
+      const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
+      setNodes(allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes);
+      setEdges(rawEdges);
+      setAiHistory((h) => [...h, { role: "ai", text: "Done! The workflow has been updated. Review the canvas and save when ready." }]);
+    } catch (e) {
+      setAiHistory((h) => [...h, { role: "ai", text: `Error: ${e instanceof Error ? e.message : "Failed to edit workflow"}` }]);
+    } finally {
+      setAiEditing(false);
+      setTimeout(() => aiHistoryEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
+    }
+  }
 
   if (state.status !== "authenticated") return null;
 
@@ -1102,6 +1653,7 @@ export default function WorkflowsPage() {
             />
             <div className="flex gap-1">
               <Button size="sm" variant="outline" onClick={() => addNode("agent_call")}>+ Agent</Button>
+              <Button size="sm" variant="outline" onClick={() => addNode("api_call")}>+ API Call</Button>
               <Button size="sm" variant="outline" onClick={() => addNode("tool_call")}>+ Tool</Button>
               <Button size="sm" variant="outline" onClick={() => addNode("condition")}>+ Condition</Button>
             </div>
@@ -1133,6 +1685,20 @@ export default function WorkflowsPage() {
                 {selectedWorkflowId && (
                   <Button size="sm" variant="destructive" onClick={() => void handleDelete()}>Delete</Button>
                 )}
+                {selectedWorkflowId && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const wf = workflows.find((w) => w.id === selectedWorkflowId);
+                      setPublishForm({ name: wf?.name ?? "", description: "", category: "Custom" });
+                      setPublishSuccess(false);
+                      setShowPublishDialog(true);
+                    }}
+                  >
+                    Publish
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" onClick={() => void handleSave()} disabled={saving}>
                   {saving ? "Saving..." : "Save"}
                 </Button>
@@ -1141,7 +1707,7 @@ export default function WorkflowsPage() {
                   onClick={() => {
                     const vars = workflowVariables;
                     if (vars && Object.keys(vars).length) {
-                      setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, ""])));
+                      setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
                       setShowRunVariables(true);
                     } else {
                       void handleRun();
@@ -1159,13 +1725,26 @@ export default function WorkflowsPage() {
             <div className="mx-4 mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>
           )}
 
+          {missingSecrets.length > 0 && (
+            <div className="mx-4 mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400 flex items-start gap-2">
+              <span className="shrink-0">⚠</span>
+              <span>
+                Missing secrets: <span className="font-mono">{missingSecrets.join(", ")}</span>.{" "}
+                <Link href={`/settings?tab=secrets&prefill=${encodeURIComponent(missingSecrets[0] ?? "")}`} className="underline hover:text-amber-300">
+                  Add in Settings →
+                </Link>
+              </span>
+              <button className="ml-auto shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setMissingSecrets([])}>✕</button>
+            </div>
+          )}
+
           {/* Run variables dialog */}
           {showRunVariables && (
-            <div className="mx-4 mt-2 rounded-md border bg-muted/50 p-3 space-y-3">
-              <div className="text-sm font-semibold">Workflow Variables</div>
+            <div className="mx-4 mt-2 rounded-md border bg-muted/50 p-3 space-y-3 max-h-80 overflow-y-auto">
+              <div className="text-sm font-semibold sticky top-0 bg-muted/80 backdrop-blur-sm pb-1">Workflow Variables</div>
               {Object.keys(runVariables).map((k) => (
                 <div key={k} className="space-y-1">
-                  <Label className="text-xs capitalize">{k}</Label>
+                  <Label className="text-xs capitalize">{k.replace(/_/g, " ")}</Label>
                   <Input
                     className="text-sm"
                     value={runVariables[k]}
@@ -1174,7 +1753,7 @@ export default function WorkflowsPage() {
                   />
                 </div>
               ))}
-              <div className="flex gap-2">
+              <div className="flex gap-2 sticky bottom-0 pt-1">
                 <Button size="sm" onClick={() => { setShowRunVariables(false); void handleRun(runVariables); }}>
                   Run
                 </Button>
@@ -1227,11 +1806,89 @@ export default function WorkflowsPage() {
           </div>
         </div>
 
+        {/* Publish dialog */}
+        <Dialog open={showPublishDialog} onOpenChange={(v) => { if (!v) setShowPublishDialog(false); }}>
+          <DialogContent className="max-w-md w-full">
+            <DialogHeader>
+              <DialogTitle>{publishSuccess ? "Published!" : "Publish to Library"}</DialogTitle>
+            </DialogHeader>
+            {publishSuccess ? (
+              <div className="space-y-4 pt-1">
+                <p className="text-sm text-muted-foreground">
+                  Your workflow is now available in the Workflow Library. Other users can add it to their workspace — agents will be automatically mapped to their own agents.
+                </p>
+                <div className="flex justify-end">
+                  <Button size="sm" onClick={() => setShowPublishDialog(false)}>Close</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 pt-1">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Name</Label>
+                  <Input
+                    className="text-sm"
+                    value={publishForm.name}
+                    onChange={(e) => setPublishForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="My Workflow"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Description <span className="text-muted-foreground">(optional)</span></Label>
+                  <Textarea
+                    className="text-sm resize-none"
+                    rows={3}
+                    value={publishForm.description}
+                    onChange={(e) => setPublishForm((f) => ({ ...f, description: e.target.value }))}
+                    placeholder="What does this workflow do?"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Category</Label>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    value={publishForm.category}
+                    onChange={(e) => setPublishForm((f) => ({ ...f, category: e.target.value }))}
+                  >
+                    {["Automation", "Research", "Content", "Development", "Data", "Communication", "Custom"].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Variable values and agent IDs will be stripped. Each user who adds this workflow will have agents resolved to their own.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setShowPublishDialog(false)}>Cancel</Button>
+                  <Button
+                    size="sm"
+                    disabled={publishing || !publishForm.name.trim()}
+                    onClick={async () => {
+                      if (!selectedWorkflowId) return;
+                      setPublishing(true);
+                      try {
+                        await publishWorkflowAsTemplate(selectedWorkflowId, publishForm);
+                        setPublishSuccess(true);
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : "Failed to publish");
+                        setShowPublishDialog(false);
+                      } finally {
+                        setPublishing(false);
+                      }
+                    }}
+                  >
+                    {publishing ? "Publishing..." : "Publish"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
         {/* Right panel */}
-        <div className="border-l flex flex-col overflow-hidden">
+        <div className="border-l flex flex-col overflow-hidden h-full">
           {/* Tabs */}
-          <div className="flex border-b">
-            {(["properties", "output", "history"] as const).map((tab) => (
+          <div className="flex border-b shrink-0">
+            {(["properties", "output", "history", "ai"] as const).map((tab) => (
               <button
                 key={tab}
                 className={`flex-1 py-2 text-xs font-medium capitalize transition-colors ${
@@ -1239,7 +1896,7 @@ export default function WorkflowsPage() {
                 }`}
                 onClick={() => setRightTab(tab)}
               >
-                {tab}
+                {tab === "ai" ? "✦ AI" : tab}
                 {tab === "output" && lastRun && (
                   <span className={`ml-1 inline-block h-1.5 w-1.5 rounded-full ${
                     lastRun.status === "completed" ? "bg-green-500" : lastRun.status === "failed" ? "bg-red-500" : "bg-yellow-500"
@@ -1249,7 +1906,93 @@ export default function WorkflowsPage() {
             ))}
           </div>
 
-          <ScrollArea className="flex-1">
+          {/* AI Tab — custom layout (not inside ScrollArea) */}
+          {rightTab === "ai" && (
+            <div className="flex flex-col flex-1 min-h-0">
+              {/* Message history */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+                {aiHistory.length === 0 && (
+                  <div className="text-center py-8 space-y-2">
+                    <div className="text-2xl">✦</div>
+                    <p className="text-xs font-medium text-foreground">AI Workflow Editor</p>
+                    <p className="text-[10px] text-muted-foreground px-4">
+                      Describe what you want to change and the AI will update the workflow graph for you.
+                    </p>
+                    <div className="text-left mt-4 space-y-1.5 px-2">
+                      {[
+                        "Add an API call node after Start that fetches weather data",
+                        "Add a condition node that checks if the status code is 200",
+                        "Rename the first agent call node to 'Summarizer'",
+                        "Add a parallel branch: one for Slack notification, one for email",
+                      ].map((eg) => (
+                        <button
+                          key={eg}
+                          className="block w-full text-left rounded-md border border-border/50 px-2.5 py-1.5 text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground hover:bg-accent/30 transition-colors"
+                          onClick={() => setAiInstruction(eg)}
+                        >
+                          {eg}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {aiHistory.map((msg, i) => (
+                  <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${
+                        msg.role === "user"
+                          ? "bg-primary text-primary-foreground"
+                          : msg.text.startsWith("Error:")
+                            ? "bg-destructive/10 text-destructive border border-destructive/20"
+                            : "bg-muted text-foreground"
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                ))}
+                {aiEditing && (
+                  <div className="flex justify-start">
+                    <div className="bg-muted rounded-lg px-3 py-2 text-xs text-muted-foreground flex items-center gap-1.5">
+                      <span className="animate-pulse">✦</span> Editing workflow...
+                    </div>
+                  </div>
+                )}
+                <div ref={aiHistoryEndRef} />
+              </div>
+
+              {/* Input area */}
+              <div className="border-t p-2 space-y-2 shrink-0">
+                {!selectedWorkflowId && (
+                  <p className="text-[10px] text-muted-foreground text-center">Save the workflow first to use AI editing.</p>
+                )}
+                <textarea
+                  className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-none disabled:opacity-50"
+                  rows={3}
+                  placeholder="Describe a change... e.g. 'Add an HTTP node after Start that calls the GitHub API'"
+                  value={aiInstruction}
+                  disabled={aiEditing || !selectedWorkflowId}
+                  onChange={(e) => setAiInstruction(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleAiEdit();
+                    }
+                  }}
+                />
+                <Button
+                  size="sm"
+                  className="w-full"
+                  disabled={aiEditing || !aiInstruction.trim() || !selectedWorkflowId}
+                  onClick={() => void handleAiEdit()}
+                >
+                  {aiEditing ? "Editing..." : "Apply with AI"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <ScrollArea className={`flex-1 min-h-0 ${rightTab === "ai" ? "hidden" : ""}`}>
             <div className="p-4">
               {/* Properties Tab */}
               {rightTab === "properties" && (
@@ -1338,14 +2081,18 @@ export default function WorkflowsPage() {
                                   onChange={(e) => {
                                     if (e.target.value) {
                                       const cur = (nodeData?.prompt as string) ?? "";
-                                      updateNodeData("prompt", cur + `{{${e.target.value}.output}}`);
+                                      updateNodeData("prompt", cur + `{{${e.target.value}}}`);
                                       e.target.value = "";
                                     }
                                   }}
                                 >
                                   <option value="">+ ref</option>
                                   {upstreamNodes.map((n) => (
-                                    <option key={n.id} value={n.id}>{n.label}</option>
+                                    <optgroup key={n.id} label={n.label}>
+                                      {n.refs.map((r) => (
+                                        <option key={r.path} value={r.path}>{r.label}</option>
+                                      ))}
+                                    </optgroup>
                                   ))}
                                 </select>
                               )}
@@ -1447,11 +2194,35 @@ export default function WorkflowsPage() {
                       {selectedNode.type === "condition" && (
                         <>
                           <div className="space-y-1.5">
-                            <Label className="text-xs">Condition Expression</Label>
+                            <div className="flex items-center gap-1">
+                              <Label className="text-xs">Condition Expression</Label>
+                              {upstreamNodes.length > 0 && (
+                                <select
+                                  className="ml-1 h-5 rounded border bg-background px-1 text-[10px] text-muted-foreground"
+                                  defaultValue=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      const cur = (nodeData?.condition as string) ?? "";
+                                      updateNodeData("condition", cur + `{{${e.target.value}}}`);
+                                      e.target.value = "";
+                                    }
+                                  }}
+                                >
+                                  <option value="">+ ref</option>
+                                  {upstreamNodes.map((n) => (
+                                    <optgroup key={n.id} label={n.label}>
+                                      {n.refs.map((r) => (
+                                        <option key={r.path} value={r.path}>{r.label}</option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
                             <Textarea
-                              className="text-sm"
+                              className="text-sm font-mono"
                               rows={3}
-                              placeholder="e.g. critical"
+                              placeholder={`e.g. {{api1.status_code}} == 200`}
                               value={(nodeData?.condition as string) ?? ""}
                               onChange={(e) => {
                                 updateNodeData("condition", e.target.value);
@@ -1459,11 +2230,21 @@ export default function WorkflowsPage() {
                               }}
                             />
                             <p className="text-[10px] text-muted-foreground">
-                              Checks if this string appears anywhere in the previous node outputs (case-sensitive).
+                              Supports: <code>==</code>, <code>!=</code>, <code>contains</code>, <code>&gt;</code>, <code>&lt;</code>.
+                              References are rendered before evaluation.
                               <br />Green handle (left) = True, Red handle (right) = False.
                             </p>
                           </div>
                         </>
+                      )}
+
+                      {selectedNode.type === "api_call" && (
+                        <ApiCallPanel
+                          nodeData={nodeData}
+                          updateNodeData={updateNodeData}
+                          upstreamNodes={upstreamNodes}
+                          nodeId={selectedNode.id}
+                        />
                       )}
 
                       {selectedNode.type !== "start" && selectedNode.type !== "end" && (
@@ -1493,9 +2274,41 @@ export default function WorkflowsPage() {
                     <p className="text-xs text-muted-foreground">No run yet. Click Run to execute the workflow.</p>
                   )}
                   {running && (
-                    <div className="flex items-center gap-2 text-sm text-yellow-400">
-                      <span className="inline-block h-2 w-2 rounded-full bg-yellow-400 animate-pulse" />
-                      Workflow is running...
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm text-yellow-400">
+                        <span className="inline-block h-2 w-2 rounded-full bg-yellow-400 animate-pulse" />
+                        Workflow is running...
+                      </div>
+                      {currentRunningNodeId && (() => {
+                        const rn = nodes.find((n) => n.id === currentRunningNodeId);
+                        const label = rn ? (rn.data as Record<string, string>).label || rn.id : currentRunningNodeId;
+                        const typeLabel = rn?.type === "agent_call" ? "Agent" : rn?.type === "api_call" ? "API Call" : rn?.type === "tool_call" ? "Tool" : rn?.type ?? "";
+                        return (
+                          <div className="flex items-center gap-2 rounded-md border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 text-xs">
+                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-yellow-400 animate-ping" />
+                            <span className="text-muted-foreground">{typeLabel}:</span>
+                            <span className="font-medium text-yellow-300">{label}</span>
+                          </div>
+                        );
+                      })()}
+                      {/* Live node cards for completed nodes during run */}
+                      {Object.keys(lastRun?.output ?? {}).length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">Completed steps</div>
+                          {Object.entries(lastRun?.output ?? {}).map(([nodeId, nodeOut]) => {
+                            const n = nodes.find((nd) => nd.id === nodeId);
+                            const lbl = n ? (n.data as Record<string, string>).label || nodeId : nodeId;
+                            return (
+                              <NodeOutputCard
+                                key={nodeId}
+                                nodeId={nodeId}
+                                nodeLabel={lbl}
+                                output={nodeOut}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
                   {lastRun && (
@@ -1530,10 +2343,6 @@ export default function WorkflowsPage() {
                                 nodeId={nodeId}
                                 nodeLabel={label}
                                 output={nodeOut}
-                                onHighlight={(id) => {
-                                  setSelectedNodeId(id);
-                                  setRightTab("properties");
-                                }}
                               />
                             );
                           })}
@@ -1560,10 +2369,7 @@ export default function WorkflowsPage() {
                       key={r.id}
                       run={r}
                       nodes={nodes}
-                      onHighlight={(id) => {
-                        setSelectedNodeId(id);
-                        setRightTab("properties");
-                      }}
+                      workflowId={selectedWorkflowId!}
                     />
                   ))}
                 </div>

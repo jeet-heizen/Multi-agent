@@ -7,8 +7,9 @@ from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
-from app.services.workflow_service import WorkflowError, create_workflow
+from app.services.workflow_service import WorkflowError, create_workflow, update_workflow
 from app.tools.types import ToolContext
+from app.db.client import prisma
 
 
 class WorkflowCreateInput(BaseModel):
@@ -69,4 +70,92 @@ class WorkflowCreateTool:
                 "cronExpression": wf.cronExpression,
                 "url": f"/workflows?id={wf.id}",
             },
+        }
+
+
+class WorkflowRunInput(BaseModel):
+    workflow_id: str = Field(description="The ID of the workflow to run.")
+    variables: dict[str, str] | None = Field(
+        default=None,
+        description="Optional variable values for the workflow's start node.",
+    )
+
+
+@dataclass(frozen=True)
+class WorkflowRunTool:
+    name: str = "workflow_run"
+    description: str = (
+        "Run an existing workflow by its ID. Use this when the user asks to execute, trigger, "
+        "or run a workflow they @mentioned. Optionally provide start-node variables."
+    )
+    input_model: type[BaseModel] = WorkflowRunInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        from app.services.workflow_service import run_workflow
+
+        p = cast(WorkflowRunInput, payload)
+        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        if wf is None or wf.userId != ctx.user_id:
+            return {"error": "Workflow not found", "ran": False}
+        try:
+            run = await run_workflow(
+                user_id=ctx.user_id,
+                workflow_id=p.workflow_id,
+                variables=p.variables or {},
+            )
+        except WorkflowError as exc:
+            return {"error": str(exc), "ran": False}
+
+        return {
+            "ran": True,
+            "run_id": run.id,
+            "status": run.status,
+            "workflow_id": p.workflow_id,
+        }
+
+
+class WorkflowUpdateInput(BaseModel):
+    workflow_id: str = Field(description="The ID of the workflow to update.")
+    name: str | None = Field(default=None, max_length=200, description="New name for the workflow.")
+    graph: dict[str, Any] | None = Field(
+        default=None,
+        description="Updated workflow graph with 'nodes' and 'edges' arrays.",
+    )
+
+
+@dataclass(frozen=True)
+class WorkflowUpdateTool:
+    name: str = "workflow_update"
+    description: str = (
+        "Update an existing workflow's name or graph structure. Use this when the user asks to "
+        "modify, edit, or change a workflow they @mentioned. You can update the name, the graph, or both."
+    )
+    input_model: type[BaseModel] = WorkflowUpdateInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        p = cast(WorkflowUpdateInput, payload)
+        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        if wf is None or wf.userId != ctx.user_id:
+            return {"error": "Workflow not found", "updated": False}
+        data: dict[str, Any] = {}
+        if p.name is not None:
+            data["name"] = p.name
+        if p.graph is not None:
+            data["graph"] = p.graph
+        if not data:
+            return {"error": "No fields to update", "updated": False}
+        try:
+            updated = await update_workflow(
+                user_id=ctx.user_id,
+                workflow_id=p.workflow_id,
+                data=data,
+            )
+        except WorkflowError as exc:
+            return {"error": str(exc), "updated": False}
+
+        return {
+            "updated": True,
+            "workflow_id": updated.id,
+            "name": updated.name,
+            "url": f"/workflows?id={updated.id}",
         }

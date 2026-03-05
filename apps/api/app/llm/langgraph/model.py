@@ -61,6 +61,7 @@ def build_chat_model(
             model=settings.OPENAI_MODEL,
             base_url=settings.OPENAI_BASE_URL,
             streaming=streaming,
+            temperature=0.1,
         )
 
     provider = config.provider
@@ -73,6 +74,7 @@ def build_chat_model(
             api_key=api_key,
             model=model,
             streaming=streaming,
+            temperature=0.1,
         )
 
     if provider == "anthropic":
@@ -81,6 +83,7 @@ def build_chat_model(
             api_key=api_key,
             model_name=model,
             streaming=streaming,
+            temperature=0.1,
         )
 
     if provider == "google":
@@ -89,6 +92,7 @@ def build_chat_model(
             google_api_key=api_key,
             model=model,
             streaming=streaming,
+            temperature=0.1,
         )
 
     if provider == "moonshot":
@@ -99,6 +103,7 @@ def build_chat_model(
             model=model,
             base_url="https://api.moonshot.cn/v1",
             streaming=streaming,
+            temperature=0.1,
         )
 
     raise LangGraphModelError(f"Unknown provider: {provider!r}")

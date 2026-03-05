@@ -6,7 +6,7 @@ from prisma.models import User
 
 from app.api.deps import get_current_user
 from app.schemas.conversations import ConversationCreateRequest, ConversationPublic, ConversationUpdateRequest
-from app.schemas.messages import MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
+from app.schemas.messages import MentionItem, MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
 from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
@@ -17,6 +17,33 @@ from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
 
 router = APIRouter()
+
+
+async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
+    """Fetch content for @mentioned entities and format as AI context."""
+    if not mentions:
+        return None
+    parts: list[str] = ["The user is referencing the following items via @mentions. Use these when fulfilling the request:\n"]
+    for mention in mentions:
+        if mention.type == "page":
+            page = await prisma.page.find_unique(where={"id": mention.id})
+            if page and page.userId == user_id:
+                html_preview = (page.htmlContent or "")[:3000]
+                parts.append(
+                    f"--- PAGE: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f"Current HTML content (truncated to 3000 chars):\n{html_preview}\n"
+                    f"To edit this page use the `page_edit` tool with page_id=\"{mention.id}\".\n"
+                )
+        elif mention.type == "workflow":
+            wf = await prisma.workflow.find_unique(where={"id": mention.id})
+            if wf and wf.userId == user_id:
+                parts.append(
+                    f"--- WORKFLOW: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f"Trigger: {wf.triggerType}, Enabled: {wf.enabled}\n"
+                    f"To run this workflow use the `workflow_run` tool with workflow_id=\"{mention.id}\".\n"
+                    f"To update this workflow use the `workflow_update` tool with workflow_id=\"{mention.id}\".\n"
+                )
+    return "\n".join(parts) if len(parts) > 1 else None
 
 
 @router.get("", response_model=list[ConversationPublic])
@@ -165,9 +192,13 @@ async def run_chat_turn(
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
+    mention_context = await _build_mention_context(payload.mentions, user_id=current_user.id)
+
     try:
         app, input_state = await build_conversation_turn_app(
-            user_id=current_user.id, conversation_id=conversation_id
+            user_id=current_user.id,
+            conversation_id=conversation_id,
+            extra_context=mention_context,
         )
     except ChatRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

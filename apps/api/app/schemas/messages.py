@@ -33,8 +33,15 @@ def parse_metadata(raw: Any) -> dict[str, Any] | None:
     return None
 
 
+class MentionItem(BaseModel):
+    type: Literal["page", "workflow"]
+    id: str
+    name: str
+
+
 class MessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
+    mentions: list[MentionItem] = Field(default_factory=list)
 
 
 class MessagePublic(BaseModel):

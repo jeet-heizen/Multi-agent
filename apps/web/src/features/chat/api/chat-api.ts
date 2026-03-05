@@ -27,7 +27,8 @@ export async function listMessages(conversationId: string): Promise<MessagePubli
   return apiFetch<MessagePublic[]>(`/conversations/${conversationId}/messages`, { method: "GET" });
 }
 
-export type RunTurnParams = { conversationId: string; content: string };
+export type MentionItem = { type: "page" | "workflow"; id: string; name: string };
+export type RunTurnParams = { conversationId: string; content: string; mentions?: MentionItem[] };
 export type StreamEvent =
   | { type: "token"; value: string }
   | { type: "replace"; value: string }
@@ -49,7 +50,7 @@ export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<Stre
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ content: params.content }),
+    body: JSON.stringify({ content: params.content, mentions: params.mentions ?? [] }),
   });
 
   if (!res.ok || !res.body) {

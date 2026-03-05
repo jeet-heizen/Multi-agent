@@ -1,7 +1,11 @@
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+
+logger = logging.getLogger(__name__)
+from fastapi.responses import StreamingResponse
 from prisma.models import User
 from pydantic import BaseModel
 
@@ -10,18 +14,24 @@ from app.schemas.workflows import (
     WorkflowCreateRequest,
     WorkflowPublic,
     WorkflowRunPublic,
+    WorkflowRunResponse,
     WorkflowUpdateRequest,
 )
 from app.services.workflow_service import (
     WorkflowError,
+    _scan_graph_for_secret_refs,
+    ai_edit_workflow,
     create_workflow,
     delete_workflow,
     get_workflow,
     list_workflow_runs,
     list_workflows,
+    rerun_workflow_node,
     run_workflow,
+    stream_workflow_run,
     update_workflow,
 )
+from app.services.secrets_service import list_secrets
 
 router = APIRouter()
 
@@ -137,18 +147,88 @@ class WorkflowRunRequest(BaseModel):
     variables: dict[str, Any] | None = None
 
 
-@router.post("/{workflow_id}/run", response_model=WorkflowRunPublic)
+@router.post("/{workflow_id}/run", response_model=WorkflowRunResponse)
 async def post_workflow_run(
     workflow_id: str,
     payload: WorkflowRunRequest | None = None,
     current_user: User = Depends(get_current_user),
-) -> WorkflowRunPublic:
+) -> WorkflowRunResponse:
     variables = payload.variables if payload else None
+
+    # Check for missing secrets before running
+    wf = await get_workflow(user_id=current_user.id, workflow_id=workflow_id)
+    if wf is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+
+    missing_secrets: list[str] = []
+    try:
+        graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph  # type: ignore[union-attr]
+        secret_refs = _scan_graph_for_secret_refs(graph)
+        if secret_refs:
+            user_secrets = await list_secrets(user_id=current_user.id)
+            existing_keys = {s.key for s in user_secrets}
+            missing_secrets = sorted(secret_refs - existing_keys)
+    except Exception:
+        pass  # Don't block run on scan failure
+
     try:
         r = await run_workflow(user_id=current_user.id, workflow_id=workflow_id, variables=variables)
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return _run_to_public(r)
+    return WorkflowRunResponse(run=_run_to_public(r), missingSecrets=missing_secrets)
+
+
+@router.post("/{workflow_id}/run-stream")
+async def post_workflow_run_stream(
+    workflow_id: str,
+    payload: WorkflowRunRequest | None = None,
+    current_user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """Stream workflow execution events in real-time (Server-Sent Events).
+
+    Emits JSON events:
+      {"type":"node_start","nodeId":"...","nodeType":"..."}
+      {"type":"node_done","nodeId":"...","status":"completed"|"failed"|"evaluated","output":{...}}
+      {"type":"run_done","runId":"...","status":"completed"|"partially_completed"|"failed"}
+    """
+    variables = payload.variables if payload else None
+
+    # Scan for missing secrets (non-blocking, just include in first event)
+    missing_secrets: list[str] = []
+    try:
+        wf = await get_workflow(user_id=current_user.id, workflow_id=workflow_id)
+        if wf is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+        graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph  # type: ignore[union-attr]
+        secret_refs = _scan_graph_for_secret_refs(graph)
+        if secret_refs:
+            user_secrets = await list_secrets(user_id=current_user.id)
+            existing_keys = {s.key for s in user_secrets}
+            missing_secrets = sorted(secret_refs - existing_keys)
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    async def event_stream() -> Any:
+        # Emit missing secrets warning first
+        if missing_secrets:
+            yield f"data: [EVENT]{json.dumps({'type': 'missing_secrets', 'keys': missing_secrets})}\n\n"
+        try:
+            async for event in stream_workflow_run(
+                user_id=current_user.id,
+                workflow_id=workflow_id,
+                variables=variables,
+            ):
+                yield f"data: [EVENT]{json.dumps(event)}\n\n"
+        except WorkflowError as exc:
+            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        except Exception as exc:
+            logger.exception("Workflow stream error for %s", workflow_id)
+            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.get("/{workflow_id}/runs", response_model=list[WorkflowRunPublic])
@@ -161,3 +241,49 @@ async def get_workflow_runs(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
     runs = await list_workflow_runs(workflow_id=workflow_id)
     return [_run_to_public(r) for r in runs]
+
+
+class RerunNodeRequest(BaseModel):
+    nodeId: str
+
+
+@router.post("/{workflow_id}/runs/{run_id}/rerun-node")
+async def post_rerun_node(
+    workflow_id: str,
+    run_id: str,
+    payload: RerunNodeRequest,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Re-execute a single node from a previous run using that run's upstream outputs."""
+    try:
+        result = await rerun_workflow_node(
+            user_id=current_user.id,
+            workflow_id=workflow_id,
+            run_id=run_id,
+            node_id=payload.nodeId,
+        )
+        return result
+    except WorkflowError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+class WorkflowAiEditRequest(BaseModel):
+    instruction: str
+
+
+@router.post("/{workflow_id}/ai-edit", response_model=WorkflowPublic)
+async def post_workflow_ai_edit(
+    workflow_id: str,
+    payload: WorkflowAiEditRequest,
+    current_user: User = Depends(get_current_user),
+) -> WorkflowPublic:
+    """Use AI to modify the workflow graph from a natural language instruction."""
+    try:
+        wf = await ai_edit_workflow(
+            user_id=current_user.id,
+            workflow_id=workflow_id,
+            instruction=payload.instruction,
+        )
+    except WorkflowError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return _to_public(wf)

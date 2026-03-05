@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Key, Trash2, Plus, AlertTriangle, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ const PLAN_COLORS: Record<string, string> = {
 
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { state } = useAuth();
 
   const [keys, setKeys] = React.useState<SecretKeyItem[]>([]);
@@ -36,6 +37,7 @@ export default function SettingsPage(): React.JSX.Element {
   const [value, setValue] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
+  const secretsSectionRef = React.useRef<HTMLElement>(null);
 
   async function reload() {
     setKeys(await listSecretKeys());
@@ -45,6 +47,16 @@ export default function SettingsPage(): React.JSX.Element {
     if (state.status !== "authenticated") return;
     reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to load"));
   }, [router, state.status]);
+
+  // Handle deep link: ?tab=secrets&prefill=KEY_NAME
+  React.useEffect(() => {
+    const tab = searchParams.get("tab");
+    const prefill = searchParams.get("prefill");
+    if (tab === "secrets") {
+      secretsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (prefill) setKey(prefill);
+    }
+  }, [searchParams]);
 
   async function onSave() {
     const k = key.trim();
@@ -154,7 +166,7 @@ export default function SettingsPage(): React.JSX.Element {
         <Separator className="my-8" />
 
         {/* Secrets section */}
-        <section className="mb-8">
+        <section className="mb-8" ref={secretsSectionRef}>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold">Secrets</h2>
             <button className="text-sm text-primary hover:underline">Documentation</button>

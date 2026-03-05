@@ -16,11 +16,17 @@ class WorkflowNodeData(BaseModel):
     args: dict[str, Any] | None = None
     # Optional workflow-level variables (only used on start nodes)
     variables: dict[str, str] | None = None
+    # api_call node fields
+    url: str | None = None
+    method: str | None = None          # GET, POST, PUT, DELETE, PATCH
+    apiHeaders: list[dict] | None = None  # [{key: str, value: str}]
+    bodyType: str | None = None         # "none" | "json" | "text"
+    bodyContent: str | None = None      # Raw body string or JSON string
 
 
 class WorkflowNode(BaseModel):
     id: str
-    type: str  # start | end | agent_call | tool_call | condition
+    type: str  # start | end | agent_call | tool_call | condition | api_call
     position: dict[str, float]
     data: WorkflowNodeData
 
@@ -71,6 +77,18 @@ class WorkflowRunPublic(BaseModel):
     output: Any | None = None
     startedAt: datetime
     finishedAt: datetime | None = None
+
+
+class WorkflowRunResponse(BaseModel):
+    """Extended run response that includes pre-run warnings."""
+    run: WorkflowRunPublic
+    missingSecrets: list[str] = []
+
+
+class WorkflowPublishRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=1000)
+    category: str = Field(default="Custom", max_length=100)
 
 
 class WorkflowTemplatePublic(BaseModel):
