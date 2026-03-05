@@ -15,6 +15,7 @@ import {
   Hammer,
   Clock,
   Zap,
+  LayoutDashboard,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { ThemeToggle } from "@/components/theme-provider";
@@ -23,6 +24,7 @@ const navItems = [
   { href: "/chat", icon: MessageSquare, label: "Chat" },
   { href: "/agents", icon: Bot, label: "Agents" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
+  { href: "/pages", icon: LayoutDashboard, label: "Pages" },
   { href: "/skills", icon: Wrench, label: "Skills" },
   { href: "/tools/builder", icon: Hammer, label: "Tools" },
   { href: "/library", icon: Library, label: "Library" },

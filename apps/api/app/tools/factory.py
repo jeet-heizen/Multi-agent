@@ -33,6 +33,7 @@ from app.tools.builtin.telegram_tools import TelegramSendMessageTool
 from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.workflows_tools import WorkflowCreateTool
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
+from app.tools.builtin.pages_tools import PageCreateTool
 from app.tools.registry import ToolRegistry
 
 
@@ -77,6 +78,7 @@ def _builtin_tool_instances() -> list:
             GCalUpdateEventTool(),
             GCalDeleteEventTool(),
             WorkflowCreateTool(),
+            PageCreateTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

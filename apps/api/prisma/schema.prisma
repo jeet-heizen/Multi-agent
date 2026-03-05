@@ -32,6 +32,7 @@ model User {
   googleOAuthToken GoogleOAuthToken?
   chatChannels     ChatChannel[]
   creditLogs       CreditLog[]
+  pages            Page[]
 }
 
 model CreditLog {
@@ -321,4 +322,16 @@ model ChatChannelSecret {
   @@unique([channelId, key])
 }
 
+model Page {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String   @db.ObjectId
+  title       String
+  description String?
+  htmlContent String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

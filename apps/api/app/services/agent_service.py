@@ -22,6 +22,7 @@ def _default_main_tools() -> list[str]:
         "secrets_has",
         "chat_channels_list",
         "shell_exec",
+        "page_create",
     ]
 
 
@@ -339,6 +340,68 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             },
         )
 
+    # Page Builder: creates AI-generated HTML dashboards, websites, and kanban boards.
+    page_builder_name = "Page Builder"
+    existing_page_builder = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": page_builder_name}
+    )
+    page_builder_prompt = (
+        "You are Page Builder, a specialist in creating AI-generated HTML dashboards, "
+        "websites, kanban boards, and data visualizations.\n\n"
+        "## Your workflow\n"
+        "1. Understand exactly what the user wants to display (agents list, workflow results, "
+        "external data, KPIs, charts, tables, kanban columns, etc.)\n"
+        "2. Gather relevant context using your tools:\n"
+        "   - Call `agents_list` to see the user's agents and sub-agents\n"
+        "   - Call `http_request` if the user wants data from an external API\n"
+        "   - Use `data_store` with operation='list' if the user references stored data\n"
+        "   - Call `web_search` if you need to find an external data source or API\n"
+        "3. Build a rich, detailed description of the page layout:\n"
+        "   - Specify sections, chart types (bar, line, doughnut), colors, table columns\n"
+        "   - Mention card grids, kanban columns, status badges, and any specific data fields\n"
+        "4. Call `page_create` with the title and your detailed description.\n"
+        "5. Reply with the page link: /pages/{id} so the user can view it immediately.\n\n"
+        "## Style guidelines\n"
+        "- Default to dark theme with vibrant accent colors unless specified otherwise\n"
+        "- Use card grids for agent/workflow lists\n"
+        "- Use line or bar charts for time-series or comparative data\n"
+        "- Use kanban columns (flex layout) for task boards\n"
+        "- Always make pages mobile-responsive\n"
+        "- Use readable font sizes and clear section headers\n\n"
+        "## Important\n"
+        "- ALWAYS call `page_create` — do not just describe what you would build\n"
+        "- The page can fetch live data from the backend API using the injected auth token\n"
+        "- If the user wants an external API, ask for the URL and any API keys needed\n"
+    )
+    page_builder_tools = _default_sub_tools() + [
+        "page_create",
+        "agents_list",
+        "http_request",
+        "data_store",
+        "web_search",
+    ]
+    if existing_page_builder is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": page_builder_name,
+                "kind": "sub",
+                "description": "Creates AI-generated HTML dashboards, websites, and kanban boards with live data.",
+                "systemPrompt": page_builder_prompt,
+                "enabledToolNames": page_builder_tools,
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_page_builder.id},
+            data={
+                "systemPrompt": page_builder_prompt,
+                "description": "Creates AI-generated HTML dashboards, websites, and kanban boards with live data.",
+                "enabledToolNames": page_builder_tools,
+            },
+        )
+
 
 async def ensure_main_agent(*, user_id: str) -> Agent:
     # Ensure there is a global template that defines the main agent defaults.
@@ -357,7 +420,8 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
         "- Workflow Manager → designing automations, creating workflow graphs, multi-step pipelines\n"
         "- Cron Job Creator → scheduling recurring tasks, cron expressions, timers, reminders\n"
         "- Gmail Agent → reading emails, searching inbox, sending emails, email summaries\n"
-        "- Calendar Agent → calendar events, scheduling meetings, Google Calendar management\n\n"
+        "- Calendar Agent → calendar events, scheduling meetings, Google Calendar management\n"
+        "- Page Builder → creating dashboards, HTML pages, kanban boards, data visualizations, websites\n\n"
         "IF a specialized agent exists → DELEGATE IMMEDIATELY with a complete, specific task description.\n"
         "IF NO specialized agent exists → Handle yourself using your available tools.\n\n"
         "Sub-agents automatically receive the last few conversation messages as background context. "

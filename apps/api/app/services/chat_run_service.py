@@ -5,7 +5,7 @@ from langchain.agents import create_agent
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
 from app.llm.langgraph.model import KEY_NAME_FOR_PROVIDER, ModelConfig, build_chat_model
-from app.llm.langgraph.supervisor import WorkerSpec, build_supervisor_app
+from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
 from app.prompts import build_supervisor_prompt, _agent_one_liner
 from app.services.secrets_service import get_secret
@@ -103,7 +103,7 @@ async def build_conversation_turn_app(
     app = create_agent(
         model=model,
         tools=tools,
-        name=agent.name,
+        name=_safe_tool_suffix(agent.name),
         system_prompt=agent.systemPrompt or "You are a helpful assistant.",
     )
     return app, input_state
