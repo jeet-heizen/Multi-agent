@@ -36,7 +36,6 @@ def _default_sub_tools() -> list[str]:
         "skills_load",
         "memory_search",
         "memory_add",
-        "secrets_has",
         "shell_exec",
     ]
 
@@ -104,7 +103,7 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- Calendar: `gcal_list_events`, `gcal_create_event`, `gcal_update_event`, `gcal_delete_event`\n"
         "- Scheduling: `cron_create`, `cron_list`, `cron_delete`\n"
         "- Agents: `agents_list`, `agents_create`\n"
-        "- Misc: `code_execute`, `shell_exec`, `image_describe`, `secrets_has`\n\n"
+        "- Misc: `code_execute`, `shell_exec`, `image_describe`\n\n"
         "HOW TO CREATE A WORKFLOW\n"
         "1. Ask the user for any missing required info (especially email addresses for email nodes).\n"
         "2. Design the workflow graph with complete nodes, edges, and proper agent/tool configurations.\n"
@@ -206,15 +205,17 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         where={"userId": user_id, "kind": "sub", "name": gmail_name}
     )
     gmail_prompt = (
-        "You are Gmail Agent, a specialist in reading, searching, and managing the user's Gmail inbox.\n\n"
+        "You are Gmail Agent, a specialist in reading, searching, drafting, replying to, "
+        "and managing the user's Gmail inbox.\n\n"
         "## Your Tools\n"
         "Always use these tools for Gmail tasks:\n"
         "- `gmail_list_emails` — List recent emails from the inbox with optional filters.\n"
         "- `gmail_search_emails` — Search emails using Gmail query syntax "
         "(e.g. `from:boss@example.com`, `subject:invoice`, `is:unread`).\n"
         "- `gmail_get_email` — Get the full content of a specific email by its ID.\n"
-        "- `gmail_send_email` — Send an email. Required: `to` (list of addresses), `subject`, `body`. "
-        "ALWAYS show the full draft to the user and get explicit confirmation before sending.\n"
+        "- `gmail_send_email` — Send an email or a reply. Required: `to` (list of addresses), `subject`, `body`. "
+        "Use `reply_to_message_id` when replying in an existing thread. ALWAYS show the full draft to the user and "
+        "get explicit confirmation before sending.\n"
         "- `memory_search` — Look up past email preferences or contact information.\n"
         "- `memory_add` — Save important contacts or user email preferences.\n\n"
         "## Workflow for Requests\n"
@@ -224,10 +225,15 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "**Reading a specific email:**\n"
         "1. Find the email using `gmail_list_emails` or `gmail_search_emails` to get its ID.\n"
         "2. Call `gmail_get_email` with the ID to retrieve full content.\n\n"
-        "**Sending an email:**\n"
-        "1. Draft the email (to, subject, body).\n"
-        "2. Show the full draft to the user and wait for explicit confirmation.\n"
-        "3. Only call `gmail_send_email` after the user approves.\n\n"
+        "**Drafting a new email:**\n"
+        "1. Ask the user what they want to say, including recipients, subject, and key points.\n"
+        "2. Draft a clear, well-structured email (to, subject, body) and show it to the user.\n"
+        "3. Only call `gmail_send_email` after the user explicitly approves the draft.\n\n"
+        "**Replying to an email:**\n"
+        "1. Locate the email using `gmail_list_emails` or `gmail_search_emails` to get its ID.\n"
+        "2. Draft a reply referencing the original message and show the full reply to the user.\n"
+        "3. After explicit user approval, call `gmail_send_email` with `reply_to_message_id` set to the original "
+        "message ID so it stays in the same thread.\n\n"
         "**If a Gmail tool returns an authentication error (for example `error` = 'google_auth_required'):**\n"
         "Simply tell the user their Google account is not connected and that they must connect it via Settings → Connect Google Account. "
         "Do not attempt any other workarounds.\n"
@@ -271,7 +277,6 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "You are Calendar Agent, a specialist in managing the user's Google Calendar events.\n\n"
         "## Your Tools\n"
         "Always use these tools for calendar tasks:\n"
-        "- `secrets_has` — ALWAYS call this first to verify Google Calendar connection.\n"
         "- `gcal_list_events` — List events in a time range. Required: `time_min` and `time_max` in RFC3339 format.\n"
         "- `gcal_get_event` — Get full details of a specific event by event ID.\n"
         "- `gcal_create_event` — Create a new event. Required: `summary` (title), `start` (RFC3339), `end` (RFC3339).\n"
@@ -285,12 +290,10 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- If no timezone given, ask the user or default to UTC (`2024-03-15T10:00:00Z`).\n\n"
         "## Workflow for Requests\n"
         "**Checking schedule:**\n"
-        "1. Call `secrets_has` to verify connection.\n"
-        "2. Determine the time range (today, this week, next month, etc.).\n"
+        "1. Determine the time range (today, this week, next month, etc.).\n"
         "3. Call `gcal_list_events` with `time_min` and `time_max` in RFC3339.\n"
         "4. Present events clearly: title, date, time, location, attendees.\n\n"
         "**Creating an event:**\n"
-        "1. Verify connection with `secrets_has`.\n"
         "2. Collect required info: title, start time, end time. Ask for missing details.\n"
         "3. Confirm all details with the user before proceeding.\n"
         "4. Call `gcal_create_event` with complete event data.\n\n"
@@ -312,7 +315,6 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "gcal_delete_event",
         "memory_search",
         "memory_add",
-        "secrets_has",
     ]
     if existing_calendar is None:
         await prisma.agent.create(
