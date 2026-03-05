@@ -74,6 +74,9 @@ importers:
       eslint-config-next:
         specifier: 16.1.6
         version: 16.1.6(@typescript-eslint/parser@8.56.1(eslint@9.39.3(jiti@2.6.1))(typescript@5.9.3))(eslint@9.39.3(jiti@2.6.1))(typescript@5.9.3)
+      lightningcss-darwin-arm64:
+        specifier: 1.31.1
+        version: 1.31.1
       shadcn:
         specifier: ^3.8.5
         version: 3.8.5(@types/node@20.19.34)(typescript@5.9.3)
@@ -7255,8 +7258,7 @@ snapshots:
   lightningcss-android-arm64@1.31.1:
     optional: true
 
-  lightningcss-darwin-arm64@1.31.1:
-    optional: true
+  lightningcss-darwin-arm64@1.31.1: {}
 
   lightningcss-darwin-x64@1.31.1:
     optional: true

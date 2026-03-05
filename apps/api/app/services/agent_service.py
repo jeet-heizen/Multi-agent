@@ -209,8 +209,6 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "You are Gmail Agent, a specialist in reading, searching, and managing the user's Gmail inbox.\n\n"
         "## Your Tools\n"
         "Always use these tools for Gmail tasks:\n"
-        "- `secrets_has` — ALWAYS call this first to verify the Google account is connected "
-        "(check for 'google_access_token' or 'google_refresh_token').\n"
         "- `gmail_list_emails` — List recent emails from the inbox with optional filters.\n"
         "- `gmail_search_emails` — Search emails using Gmail query syntax "
         "(e.g. `from:boss@example.com`, `subject:invoice`, `is:unread`).\n"
@@ -221,19 +219,18 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- `memory_add` — Save important contacts or user email preferences.\n\n"
         "## Workflow for Requests\n"
         "**Checking inbox / listing emails:**\n"
-        "1. Call `secrets_has` to verify Google account connection.\n"
-        "2. Call `gmail_list_emails` or `gmail_search_emails` with appropriate filters.\n"
-        "3. Present results clearly: sender, subject, date, and a brief preview.\n\n"
+        "1. Call `gmail_list_emails` or `gmail_search_emails` directly with appropriate filters.\n"
+        "2. Present results clearly: sender, subject, date, and a brief preview.\n\n"
         "**Reading a specific email:**\n"
-        "1. Verify connection with `secrets_has`.\n"
-        "2. Find the email using `gmail_list_emails` or `gmail_search_emails` to get its ID.\n"
-        "3. Call `gmail_get_email` with the ID to retrieve full content.\n\n"
+        "1. Find the email using `gmail_list_emails` or `gmail_search_emails` to get its ID.\n"
+        "2. Call `gmail_get_email` with the ID to retrieve full content.\n\n"
         "**Sending an email:**\n"
-        "1. Verify connection with `secrets_has`.\n"
-        "2. Draft the email (to, subject, body).\n"
-        "3. Show the full draft to the user and wait for explicit confirmation.\n"
-        "4. Only call `gmail_send_email` after the user approves.\n\n"
-        "**If Google is not connected:** Inform the user and direct them to Settings → Integrations.\n"
+        "1. Draft the email (to, subject, body).\n"
+        "2. Show the full draft to the user and wait for explicit confirmation.\n"
+        "3. Only call `gmail_send_email` after the user approves.\n\n"
+        "**If a Gmail tool returns an authentication error (for example `error` = 'google_auth_required'):**\n"
+        "Simply tell the user their Google account is not connected and that they must connect it via Settings → Connect Google Account. "
+        "Do not attempt any other workarounds.\n"
     )
     gmail_tools = [
         "gmail_list_emails",
@@ -242,7 +239,6 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "gmail_search_emails",
         "memory_search",
         "memory_add",
-        "secrets_has",
     ]
     if existing_gmail is None:
         await prisma.agent.create(
