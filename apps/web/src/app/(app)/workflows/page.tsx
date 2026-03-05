@@ -842,9 +842,9 @@ function NodeOutputCard({
   if (typeof raw === "string") {
     previewText = raw;
   } else {
-    try { previewText = JSON.stringify(raw); } catch { previewText = String(raw); }
+    try { previewText = JSON.stringify(raw, null, 2); } catch { previewText = String(raw); }
   }
-  if (previewText.length > 120) previewText = `${previewText.slice(0, 117)}...`;
+  if (previewText.length > 400) previewText = `${previewText.slice(0, 397)}...`;
 
   const statusColor =
     output.status === "completed"
@@ -890,7 +890,7 @@ function NodeOutputCard({
           </div>
         </div>
         {previewText && output.status !== "failed" && (
-          <div className="mt-1 text-[10px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden text-ellipsis">
+          <div className="mt-1 text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-all">
             {previewText}
           </div>
         )}
@@ -1204,6 +1204,26 @@ export default function WorkflowsPage() {
   const [runHistory, setRunHistory] = React.useState<WorkflowRunPublic[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [rightTab, setRightTab] = React.useState<"properties" | "output" | "history" | "ai">("properties");
+  const [rightPanelWidth, setRightPanelWidth] = React.useState(300);
+  const rightDragRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
+
+  const handleRightPanelDragStart = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    rightDragRef.current = { startX: e.clientX, startWidth: rightPanelWidth };
+    const onMove = (ev: MouseEvent) => {
+      if (!rightDragRef.current) return;
+      const delta = rightDragRef.current.startX - ev.clientX;
+      const newWidth = Math.min(700, Math.max(220, rightDragRef.current.startWidth + delta));
+      setRightPanelWidth(newWidth);
+    };
+    const onUp = () => {
+      rightDragRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, [rightPanelWidth]);
   const [showRunVariables, setShowRunVariables] = React.useState(false);
   const [runVariables, setRunVariables] = React.useState<Record<string, string>>({});
   const [toolArgsRaw, setToolArgsRaw] = React.useState(false);
@@ -1605,7 +1625,7 @@ export default function WorkflowsPage() {
         </Button>
       </header>
 
-      <div className="grid flex-1 grid-cols-[240px_1fr_300px] overflow-hidden">
+      <div className="grid flex-1 overflow-hidden" style={{ gridTemplateColumns: `240px 1fr ${rightPanelWidth}px` }}>
         {/* Left sidebar */}
         <div className="border-r flex flex-col">
           <div className="p-3 border-b">
@@ -1885,7 +1905,14 @@ export default function WorkflowsPage() {
         </Dialog>
 
         {/* Right panel */}
-        <div className="border-l flex flex-col overflow-hidden h-full">
+        <div className="border-l flex flex-col overflow-hidden h-full relative">
+          {/* Drag handle */}
+          <div
+            className="absolute left-0 top-0 h-full w-1 cursor-col-resize hover:bg-primary/40 active:bg-primary/60 transition-colors z-10 group"
+            onMouseDown={handleRightPanelDragStart}
+          >
+            <div className="absolute left-0 top-1/2 -translate-y-1/2 h-8 w-1 rounded-full bg-border group-hover:bg-primary/60 transition-colors" />
+          </div>
           {/* Tabs */}
           <div className="flex border-b shrink-0">
             {(["properties", "output", "history", "ai"] as const).map((tab) => (
@@ -2304,6 +2331,8 @@ export default function WorkflowsPage() {
                                 nodeId={nodeId}
                                 nodeLabel={lbl}
                                 output={nodeOut}
+                                workflowId={selectedWorkflowId!}
+                                runId={lastRun?.id ?? ""}
                               />
                             );
                           })}
@@ -2343,6 +2372,8 @@ export default function WorkflowsPage() {
                                 nodeId={nodeId}
                                 nodeLabel={label}
                                 output={nodeOut}
+                                workflowId={selectedWorkflowId!}
+                                runId={lastRun.id}
                               />
                             );
                           })}
