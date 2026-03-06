@@ -182,8 +182,36 @@ async def _execute_cron_job(cron_job_id: str) -> None:
             data={"lastRunAt": datetime.now(timezone.utc)},
         )
         logger.info("Cron job %s completed", job.name)
+
+        # Create in-app notification for this cron run
+        try:
+            from app.services.notification_service import create_notification
+
+            await create_notification(
+                user_id=job.userId,
+                type="cron_run",
+                title=f"Cron job '{job.name}' completed",
+                body=assistant_text[:200] if assistant_text else None,
+                link_url="/cron",
+                meta={"cronJobId": job.id, "conversationId": conversation.id},
+            )
+        except Exception:
+            logger.exception("Failed to create notification for cron job %s", job.name)
     except Exception:
         logger.exception("Cron job %s failed", job.name)
+        try:
+            from app.services.notification_service import create_notification
+
+            await create_notification(
+                user_id=job.userId,
+                type="cron_run",
+                title=f"Cron job '{job.name}' failed",
+                body="The scheduled task encountered an error.",
+                link_url="/cron",
+                meta={"cronJobId": job.id},
+            )
+        except Exception:
+            logger.exception("Failed to create failure notification for cron job %s", job.name)
 
 
 async def _execute_workflow_cron(workflow_id: str) -> None:

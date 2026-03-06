@@ -13,11 +13,24 @@ from app.services.secrets_service import get_secret
 from app.tools.types import ToolContext
 
 
+def _md_to_html(text: str) -> str:
+    """Convert Markdown text to a styled HTML email body."""
+    import markdown
+
+    inner = markdown.markdown(text, extensions=["tables", "fenced_code", "nl2br"])
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        '<body style="font-family:sans-serif;line-height:1.6;color:#222;max-width:600px;margin:0 auto;padding:16px">'
+        f"{inner}"
+        "</body></html>"
+    )
+
+
 class EmailSendInput(BaseModel):
     to: list[str] = Field(min_length=1, max_length=20, description="List of recipient email addresses.")
     subject: str = Field(min_length=1, max_length=500, description="Email subject.")
-    body: str = Field(min_length=0, max_length=100_000, description="Plain text body.")
-    bodyHtml: str | None = Field(default=None, max_length=100_000, description="Optional HTML body (used if provided).")
+    body: str = Field(min_length=0, max_length=100_000, description="Plain text or Markdown body. Automatically converted to HTML for the email.")
+    bodyHtml: str | None = Field(default=None, max_length=100_000, description="Optional explicit HTML body. If omitted, body is auto-converted from Markdown.")
     replyTo: str | None = Field(default=None, max_length=256, description="Optional Reply-To address.")
 
 
@@ -73,6 +86,11 @@ class EmailSendTool:
         except ValueError:
             return {"sent": False, "error": "SMTP_PORT must be a number.", "messageId": ""}
 
+        # Auto-convert markdown body to HTML if no explicit HTML provided
+        body_html = p.bodyHtml
+        if not body_html and p.body:
+            body_html = _md_to_html(p.body)
+
         return await anyio.to_thread.run_sync(
             _send_email_sync,
             host,
@@ -82,6 +100,6 @@ class EmailSendTool:
             p.to,
             p.subject,
             p.body,
-            p.bodyHtml,
+            body_html,
             p.replyTo,
         )

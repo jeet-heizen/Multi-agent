@@ -15,6 +15,19 @@ from app.tools.types import ToolContext
 logger = logging.getLogger(__name__)
 
 
+def _md_to_html(text: str) -> str:
+    """Convert Markdown text to a styled HTML email body."""
+    import markdown as _md
+
+    inner = _md.markdown(text, extensions=["tables", "fenced_code", "nl2br"])
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        '<body style="font-family:sans-serif;line-height:1.6;color:#222;max-width:600px;margin:0 auto;padding:16px">'
+        f"{inner}"
+        "</body></html>"
+    )
+
+
 def _google_auth_required() -> dict[str, object]:
     """Return a structured error when Google account is not connected."""
     return {
@@ -151,7 +164,7 @@ class GmailGetEmailTool:
 class GmailSendEmailInput(BaseModel):
     to: list[str] = Field(min_length=1, max_length=20, description="List of recipient email addresses.")
     subject: str = Field(min_length=1, max_length=500, description="Email subject.")
-    body: str = Field(min_length=0, max_length=100_000, description="Plain text email body.")
+    body: str = Field(min_length=0, max_length=100_000, description="Plain text or Markdown email body. Automatically converted to HTML.")
     reply_to_message_id: str | None = Field(
         default=None,
         description="Optional Gmail message ID to reply to (for threading).",
@@ -175,12 +188,15 @@ class GmailSendEmailTool:
 
         def _send() -> dict[str, object]:
             import base64
+            from email.mime.multipart import MIMEMultipart
             from email.mime.text import MIMEText
             from googleapiclient.discovery import build
             service = build("gmail", "v1", credentials=creds)
-            msg = MIMEText(p.body, "plain", "utf-8")
+            msg = MIMEMultipart("alternative")
             msg["To"] = ", ".join(p.to)
             msg["Subject"] = p.subject
+            msg.attach(MIMEText(p.body, "plain", "utf-8"))
+            msg.attach(MIMEText(_md_to_html(p.body), "html", "utf-8"))
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
             body: dict[str, object] = {"raw": raw}
             if p.reply_to_message_id:
@@ -261,7 +277,7 @@ class GmailSearchEmailsTool:
 class SendEmailFromAppInput(BaseModel):
     to: list[str] = Field(min_length=1, max_length=20, description="Recipient email addresses.")
     subject: str = Field(min_length=1, max_length=500, description="Email subject.")
-    body: str = Field(min_length=0, max_length=100_000, description="Plain text email body.")
+    body: str = Field(min_length=0, max_length=100_000, description="Plain text or Markdown email body. Automatically converted to HTML.")
     reply_to: str | None = Field(
         default=None,
         description="Optional Reply-To address (defaults to sender if omitted).",
@@ -300,6 +316,7 @@ class SendEmailFromAppTool:
 
         def _send() -> dict[str, object]:
             import base64
+            from email.mime.multipart import MIMEMultipart
             from email.mime.text import MIMEText
             from googleapiclient.discovery import build
             service = build("gmail", "v1", credentials=creds)
@@ -311,12 +328,14 @@ class SendEmailFromAppTool:
                     "subject": p.subject,
                 },
             )
-            msg = MIMEText(p.body, "plain", "utf-8")
+            msg = MIMEMultipart("alternative")
             msg["From"] = sender
             msg["To"] = ", ".join(p.to)
             msg["Subject"] = p.subject
             if p.reply_to:
                 msg["Reply-To"] = p.reply_to
+            msg.attach(MIMEText(p.body, "plain", "utf-8"))
+            msg.attach(MIMEText(_md_to_html(p.body), "html", "utf-8"))
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
             sent = service.users().messages().send(userId="me", body={"raw": raw}).execute()
             logger.info(

@@ -33,6 +33,7 @@ model User {
   chatChannels     ChatChannel[]
   creditLogs       CreditLog[]
   pages            Page[]
+  notifications    Notification[]
 }
 
 model CreditLog {
@@ -320,6 +321,23 @@ model ChatChannelSecret {
 
   @@index([channelId])
   @@unique([channelId, key])
+}
+
+model Notification {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  type      String   // "cron_run" | "agent" | "system"
+  title     String
+  body      String?
+  read      Boolean  @default(false)
+  linkUrl   String?  // e.g. "/cron" or "/chat?id=xxx"
+  meta      Json?    // extra payload (cronJobId, agentId, etc.)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, read])
 }
 
 model Page {

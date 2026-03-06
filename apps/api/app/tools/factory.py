@@ -24,6 +24,7 @@ from app.tools.builtin.http_tools import HttpRequestTool
 from app.tools.builtin.image_tools import ImageDescribeTool
 from app.tools.builtin.json_tools import JsonTransformTool
 from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, MemorySearchTool
+from app.tools.builtin.in_app_notification_tools import InAppNotificationTool
 from app.tools.builtin.notification_tools import NotificationSendTool
 from app.tools.builtin.pdf_tools import PdfExtractTool
 from app.tools.builtin.shell_tools import ShellExecTool
@@ -61,6 +62,7 @@ def _builtin_tool_instances() -> list:
             JsonTransformTool(),
             EmailSendTool(),
             NotificationSendTool(),
+            InAppNotificationTool(),
             ChatChannelsListTool(),
             TelegramSendMessageTool(),
             CodeExecuteTool(),

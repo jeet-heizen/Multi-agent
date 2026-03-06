@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from telegram import Bot
@@ -8,6 +9,9 @@ from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_channel_service import ChatChannelError, get_channel_secret_value
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
+from app.utils.telegram_format import md_to_telegram_html, chunk_message
+
+logger = logging.getLogger(__name__)
 
 
 class ChatRouterError(Exception):
@@ -92,12 +96,35 @@ async def route_incoming_message(
                 if not bot_token:
                     raise ChatChannelError("Telegram bot token not configured.")
                 bot = Bot(token=bot_token)
-                await bot.send_message(chat_id=external_chat_id, text=assistant_text)
+
+                # Convert markdown to Telegram HTML and chunk if needed
+                formatted = md_to_telegram_html(assistant_text)
+                chunks = chunk_message(formatted)
+
+                for chunk in chunks:
+                    try:
+                        await bot.send_message(
+                            chat_id=external_chat_id,
+                            text=chunk,
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        # Fallback to plain text if HTML parsing fails
+                        logger.warning(
+                            "Telegram HTML parse failed, falling back to plain text"
+                        )
+                        plain_chunks = chunk_message(assistant_text)
+                        for pc in plain_chunks:
+                            await bot.send_message(
+                                chat_id=external_chat_id, text=pc
+                            )
+                        break
             except ChatChannelError:
                 # Channel misconfiguration; ignore for now.
                 pass
             except Exception:
                 # Network or Telegram API issue; ignore so webhook still returns OK.
+                logger.exception("Failed to send Telegram reply")
                 pass
 
     return assistant_text
