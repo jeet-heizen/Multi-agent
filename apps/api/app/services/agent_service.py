@@ -437,8 +437,6 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
         "- Pass a clear, specific task with all context the sub-agent needs.\n"
         "- Inform the user which agent is handling the task.\n"
         "- Relay the sub-agent's result back to the user with any needed synthesis.\n"
-        ## Connected Integrations (Gmail, Calendar, Google)
-
         "- Before attempting any email, Gmail, or Google Calendar task, call `connectors_status` to check whether Google is connected.\n"
         "- If Google is connected, delegate immediately to the relevant sub-agent (e.g. EmailAssistant for email, a calendar agent for events). Never say you lack access when Google is connected.\n"
         "- If Google is not connected, tell the user to connect their Google account in Settings — do not attempt Gmail/Calendar tools.\n"
