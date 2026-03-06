@@ -53,8 +53,8 @@ class TelegramSendMessageTool:
         bot = Bot(token=bot_token)
 
         # Convert markdown to Telegram HTML and chunk
-        formatted = _md_to_telegram_html(p.text)
-        chunks = _chunk_message(formatted)
+        formatted = md_to_telegram_html(p.text)
+        chunks = chunk_message(formatted)
 
         sent_count = 0
         errors: list[str] = []
@@ -70,7 +70,7 @@ class TelegramSendMessageTool:
                 # Fallback: send as plain text if HTML parsing fails
                 logger.warning("Telegram HTML parse failed for tool, falling back to plain text")
                 try:
-                    plain_chunks = _chunk_message(p.text)
+                    plain_chunks = chunk_message(p.text)
                     for pc in plain_chunks:
                         await bot.send_message(chat_id=chat_id, text=pc)
                         sent_count += 1

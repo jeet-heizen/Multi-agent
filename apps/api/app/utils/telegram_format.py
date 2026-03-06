@@ -11,12 +11,19 @@ from telegram.constants import MessageLimit
 
 _TG_MAX = MessageLimit.MAX_TEXT_LENGTH  # 4096
 
+# Telegram HTML only allows these tags. Anything else causes a parse error.
+_ALLOWED_TAGS = {"b", "i", "u", "s", "code", "pre", "a"}
+
 
 def md_to_telegram_html(text: str) -> str:
     """Convert standard Markdown to Telegram-compatible HTML.
 
     Telegram HTML supports: <b>, <i>, <u>, <s>, <code>, <pre>, <a href>.
     No <br>, <p>, <h1> etc. — use newlines for line breaks.
+
+    Uses a two-pass approach:
+    1. Convert fenced code blocks (``` ... ```) to <pre> tags first
+    2. Apply inline formatting via regex on non-code lines
     """
     lines = text.split("\n")
     result: list[str] = []
@@ -56,7 +63,14 @@ def md_to_telegram_html(text: str) -> str:
         code_content = _escape_html("\n".join(code_block_lines))
         result.append(f"<pre>{code_content}</pre>")
 
-    return "\n".join(result)
+    output = "\n".join(result)
+
+    # Safety: validate that all opened tags are properly closed.
+    # If not, fall back to a simpler conversion.
+    if not _validate_telegram_html(output):
+        return _safe_fallback(text)
+
+    return output
 
 
 def _escape_html(text: str) -> str:
@@ -76,64 +90,129 @@ def _convert_inline(line: str) -> str:
 
 
 def _convert_inline_formatting(text: str) -> str:
-    result: list[str] = []
-    i = 0
-    n = len(text)
+    """Convert inline markdown to Telegram HTML using regex.
 
-    while i < n:
-        # Inline code
-        if text[i] == "`" and text[i : i + 3] != "```":
-            end = text.find("`", i + 1)
-            if end != -1:
-                result.append(f"<code>{_escape_html(text[i + 1 : end])}</code>")
-                i = end + 1
-                continue
+    Process inline code first (to protect its contents), then bold,
+    italic, strikethrough, and links.
+    """
+    # Step 1: Extract inline code spans to protect them
+    segments: list[str] = []
+    code_placeholders: dict[str, str] = {}
+    placeholder_idx = 0
 
-        # Links
-        if text[i] == "[":
-            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", text[i:])
-            if m:
-                link_text = _escape_html(m.group(1))
-                url = m.group(2)
-                result.append(f'<a href="{url}">{link_text}</a>')
-                i += m.end()
-                continue
+    def _replace_code(m: re.Match) -> str:
+        nonlocal placeholder_idx
+        key = f"\x00CODE{placeholder_idx}\x00"
+        placeholder_idx += 1
+        code_placeholders[key] = f"<code>{_escape_html(m.group(1))}</code>"
+        return key
 
-        # Bold **text**
-        if text[i : i + 2] == "**":
-            end = text.find("**", i + 2)
-            if end != -1:
-                inner = _convert_inline_formatting(text[i + 2 : end])
-                result.append(f"<b>{inner}</b>")
-                i = end + 2
-                continue
+    # Match backtick-delimited code (non-greedy, single backtick only)
+    text = re.sub(r"`([^`]+)`", _replace_code, text)
 
-        # Italic *text*
-        if text[i] == "*" and (i + 1 < n and text[i + 1] != "*"):
-            end = text.find("*", i + 1)
-            if end != -1 and (end + 1 >= n or text[end + 1] != "*"):
-                inner = _convert_inline_formatting(text[i + 1 : end])
-                result.append(f"<i>{inner}</i>")
-                i = end + 1
-                continue
-
-        # Strikethrough ~~text~~
-        if text[i : i + 2] == "~~":
-            end = text.find("~~", i + 2)
-            if end != -1:
-                inner = _convert_inline_formatting(text[i + 2 : end])
-                result.append(f"<s>{inner}</s>")
-                i = end + 2
-                continue
-
-        # Escape HTML chars in plain text
-        if text[i] in ("&", "<", ">"):
-            result.append(_escape_html(text[i]))
+    # Step 2: Escape HTML in the remaining text (not inside code spans)
+    parts = re.split(r"(\x00CODE\d+\x00)", text)
+    escaped_parts = []
+    for part in parts:
+        if part in code_placeholders:
+            escaped_parts.append(part)
         else:
-            result.append(text[i])
-        i += 1
+            escaped_parts.append(_escape_html(part))
+    text = "".join(escaped_parts)
 
-    return "".join(result)
+    # Step 3: Convert markdown links [text](url)
+    text = re.sub(
+        r"\[([^\]]+)\]\(([^)]+)\)",
+        lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>',
+        text,
+    )
+
+    # Step 4: Bold **text** (non-greedy)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+
+    # Step 5: Italic *text* (but not ** which is bold)
+    text = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<i>\1</i>", text)
+
+    # Step 6: Strikethrough ~~text~~
+    text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
+
+    # Step 7: Restore code placeholders
+    for key, value in code_placeholders.items():
+        text = text.replace(key, value)
+
+    return text
+
+
+def _validate_telegram_html(html: str) -> bool:
+    """Check that all Telegram HTML tags are properly opened and closed."""
+    # Find all tags
+    tag_pattern = re.compile(r"<(/?)(\w+)(?:\s[^>]*)?>")
+    stack: list[str] = []
+
+    for m in tag_pattern.finditer(html):
+        is_close = m.group(1) == "/"
+        tag_name = m.group(2).lower()
+
+        if tag_name not in _ALLOWED_TAGS:
+            return False
+
+        if is_close:
+            if not stack or stack[-1] != tag_name:
+                return False
+            stack.pop()
+        else:
+            stack.append(tag_name)
+
+    return len(stack) == 0
+
+
+def _safe_fallback(text: str) -> str:
+    """Minimal safe conversion: only escape HTML and convert headings/rules.
+
+    Used when the full converter produces invalid HTML.
+    """
+    lines = text.split("\n")
+    result: list[str] = []
+    in_code_block = False
+    code_block_lines: list[str] = []
+
+    for line in lines:
+        if line.strip().startswith("```"):
+            if not in_code_block:
+                in_code_block = True
+                code_block_lines = []
+                continue
+            else:
+                in_code_block = False
+                code_content = _escape_html("\n".join(code_block_lines))
+                result.append(f"<pre>{code_content}</pre>")
+                continue
+
+        if in_code_block:
+            code_block_lines.append(line)
+            continue
+
+        # Headings → bold
+        heading_match = re.match(r"^(#{1,6})\s+(.+)$", line)
+        if heading_match:
+            result.append(f"<b>{_escape_html(heading_match.group(2))}</b>")
+            continue
+
+        # Horizontal rules
+        if re.match(r"^---+$", line.strip()):
+            result.append("———")
+            continue
+
+        # Simple bold only (safest conversion)
+        escaped = _escape_html(line)
+        escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+        result.append(escaped)
+
+    if in_code_block and code_block_lines:
+        code_content = _escape_html("\n".join(code_block_lines))
+        result.append(f"<pre>{code_content}</pre>")
+
+    return "\n".join(result)
 
 
 def chunk_message(text: str, limit: int = _TG_MAX) -> list[str]:

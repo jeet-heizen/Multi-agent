@@ -100,6 +100,11 @@ async def route_incoming_message(
                 # Convert markdown to Telegram HTML and chunk if needed
                 formatted = md_to_telegram_html(assistant_text)
                 chunks = chunk_message(formatted)
+                logger.info(
+                    "Telegram reply: original=%r formatted=%r",
+                    assistant_text[:200],
+                    formatted[:200],
+                )
 
                 for chunk in chunks:
                     try:
@@ -108,10 +113,12 @@ async def route_incoming_message(
                             text=chunk,
                             parse_mode="HTML",
                         )
-                    except Exception:
+                    except Exception as html_err:
                         # Fallback to plain text if HTML parsing fails
                         logger.warning(
-                            "Telegram HTML parse failed, falling back to plain text"
+                            "Telegram HTML parse failed, falling back to plain text: %s  chunk=%r",
+                            html_err,
+                            chunk[:200],
                         )
                         plain_chunks = chunk_message(assistant_text)
                         for pc in plain_chunks:
