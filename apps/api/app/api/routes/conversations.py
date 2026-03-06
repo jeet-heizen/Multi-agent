@@ -13,6 +13,7 @@ from app.services.chat_run_service import ChatRunError, build_conversation_turn_
 from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
 from app.services.message_service import MessageError, add_user_message, list_messages
 from app.services.credit_service import check_and_reset_monthly, deduct_credit
+from app.core.settings import settings
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
 
@@ -219,10 +220,13 @@ async def run_chat_turn(
                 yield f"data: [EVENT]{json.dumps(ev)}\n\n"
         assistant_text = "".join(acc).strip()
         if assistant_text:
-            reviewed_text = await review_response(
-                user_query=payload.content,
-                assistant_response=assistant_text,
-            )
+            if settings.REVIEWER_ENABLED:
+                reviewed_text = await review_response(
+                    user_query=payload.content,
+                    assistant_response=assistant_text,
+                )
+            else:
+                reviewed_text = assistant_text
             if reviewed_text != assistant_text:
                 yield f"data: [REPLACE]{reviewed_text}\n\n"
             metadata = {"activities": activities} if activities else None

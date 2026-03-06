@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
 
+    REVIEWER_ENABLED: bool = False
     REVIEWER_MODEL: str = "gpt-4o-mini"
 
     SANDBOX_IMAGE: str = "clawbot-sandbox:latest"
