@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -41,20 +42,28 @@ class DataStoreTool:
             return {"key": p.key, "value": row.value, "found": True}
 
         if p.operation == "set":
-            value_json = p.value if isinstance(p.value, (dict, list)) else {"_v": p.value}
+            # Wrap scalars so we always store a JSON object; then serialize to string
+            # (this Prisma+MongoDB setup stores Json fields as JSON strings)
+            value_obj = p.value if isinstance(p.value, (dict, list)) else {"_v": p.value}
+            value_str = json.dumps(value_obj)
             existing = await prisma.datastore.find_first(
                 where={"userId": ctx.user_id, "namespace": ns, "key": p.key}
             )
             if existing:
                 await prisma.datastore.update(
                     where={"id": existing.id},
-                    data={"value": value_json},
+                    data={"value": value_str},
                 )
             else:
                 await prisma.datastore.create(
-                    data={"userId": ctx.user_id, "namespace": ns, "key": p.key, "value": value_json}
+                    data={
+                        "userId": ctx.user_id,
+                        "namespace": ns,
+                        "key": p.key,
+                        "value": value_str,
+                    }
                 )
-            return {"key": p.key, "value": value_json}
+            return {"key": p.key, "value": value_obj}
 
         if p.operation == "delete":
             await prisma.datastore.delete_many(

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Code, Search, Wrench, Sparkles, Plus } from "lucide-react";
+import { Bot, Code, Search, Wrench, Sparkles, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { listAgents, listProviders, updateAgent } from "@/features/agents/api/agents-api";
+import { listAgents, listProviders, updateAgent, deleteAgent } from "@/features/agents/api/agents-api";
 import type { ProviderModelsMap } from "@/features/agents/api/agents-api";
 import { listBuiltinTools } from "@/features/agents/api/tools-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
@@ -127,6 +127,21 @@ export default function AgentsSettingsPage(): React.JSX.Element {
     }
   }
 
+  async function handleDeleteAgent(agentId: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!confirm("Delete this agent? This cannot be undone.")) return;
+    try {
+      await deleteAgent(agentId);
+      setAgents((prev) => prev.filter((a) => a.id !== agentId));
+      if (selectedAgentId === agentId) {
+        setSelectedAgentId(null);
+        setViewMode("list");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete agent");
+    }
+  }
+
   async function updateModel(provider: string | null, model: string | null) {
     if (!selected) return;
     setModelSaving(true);
@@ -156,7 +171,7 @@ export default function AgentsSettingsPage(): React.JSX.Element {
           </div>
         </header>
 
-        <ScrollArea className="flex-1 p-6">
+        <ScrollArea className="flex-1 min-h-0 p-6">
           <div className="mx-auto max-w-3xl">
             <Card>
               <CardContent className="p-6">
@@ -346,7 +361,7 @@ export default function AgentsSettingsPage(): React.JSX.Element {
         </div>
       </header>
 
-      <ScrollArea className="flex-1">
+      <ScrollArea className="flex-1 min-h-0">
         <div className="grid grid-cols-1 gap-4 p-6 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filteredAgents.map((agent) => (
             <button
@@ -357,20 +372,31 @@ export default function AgentsSettingsPage(): React.JSX.Element {
                 setViewMode("detail");
               }}
             >
-              {/* Top: icon + template badge */}
+              {/* Top: icon + template badge + delete */}
               <div className="flex items-start justify-between">
                 <div className="flex size-11 items-center justify-center rounded-lg bg-primary/15 text-primary">
                   {agentIcons[agent.kind] ?? <Bot className="size-5" />}
                 </div>
-                {agent.templateId ? (
-                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium ${getTemplateColor(agent.templateId)}`}>
-                    {agent.templateId}
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    Custom
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {agent.templateId ? (
+                    <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium ${getTemplateColor(agent.templateId)}`}>
+                      {agent.templateId}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Custom
+                    </span>
+                  )}
+                  {!agent.templateId && agent.kind === "sub" && (
+                    <button
+                      onClick={(e) => handleDeleteAgent(agent.id, e)}
+                      className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                      title="Delete agent"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Name + kind */}

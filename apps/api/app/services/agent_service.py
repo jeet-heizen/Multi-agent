@@ -95,7 +95,7 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- ALWAYS define any variable you use (like `recipient_email`, `topic`, `url`) in `start.data.variables`.\n"
         "- For emails, the start node should define: `recipient_email: '<user@example.com>'` as a variable.\n\n"
         "TOOL CATALOG\n"
-        "- Web: `web_search`, `http_request`\n"
+        "- Web & Scraping: `web_search`, `serper_search`, `firecrawl_scrape`, `firecrawl_crawl`, `http_request`\n"
         "- Files & Data: `file_read`, `file_write`, `pdf_extract`, `json_transform`, `data_store`\n"
         "- Memory: `memory_add`, `memory_search`\n"
         "- Notifications: `notification_send`\n"
@@ -519,7 +519,13 @@ async def get_agent(*, user_id: str, agent_id: str) -> Agent | None:
 
 
 async def create_agent(
-    *, user_id: str, name: str, kind: str, system_prompt: str | None, description: str | None = None
+    *,
+    user_id: str,
+    name: str,
+    kind: str,
+    system_prompt: str | None,
+    description: str | None = None,
+    enabled_tool_names: list[str] | None = None,
 ) -> Agent:
     if kind == "main":
         existing_main = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
@@ -532,7 +538,9 @@ async def create_agent(
             "kind": kind,
             "description": description,
             "systemPrompt": system_prompt,
-            "enabledToolNames": _default_main_tools() if kind == "main" else _default_sub_tools(),
+            "enabledToolNames": enabled_tool_names if enabled_tool_names is not None else (
+                _default_main_tools() if kind == "main" else _default_sub_tools()
+            ),
             "enabledSkillNames": _default_main_skills() if kind == "main" else _default_sub_skills(),
         }
     )

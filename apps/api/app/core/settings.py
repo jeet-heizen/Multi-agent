@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str | None = None
     EXA_API_KEY: str | None = None
     TAVILY_API_KEY: str | None = None
+    SERPER_API_KEY: str | None = None
+    FIRECRAWL_API_KEY: str | None = None
     ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
     PLAN_CREDITS: dict[str, int] = {"free": 100, "plus": 1000, "pro": 5000}
     QDRANT_HOST: str = "localhost"

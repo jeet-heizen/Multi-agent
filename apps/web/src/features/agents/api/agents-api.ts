@@ -30,6 +30,10 @@ export async function updateAgent(
   });
 }
 
+export async function deleteAgent(agentId: string): Promise<void> {
+  return apiFetch<void>(`/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
+}
+
 export async function listProviders(): Promise<ProviderModelsMap> {
   return apiFetch<ProviderModelsMap>("/agents/providers", { method: "GET" });
 }
