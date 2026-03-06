@@ -26,7 +26,6 @@ from app.tools.builtin.json_tools import JsonTransformTool
 from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, MemorySearchTool
 from app.tools.builtin.notification_tools import NotificationSendTool
 from app.tools.builtin.pdf_tools import PdfExtractTool
-from app.tools.builtin.secrets_tools import SecretsHasTool
 from app.tools.builtin.shell_tools import ShellExecTool
 from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
 from app.tools.builtin.telegram_tools import TelegramSendMessageTool
@@ -34,6 +33,7 @@ from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.scraping_tools import SerperSearchTool, FirecrawlScrapeTool, FirecrawlCrawlTool
 from app.tools.builtin.workflows_tools import WorkflowCreateTool, WorkflowRunTool, WorkflowUpdateTool
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
+from app.tools.builtin.connectors_tools import ConnectorsStatusTool
 from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool
 from app.tools.registry import ToolRegistry
 
@@ -50,7 +50,6 @@ def _builtin_tool_instances() -> list:
             MemoryAddTool(),
             MemorySearchTool(),
             MemoryDeleteTool(),
-            SecretsHasTool(),
             ShellExecTool(),
             WebSearchTool(),
             CronCreateTool(),
@@ -83,6 +82,7 @@ def _builtin_tool_instances() -> list:
             WorkflowUpdateTool(),
             PageCreateTool(),
             PageEditTool(),
+            ConnectorsStatusTool(),
             SerperSearchTool(),
             FirecrawlScrapeTool(),
             FirecrawlCrawlTool(),

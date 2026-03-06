@@ -1,9 +1,11 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from prisma import Prisma
 
 prisma = Prisma()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -15,9 +17,21 @@ async def prisma_lifespan(_: object) -> AsyncIterator[None]:
         from app.services.cron_service import init_scheduler, shutdown_scheduler
         from app.services.workflow_library.workflow_template_service import ensure_starter_workflow_templates
 
-        await ensure_starter_templates()
-        await ensure_starter_workflow_templates()
-        await init_scheduler()
+        try:
+            await ensure_starter_templates()
+        except Exception as exc:
+            logger.warning("ensure_starter_templates failed (non-fatal): %s", exc)
+
+        try:
+            await ensure_starter_workflow_templates()
+        except Exception as exc:
+            logger.warning("ensure_starter_workflow_templates failed (non-fatal): %s", exc)
+
+        try:
+            await init_scheduler()
+        except Exception as exc:
+            logger.warning("init_scheduler failed (non-fatal): %s", exc)
+
         yield
     finally:
         from app.services.cron_service import shutdown_scheduler

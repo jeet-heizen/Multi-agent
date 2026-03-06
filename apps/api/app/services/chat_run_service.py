@@ -17,6 +17,45 @@ class ChatRunError(Exception):
     pass
 
 
+async def _google_context_snippet(user_id: str, *, is_supervisor: bool = False) -> str:
+    """Return a short system prompt snippet about Google connectivity."""
+    token = await prisma.googleoauthtoken.find_unique(where={"userId": user_id})
+    if token:
+        if is_supervisor:
+            return (
+                "\n\n## Connected Integrations\n"
+                "- **Google account is connected** (email: "
+                + (token.googleEmail or "unknown")
+                + ").\n"
+                "  Gmail and Google Calendar are fully available via your sub-agents.\n"
+                "  **When the user asks anything about email, Gmail, sending messages, or calendar events — "
+                "immediately delegate to the appropriate sub-agent** (e.g. EmailAssistant for email, "
+                "a calendar agent for events). Do NOT say you lack access. "
+                "If no dedicated Gmail/Calendar sub-agent exists yet, create one with `agents_create` "
+                "or use the `gmail_*` / `gcal_*` tools directly if they appear in Your Direct Tools."
+            )
+        return (
+            "\n\n## Connected Integrations\n"
+            "- **Google account is connected.** "
+            "You have direct access to Gmail tools (gmail_list_emails, gmail_get_email, gmail_send_email, gmail_search_emails) "
+            "and Google Calendar tools (gcal_list_events, gcal_create_event, gcal_update_event, gcal_delete_event). "
+            "Use them directly when the user asks about email or calendar tasks."
+        )
+    if is_supervisor:
+        return (
+            "\n\n## Connected Integrations\n"
+            "- Google account is **not connected**. "
+            "Gmail and Google Calendar sub-agents will not be able to access email or calendar data. "
+            "If the user asks about email or calendar, tell them to connect their Google account in Settings."
+        )
+    return (
+        "\n\n## Connected Integrations\n"
+        "- Google account is **not connected**. "
+        "Gmail and Google Calendar tools will not work. "
+        "If the user asks about email or calendar, suggest they connect their Google account in Settings."
+    )
+
+
 async def _model_config_for_agent(agent: object, user_id: str) -> ModelConfig | None:
     """
     If the agent has a provider+model set, retrieve the user's API key from secrets
@@ -93,10 +132,11 @@ async def build_conversation_turn_app(
             )
 
         supervisor_prompt = build_supervisor_prompt(
-            base_prompt=agent.systemPrompt,
+            base_prompt=agent.systemPrompt or None,
             registry=supervisor_registry,
             sub_agents=sub_agents,
         )
+        supervisor_prompt += await _google_context_snippet(user_id, is_supervisor=True)
 
         app = build_supervisor_app(
             supervisor_prompt=supervisor_prompt,
@@ -110,10 +150,11 @@ async def build_conversation_turn_app(
     registry = await build_registry_for_agent(agent=agent, ctx=ctx)
     tools = registry_tools_to_langchain(registry=registry, ctx=ctx, allowed_tool_names=None)
     model = build_chat_model(streaming=True, config=main_model_config)
+    base_prompt = agent.systemPrompt or "You are a helpful assistant."
     app = create_agent(
         model=model,
         tools=tools,
         name=_safe_tool_suffix(agent.name),
-        system_prompt=agent.systemPrompt or "You are a helpful assistant.",
+        system_prompt=base_prompt + await _google_context_snippet(user_id),
     )
     return app, input_state

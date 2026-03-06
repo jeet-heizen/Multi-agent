@@ -20,7 +20,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "You are WebResearchAgent. Focus on researching and summarizing information. "
             "Do not modify code unless explicitly asked. Prefer clear citations and concise synthesis."
         ),
-        default_tools=["skills_list", "skills_load", "memory_add", "memory_search", "secrets_has"],
+        default_tools=["skills_list", "skills_load", "memory_add", "memory_search"],
         default_skills=["skills", "summarize", "memory"],
     ),
     StarterTemplate(
@@ -30,7 +30,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "You are CodeHelperAgent. Focus on implementing code changes safely and modularly. "
             "Use available tools; keep changes type-safe."
         ),
-        default_tools=["agents_list", "agents_update", "skills_list", "skills_load", "memory_search", "secrets_has"],
+        default_tools=["agents_list", "agents_update", "skills_list", "skills_load", "memory_search"],
         default_skills=["project-context", "skills", "summarize"],
     ),
     StarterTemplate(
@@ -50,7 +50,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "You are SkillsCuratorAgent. Help users manage skills: discover, install, enable/disable, "
             "and recommend which skills should be attached to which agents."
         ),
-        default_tools=["skills_list", "skills_load", "memory_search", "secrets_has"],
+        default_tools=["skills_list", "skills_load", "memory_search"],
         default_skills=["skills", "project-context"],
     ),
     StarterTemplate(
@@ -103,7 +103,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "Read API documentation, construct correct requests, handle authentication, and transform responses. "
             "Always validate responses and handle errors gracefully."
         ),
-        default_tools=["http_request", "json_transform", "code_execute", "secrets_has", "data_store", "memory_search"],
+        default_tools=["http_request", "json_transform", "code_execute", "data_store", "memory_search"],
         default_skills=["memory"],
     ),
     StarterTemplate(
@@ -124,7 +124,7 @@ STARTER_TEMPLATES: list[StarterTemplate] = [
             "Write and review config files (Dockerfile, docker-compose, GitHub Actions, Terraform). "
             "Prefer infrastructure-as-code. Always consider security and cost implications."
         ),
-        default_tools=["shell_exec", "file_read", "file_write", "http_request", "secrets_has"],
+        default_tools=["shell_exec", "file_read", "file_write", "http_request"],
         default_skills=["project-context"],
     ),
     StarterTemplate(

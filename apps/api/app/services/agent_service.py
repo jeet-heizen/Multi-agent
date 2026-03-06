@@ -19,10 +19,10 @@ def _default_main_tools() -> list[str]:
         "memory_add",
         "memory_search",
         "memory_delete",
-        "secrets_has",
         "chat_channels_list",
         "shell_exec",
         "page_create",
+        "connectors_status",
     ]
 
 

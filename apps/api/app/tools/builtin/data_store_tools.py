@@ -39,7 +39,12 @@ class DataStoreTool:
             )
             if row is None:
                 return {"key": p.key, "value": None, "found": False}
-            return {"key": p.key, "value": row.value, "found": True}
+            # Json fields are stored as JSON strings in Prisma+MongoDB; parse back
+            raw = row.value
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            # Unwrap scalar values that were wrapped in {"_v": ...} on set
+            value = parsed["_v"] if isinstance(parsed, dict) and list(parsed.keys()) == ["_v"] else parsed
+            return {"key": p.key, "value": value, "found": True}
 
         if p.operation == "set":
             # Wrap scalars so we always store a JSON object; then serialize to string
@@ -63,7 +68,7 @@ class DataStoreTool:
                         "value": value_str,
                     }
                 )
-            return {"key": p.key, "value": value_obj}
+            return {"key": p.key, "value": p.value}
 
         if p.operation == "delete":
             await prisma.datastore.delete_many(
