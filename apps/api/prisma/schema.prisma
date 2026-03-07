@@ -161,6 +161,7 @@ model Conversation {
   userId    String   @db.ObjectId
   agentId   String   @db.ObjectId
   title     String?
+  channel   String   @default("web")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

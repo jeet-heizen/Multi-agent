@@ -844,6 +844,7 @@ async def _execute_agent_node(
                 "userId": user_id,
                 "agentId": agent_id,
                 "title": f"[Workflow] {node.get('id', 'step')}",
+                "channel": "workflow",
             }
         )
         await prisma.message.create(

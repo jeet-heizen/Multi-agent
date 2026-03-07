@@ -19,12 +19,12 @@ async def get_conversation(*, user_id: str, conversation_id: str) -> Conversatio
     return conversation
 
 
-async def create_conversation(*, user_id: str, agent_id: str, title: str | None) -> Conversation:
+async def create_conversation(*, user_id: str, agent_id: str, title: str | None, channel: str = "web") -> Conversation:
     agent = await get_agent(user_id=user_id, agent_id=agent_id)
     if agent is None:
         raise ConversationError("Agent not found")
 
-    return await prisma.conversation.create(data={"userId": user_id, "agentId": agent_id, "title": title})
+    return await prisma.conversation.create(data={"userId": user_id, "agentId": agent_id, "title": title, "channel": channel})
 
 
 async def rename_conversation(*, user_id: str, conversation_id: str, title: str) -> Conversation:

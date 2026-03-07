@@ -19,6 +19,26 @@ from app.services.title_service import generate_title
 
 router = APIRouter()
 
+_TITLE_PREFIX_TO_CHANNEL = {
+    "[telegram]": "telegram",
+    "[discord]": "discord",
+    "[cron]": "cron",
+    "[workflow]": "workflow",
+}
+
+
+def _resolve_channel(conversation) -> str:
+    """Return the channel for a conversation, inferring from title prefix for legacy records."""
+    channel = getattr(conversation, "channel", "web") or "web"
+    if channel != "web":
+        return channel
+    # Infer from title prefix for old records that pre-date the channel field
+    title = (conversation.title or "").lower()
+    for prefix, ch in _TITLE_PREFIX_TO_CHANNEL.items():
+        if title.startswith(prefix):
+            return ch
+    return "web"
+
 
 async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
     """Fetch content for @mentioned entities and format as AI context."""
@@ -55,6 +75,7 @@ async def get_conversations(current_user: User = Depends(get_current_user)) -> l
             id=c.id,
             agentId=c.agentId,
             title=c.title,
+            channel=_resolve_channel(c),
             createdAt=c.createdAt,
             updatedAt=c.updatedAt,
         )
@@ -72,6 +93,7 @@ async def post_conversation(
             user_id=current_user.id,
             agent_id=payload.agentId,
             title=payload.title,
+            channel=payload.channel,
         )
     except ConversationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -80,6 +102,7 @@ async def post_conversation(
         id=conversation.id,
         agentId=conversation.agentId,
         title=conversation.title,
+        channel=_resolve_channel(conversation),
         createdAt=conversation.createdAt,
         updatedAt=conversation.updatedAt,
     )
@@ -94,6 +117,7 @@ async def get_conversation_by_id(conversation_id: str, current_user: User = Depe
         id=conversation.id,
         agentId=conversation.agentId,
         title=conversation.title,
+        channel=_resolve_channel(conversation),
         createdAt=conversation.createdAt,
         updatedAt=conversation.updatedAt,
     )
@@ -134,6 +158,7 @@ async def patch_conversation(
         id=conversation.id,
         agentId=conversation.agentId,
         title=conversation.title,
+        channel=_resolve_channel(conversation),
         createdAt=conversation.createdAt,
         updatedAt=conversation.updatedAt,
     )

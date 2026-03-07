@@ -2,16 +2,14 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X } from "lucide-react";
+import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { createAgent, listAgents } from "@/features/agents/api/agents-api";
+import { listAgents } from "@/features/agents/api/agents-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
 import {
   createConversation,
@@ -22,7 +20,7 @@ import {
   runTurnStream,
 } from "@/features/chat/api/chat-api";
 import type { MentionItem } from "@/features/chat/api/chat-api";
-import type { ActivityItemRaw, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import type { ActivityItemRaw, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 import { listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
 import { listWorkflows } from "@/features/workflows/api/workflow-api";
@@ -150,6 +148,74 @@ function groupConversationsByDate(conversations: ConversationPublic[]) {
   return groups.filter((g) => g.items.length > 0);
 }
 
+// Memoized message bubble — prevents re-rendering every message when one is streaming
+const MessageBubble = React.memo(function MessageBubble({
+  message,
+  activities,
+}: {
+  message: MessagePublic;
+  activities?: ActivityItem[];
+}) {
+  return (
+    <div
+      className={[
+        "flex",
+        message.role === "user" ? "justify-end" : "justify-start",
+      ].join(" ")}
+    >
+      <div
+        className={[
+          "max-w-[85%] rounded-2xl px-4 py-3 text-sm",
+          message.role === "user"
+            ? "bg-primary text-primary-foreground"
+            : "bg-card border border-border",
+        ].join(" ")}
+      >
+        {message.role === "assistant" && activities && activities.length > 0 && (
+          <ActivityLog items={activities} />
+        )}
+        {message.role === "assistant" ? (
+          <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+              {message.content}
+            </ReactMarkdown>
+          </div>
+        ) : (
+          <div className="whitespace-pre-wrap">{message.content}</div>
+        )}
+        <div className={[
+          "mt-1 text-[10px]",
+          message.role === "user" ? "text-primary-foreground/60" : "text-muted-foreground",
+        ].join(" ")}>
+          {message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+// Streaming message — only this component re-renders during token streaming
+function StreamingMessage({
+  content,
+  activities,
+}: {
+  content: string;
+  activities: ActivityItem[];
+}) {
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] rounded-2xl px-4 py-3 text-sm bg-card border border-border">
+        {activities.length > 0 && <ActivityLog items={activities} />}
+        <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+            {content || "..."}
+          </ReactMarkdown>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChatInner(): React.JSX.Element {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -158,13 +224,13 @@ function ChatInner(): React.JSX.Element {
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
   const [conversations, setConversations] = React.useState<ConversationPublic[]>([]);
   const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(null);
+  const [selectedChannel, setSelectedChannel] = React.useState<ConversationChannel | "all">("all");
   const [selectedConversationId, setSelectedConversationId] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<MessagePublic[]>([]);
   const [draft, setDraft] = React.useState("");
-  const [isRunning, setIsRunning] = React.useState(false);
+  const [runningConversationId, setRunningConversationId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [activitiesMap, setActivitiesMap] = React.useState<Record<string, ActivityItem[]>>({});
-  const [newAgentName, setNewAgentName] = React.useState("");
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [renameValue, setRenameValue] = React.useState("");
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
@@ -172,17 +238,32 @@ function ChatInner(): React.JSX.Element {
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
+
+  // Streaming state — kept in refs to avoid re-rendering all messages on every token
+  const [streamContent, setStreamContent] = React.useState("");
+  const [streamActivities, setStreamActivities] = React.useState<ActivityItem[]>([]);
+  const streamAccRef = React.useRef("");
+  const rafRef = React.useRef<number | null>(null);
+
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
   const chatInputRef = React.useRef<HTMLTextAreaElement>(null);
+  // Track whether initial load has run to prevent re-fetching on searchParams reference changes
+  const hasLoadedRef = React.useRef(false);
 
   const selectedAgent = React.useMemo(
     () => agents.find((a) => a.id === selectedAgentId) ?? null,
     [agents, selectedAgentId],
   );
 
+  // Snapshot searchParams values once to avoid re-running effect on reference changes
+  const initialConversationParam = React.useRef(searchParams.get("conversation"));
+  const initialAgentParam = React.useRef(searchParams.get("agent"));
+
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
+    if (hasLoadedRef.current) return;
+    hasLoadedRef.current = true;
     setError(null);
 
     async function load() {
@@ -190,7 +271,7 @@ function ChatInner(): React.JSX.Element {
       setAgents(a);
       setConversations(c);
 
-      const requestedConversationId = searchParams.get("conversation");
+      const requestedConversationId = initialConversationParam.current;
       if (requestedConversationId) {
         const convo = c.find((x) => x.id === requestedConversationId) ?? null;
         if (convo) {
@@ -203,7 +284,7 @@ function ChatInner(): React.JSX.Element {
         }
       }
 
-      const requestedAgentId = searchParams.get("agent");
+      const requestedAgentId = initialAgentParam.current;
       const requestedAgent = requestedAgentId ? a.find((x) => x.id === requestedAgentId) ?? null : null;
       const defaultAgent = requestedAgent ?? pickDefaultAgent(a);
       if (!defaultAgent) return;
@@ -227,11 +308,23 @@ function ChatInner(): React.JSX.Element {
     }
 
     load().catch((e) => setError(e instanceof Error ? e.message : "Failed to load"));
-  }, [router, searchParams, state.status]);
+  }, [router, state.status]);
 
+  // Throttled scroll — only scroll at most once per animation frame
+  const scrollPendingRef = React.useRef(false);
+  const scrollToBottom = React.useCallback(() => {
+    if (scrollPendingRef.current) return;
+    scrollPendingRef.current = true;
+    requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      scrollPendingRef.current = false;
+    });
+  }, []);
+
+  // Scroll when messages array changes (new messages added, not during streaming)
   React.useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    scrollToBottom();
+  }, [messages.length, scrollToBottom]);
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
@@ -284,9 +377,9 @@ function ChatInner(): React.JSX.Element {
   }
 
   const visibleConversations = React.useMemo(() => {
-    if (!selectedAgentId) return [];
-    return conversations.filter((c) => c.agentId === selectedAgentId);
-  }, [conversations, selectedAgentId]);
+    if (selectedChannel === "all") return conversations;
+    return conversations.filter((c) => (c.channel ?? "web") === selectedChannel);
+  }, [conversations, selectedChannel]);
 
   const groupedConversations = React.useMemo(
     () => groupConversationsByDate(visibleConversations),
@@ -326,63 +419,79 @@ function ChatInner(): React.JSX.Element {
       content,
       createdAt: new Date().toISOString(),
     };
-    const tempAssistant: MessagePublic = {
-      id: `temp-assistant-${Date.now()}`,
-      role: "assistant",
-      content: "",
-      createdAt: new Date().toISOString(),
-    };
 
-    const tempId = tempAssistant.id;
-    setMessages((prev) => [...prev, tempUser, tempAssistant]);
-    setIsRunning(true);
-    setActivitiesMap((prev) => ({ ...prev, [tempId]: [] }));
+    setMessages((prev) => [...prev, tempUser]);
+    setRunningConversationId(selectedConversationId);
+    setStreamContent("");
+    setStreamActivities([]);
+    streamAccRef.current = "";
 
-    const pushActivity = (item: ActivityItem) => {
-      setActivitiesMap((prev) => ({ ...prev, [tempId]: [...(prev[tempId] ?? []), item] }));
+    // Flush streaming content to React state via rAF batching
+    const scheduleFlush = () => {
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        setStreamContent(streamAccRef.current);
+        scrollToBottom();
+      });
     };
 
     try {
-      let acc = "";
       for await (const ev of runTurnStream({ conversationId: selectedConversationId, content, mentions: sentMentions })) {
         if (ev.type === "token") {
-          acc += ev.value;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === tempId ? { ...m, content: acc } : m)),
-          );
+          streamAccRef.current += ev.value;
+          scheduleFlush();
         } else if (ev.type === "replace") {
-          acc = ev.value;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === tempId ? { ...m, content: acc } : m)),
-          );
+          streamAccRef.current = ev.value;
+          scheduleFlush();
         } else if (ev.type === "title") {
           const newTitle = ev.value;
           setConversations((prev) =>
             prev.map((c) => (c.id === selectedConversationId ? { ...c, title: newTitle } : c)),
           );
         } else if (ev.type === "tool_start") {
-          pushActivity({ kind: "tool_start", tool: ev.tool, ts: Date.now() });
+          setStreamActivities((prev) => [...prev, { kind: "tool_start", tool: ev.tool, ts: Date.now() }]);
         } else if (ev.type === "tool_end") {
-          pushActivity({ kind: "tool_end", tool: ev.tool, ts: Date.now() });
+          setStreamActivities((prev) => [...prev, { kind: "tool_end", tool: ev.tool, ts: Date.now() }]);
         } else if (ev.type === "delegate_start") {
-          pushActivity({ kind: "delegate_start", agent: ev.agent, task: ev.task, ts: Date.now() });
+          setStreamActivities((prev) => [...prev, { kind: "delegate_start", agent: ev.agent, task: ev.task, ts: Date.now() }]);
         } else if (ev.type === "delegate_end") {
-          pushActivity({ kind: "delegate_end", agent: ev.agent, ts: Date.now() });
+          setStreamActivities((prev) => [...prev, { kind: "delegate_end", agent: ev.agent, ts: Date.now() }]);
         }
       }
 
+      // Cancel any pending rAF
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      // Stream done — fetch final persisted messages from server
       const freshMessages = await listMessages(selectedConversationId);
       setMessages(freshMessages);
-
-      const persisted = buildActivitiesMap(freshMessages);
-      setActivitiesMap((prev) => {
-        const { [tempId]: _, ...rest } = prev;
-        return { ...rest, ...persisted };
-      });
+      setActivitiesMap(buildActivitiesMap(freshMessages));
+      setStreamContent("");
+      setStreamActivities([]);
+      streamAccRef.current = "";
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to run turn");
+      // On error, still show what we streamed so far as a message
+      if (streamAccRef.current) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `error-assistant-${Date.now()}`,
+            role: "assistant" as const,
+            content: streamAccRef.current,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      }
+      setStreamContent("");
+      setStreamActivities([]);
+      streamAccRef.current = "";
     } finally {
-      setIsRunning(false);
+      setRunningConversationId(null);
     }
   }
 
@@ -397,26 +506,6 @@ function ChatInner(): React.JSX.Element {
       router.replace(`/chat?agent=${selectedAgentId}&conversation=${convo.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create conversation");
-    }
-  }
-
-  async function onCreateAgent() {
-    const name = newAgentName.trim();
-    if (!name) return;
-    setNewAgentName("");
-    setError(null);
-    try {
-      const created = await createAgent({ name, kind: "sub" });
-      setAgents((prev) => [...prev, created]);
-      setSelectedAgentId(created.id);
-
-      const convo = await createConversation({ agentId: created.id, title: null });
-      setConversations((prev) => [convo, ...prev]);
-      setSelectedConversationId(convo.id);
-      setMessages([]);
-      router.replace(`/chat?agent=${created.id}&conversation=${convo.id}`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to create agent");
     }
   }
 
@@ -445,7 +534,7 @@ function ChatInner(): React.JSX.Element {
       await deleteConversation(conversationId);
       setConversations((prev) => prev.filter((c) => c.id !== conversationId));
       if (selectedConversationId === conversationId) {
-        const remaining = conversations.filter((c) => c.id !== conversationId && c.agentId === selectedAgentId);
+        const remaining = conversations.filter((c) => c.id !== conversationId && (selectedChannel === "all" || (c.channel ?? "web") === selectedChannel));
         if (remaining.length > 0) {
           void onSelectConversation(remaining[0].id);
         } else {
@@ -491,46 +580,30 @@ function ChatInner(): React.JSX.Element {
           </Button>
         </div>
 
-        {/* Agent pills */}
+        {/* Channel filter pills */}
         <div className="flex flex-wrap gap-1.5 border-b border-border p-3">
-          {agents.map((a) => (
+          {([
+            { key: "all" as const, label: "All", icon: null },
+            { key: "web" as const, label: "Web", icon: Globe },
+            { key: "telegram" as const, label: "Telegram", icon: MessageCircle },
+            { key: "discord" as const, label: "Discord", icon: Bot },
+            { key: "workflow" as const, label: "Workflow", icon: Workflow },
+            { key: "cron" as const, label: "Cron", icon: Clock },
+          ] as const).map(({ key, label, icon: Icon }) => (
             <button
-              key={a.id}
+              key={key}
               className={[
-                "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                selectedAgentId === a.id
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                selectedChannel === key
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground",
               ].join(" ")}
-              onClick={() => {
-                setSelectedAgentId(a.id);
-                const first = conversations.find((c) => c.agentId === a.id) ?? null;
-                if (first) void onSelectConversation(first.id);
-              }}
+              onClick={() => setSelectedChannel(key)}
             >
-              {a.name}
+              {Icon && <Icon className="size-3" />}
+              {label}
             </button>
           ))}
-          <Dialog>
-            <DialogTrigger asChild>
-              <button className="rounded-full border border-dashed border-border px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary">
-                + Agent
-              </button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create sub-agent</DialogTitle>
-              </DialogHeader>
-              <div className="grid gap-3">
-                <Input
-                  placeholder="Agent name"
-                  value={newAgentName}
-                  onChange={(e) => setNewAgentName(e.target.value)}
-                />
-                <Button onClick={() => void onCreateAgent()}>Create</Button>
-              </div>
-            </DialogContent>
-          </Dialog>
         </div>
 
         {/* Conversation list */}
@@ -643,42 +716,16 @@ function ChatInner(): React.JSX.Element {
         <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
             {messages.map((m) => (
-              <div
+              <MessageBubble
                 key={m.id}
-                className={[
-                  "flex",
-                  m.role === "user" ? "justify-end" : "justify-start",
-                ].join(" ")}
-              >
-                <div
-                  className={[
-                    "max-w-[85%] rounded-2xl px-4 py-3 text-sm",
-                    m.role === "user"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-card border border-border",
-                  ].join(" ")}
-                >
-                  {m.role === "assistant" && activitiesMap[m.id] && activitiesMap[m.id].length > 0 && (
-                    <ActivityLog items={activitiesMap[m.id]} />
-                  )}
-                  {m.role === "assistant" ? (
-                    <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-                        {m.content}
-                      </ReactMarkdown>
-                    </div>
-                  ) : (
-                    <div className="whitespace-pre-wrap">{m.content}</div>
-                  )}
-                  <div className={[
-                    "mt-1 text-[10px]",
-                    m.role === "user" ? "text-primary-foreground/60" : "text-muted-foreground",
-                  ].join(" ")}>
-                    {m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}
-                  </div>
-                </div>
-              </div>
+                message={m}
+                activities={activitiesMap[m.id]}
+              />
             ))}
+            {/* Streaming message — rendered separately so only this updates during streaming */}
+            {runningConversationId === selectedConversationId && runningConversationId !== null && (
+              <StreamingMessage content={streamContent} activities={streamActivities} />
+            )}
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
             <div ref={messagesEndRef} />
           </div>
@@ -734,7 +781,7 @@ function ChatInner(): React.JSX.Element {
                   onChange={handleChatInput}
                   onKeyDown={handleKeyDown}
                   placeholder={`Send a message to ${selectedAgent?.name ?? "agent"}... (type @ to mention a page or workflow)`}
-                  disabled={isRunning || !selectedConversationId}
+                  disabled={runningConversationId === selectedConversationId || !selectedConversationId}
                   rows={1}
                   className="flex w-full rounded-xl border border-input bg-card px-3 py-3 pr-20 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 resize-none min-h-[48px] max-h-40 overflow-y-auto"
                   style={{ height: "48px", lineHeight: "1.5" }}
@@ -752,7 +799,7 @@ function ChatInner(): React.JSX.Element {
                     size="icon"
                     className="size-8 rounded-lg"
                     onClick={() => void onSend()}
-                    disabled={isRunning || !draft.trim()}
+                    disabled={runningConversationId === selectedConversationId || !draft.trim()}
                   >
                     <Send className="size-4" />
                   </Button>

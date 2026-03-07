@@ -1,7 +1,10 @@
+export type ConversationChannel = "web" | "telegram" | "discord" | "cron" | "workflow";
+
 export type ConversationPublic = {
   id: string;
   agentId: string;
   title: string | null;
+  channel: ConversationChannel;
   createdAt: string;
   updatedAt: string;
 };

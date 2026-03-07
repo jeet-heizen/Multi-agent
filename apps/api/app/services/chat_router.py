@@ -45,7 +45,7 @@ async def _get_or_create_conversation(
         return existing
 
     conversation = await prisma.conversation.create(
-        data={"userId": user_id, "agentId": main_agent.id, "title": title}
+        data={"userId": user_id, "agentId": main_agent.id, "title": title, "channel": source}
     )
     return conversation
 

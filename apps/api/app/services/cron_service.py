@@ -142,6 +142,7 @@ async def _execute_cron_job(cron_job_id: str) -> None:
                 "userId": job.userId,
                 "agentId": job.agentId,
                 "title": f"[Cron] {job.name} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+                "channel": "cron",
             }
         )
 
