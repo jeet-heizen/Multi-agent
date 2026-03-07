@@ -36,6 +36,10 @@ from app.tools.builtin.workflows_tools import WorkflowCreateTool, WorkflowRunToo
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.builtin.connectors_tools import ConnectorsStatusTool
 from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool
+from app.tools.builtin.bucket_tools import (
+    TodoCreateTool, TodoListTool, TodoUpdateTool, TodoDeleteTool,
+    NoteCreateTool, NoteListTool, NoteUpdateTool, NoteDeleteTool,
+)
 from app.tools.registry import ToolRegistry
 
 
@@ -88,6 +92,14 @@ def _builtin_tool_instances() -> list:
             SerperSearchTool(),
             FirecrawlScrapeTool(),
             FirecrawlCrawlTool(),
+            TodoCreateTool(),
+            TodoListTool(),
+            TodoUpdateTool(),
+            TodoDeleteTool(),
+            NoteCreateTool(),
+            NoteListTool(),
+            NoteUpdateTool(),
+            NoteDeleteTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

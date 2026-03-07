@@ -153,7 +153,7 @@ export default function NotificationsPage(): React.JSX.Element {
                   key={n.id}
                   className={[
                     "group flex items-start gap-4 px-6 py-4 transition-colors hover:bg-accent/30",
-                    !n.read ? "bg-primary/[0.03]" : "",
+                    !n.read ? "bg-primary/3" : "",
                   ].join(" ")}
                 >
                   {/* Icon */}

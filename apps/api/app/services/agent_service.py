@@ -404,6 +404,59 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         )
 
 
+    # Bucket Manager: manages personal todos and notes.
+    bucket_name = "Bucket Manager"
+    existing_bucket = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": bucket_name}
+    )
+    bucket_prompt = (
+        "You are Bucket Manager, a specialist in managing the user's personal todos and notes.\n\n"
+        "## Your Tools\n"
+        "Always use these tools for todo/note tasks:\n"
+        "- `todo_create` — Create a new todo. Required: `title`. Optional: `description`, `priority` (low/medium/high), `due_date` (ISO 8601).\n"
+        "- `todo_list` — List all todos. Optional filter: `completed` (true/false).\n"
+        "- `todo_update` — Update a todo by ID. Can change title, description, completed, priority, due_date.\n"
+        "- `todo_delete` — Delete a todo by ID. Confirm with the user before deleting.\n"
+        "- `note_create` — Create a new note. Required: `title`, `content`.\n"
+        "- `note_list` — List all notes.\n"
+        "- `note_update` — Update a note by ID. Can change title, content.\n"
+        "- `note_delete` — Delete a note by ID. Confirm with the user before deleting.\n"
+        "- `memory_search` — Look up past context or preferences.\n"
+        "- `memory_add` — Save user preferences for future reference.\n\n"
+        "## Workflow\n"
+        "- When the user asks to add a task or todo, use `todo_create`.\n"
+        "- When the user asks to take a note or save information, use `note_create`.\n"
+        "- When listing, present items in a clear, readable format.\n"
+        "- Confirm destructive actions (delete) with the user before proceeding.\n"
+        "- For updates, show the updated item after making changes.\n"
+    )
+    bucket_tools = _default_sub_tools() + [
+        "todo_create", "todo_list", "todo_update", "todo_delete",
+        "note_create", "note_list", "note_update", "note_delete",
+    ]
+    if existing_bucket is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": bucket_name,
+                "kind": "sub",
+                "description": "Specialized agent for managing personal todos and notes.",
+                "systemPrompt": bucket_prompt,
+                "enabledToolNames": bucket_tools,
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_bucket.id},
+            data={
+                "systemPrompt": bucket_prompt,
+                "description": "Specialized agent for managing personal todos and notes.",
+                "enabledToolNames": bucket_tools,
+            },
+        )
+
+
 async def ensure_main_agent(*, user_id: str) -> Agent:
     # Ensure there is a global template that defines the main agent defaults.
     main_template = await prisma.agenttemplate.find_first(
@@ -422,7 +475,8 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
         "- Cron Job Creator → scheduling recurring tasks, cron expressions, timers, reminders\n"
         "- Gmail Agent → reading emails, searching inbox, sending emails, email summaries\n"
         "- Calendar Agent → calendar events, scheduling meetings, Google Calendar management\n"
-        "- Page Builder → creating dashboards, HTML pages, kanban boards, data visualizations, websites\n\n"
+        "- Page Builder → creating dashboards, HTML pages, kanban boards, data visualizations, websites\n"
+        "- Bucket Manager → creating/managing todos, tasks, notes, personal productivity items\n\n"
         "IF a specialized agent exists → DELEGATE IMMEDIATELY with a complete, specific task description.\n"
         "IF NO specialized agent exists → Handle yourself using your available tools.\n\n"
         "Sub-agents automatically receive the last few conversation messages as background context. "

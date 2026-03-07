@@ -11,6 +11,7 @@ import {
   Library,
   Zap,
   LayoutDashboard,
+  Inbox,
   ListTodo,
   Bell,
   Plus,
@@ -21,8 +22,6 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { useTheme } from "@/components/theme-provider";
-import { listAgents } from "@/features/agents/api/agents-api";
-import type { AgentPublic } from "@/features/agents/types/agents-types";
 import { getUnreadCount } from "@/features/notifications/api/notifications-api";
 
 interface NavItem {
@@ -33,8 +32,9 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { href: "/chat", icon: MessageSquare, label: "Chat" },
-  { href: "/agents", icon: Bot, label: "Team" },
+  { href: "/team", icon: Bot, label: "Team" },
   { href: "/pages", icon: LayoutDashboard, label: "Hub" },
+  { href: "/bucket", icon: Inbox, label: "Bucket" },
   { href: "/cron", icon: ListTodo, label: "Tasks" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
   { href: "/tools/builder", icon: Hammer, label: "Tools" },
@@ -47,7 +47,6 @@ export function AppSidebar() {
   const pathname = usePathname();
   const { state } = useAuth();
   const { theme, setTheme } = useTheme();
-  const [agents, setAgents] = React.useState<AgentPublic[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(0);
 
   const userInitial = React.useMemo(() => {
@@ -59,14 +58,6 @@ export function AppSidebar() {
     if (state.status !== "authenticated") return "User";
     return state.user.email?.split("@")[0] ?? "User";
   }, [state]);
-
-  // Fetch agents for Team sub-items
-  React.useEffect(() => {
-    if (state.status !== "authenticated") return;
-    listAgents()
-      .then(setAgents)
-      .catch(() => {});
-  }, [state.status]);
 
   // Poll unread notification count every 30s
   React.useEffect(() => {
@@ -89,9 +80,6 @@ export function AppSidebar() {
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(href + "/");
-
-  // Hub is expanded when we're on /agents
-  const hubExpanded = isActive("/agents");
 
   return (
     <aside className="flex h-screen w-64 flex-col border-r border-sidebar-border bg-sidebar">
@@ -123,13 +111,8 @@ export function AppSidebar() {
         <div className="flex flex-col gap-0.5">
           {navItems.map((item) => {
             const active = isActive(item.href);
-            const isTeam = item.href === "/agents";
             const isNotif = item.href === "/notifications";
-            const badgeCount = isTeam && agents.length > 0
-              ? agents.length
-              : isNotif && unreadCount > 0
-                ? unreadCount
-                : null;
+            const badgeCount = isNotif && unreadCount > 0 ? unreadCount : null;
 
             return (
               <div key={item.href}>
@@ -151,21 +134,6 @@ export function AppSidebar() {
                   )}
                 </Link>
 
-                {/* Hub agent sub-items */}
-                {isTeam && hubExpanded && agents.length > 0 && (
-                  <div className="ml-5 mt-0.5 flex flex-col gap-0.5 border-l border-sidebar-border pl-3">
-                    {agents.map((agent) => (
-                      <Link
-                        key={agent.id}
-                        href={`/agents?id=${agent.id}`}
-                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground"
-                      >
-                        <Bot className="size-4 shrink-0" />
-                        <span className="truncate">{agent.name}</span>
-                      </Link>
-                    ))}
-                  </div>
-                )}
               </div>
             );
           })}

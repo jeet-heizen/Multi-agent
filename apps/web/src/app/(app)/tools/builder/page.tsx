@@ -225,7 +225,7 @@ export default function ToolBuilderPage(): React.JSX.Element {
         </div>
         <div className="flex gap-2">
           <Button variant="ghost" asChild>
-            <Link href="/agents">Agents</Link>
+            <Link href="/team">Team</Link>
           </Button>
           <Button variant="ghost" asChild>
             <Link href="/chat">Back</Link>

@@ -18,6 +18,8 @@ from app.api.routes.workflow_library import router as workflow_library_router
 from app.api.routes.workflows import router as workflows_router
 from app.api.routes.notifications import router as notifications_router
 from app.api.routes.pages import router as pages_router
+from app.api.routes.todos import router as todos_router
+from app.api.routes.notes import router as notes_router
 
 api_router = APIRouter()
 
@@ -39,4 +41,6 @@ api_router.include_router(cron_router, prefix="/cron", tags=["cron"])
 api_router.include_router(workflows_router, prefix="/workflows", tags=["workflows"])
 api_router.include_router(notifications_router, prefix="/notifications", tags=["notifications"])
 api_router.include_router(pages_router, prefix="/pages", tags=["pages"])
+api_router.include_router(todos_router, prefix="/todos", tags=["todos"])
+api_router.include_router(notes_router, prefix="/notes", tags=["notes"])
 
