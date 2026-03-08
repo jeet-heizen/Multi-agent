@@ -4,7 +4,7 @@ import asyncio
 
 import anyio
 import docker
-from docker.errors import NotFound as ContainerNotFound
+from docker.errors import ImageNotFound, NotFound as ContainerNotFound
 
 from app.core.settings import settings
 
@@ -31,10 +31,18 @@ def _ensure_sandbox_sync(user_id: str) -> str:
     except ContainerNotFound:
         pass
 
-    container = client.containers.run(
+    # Verify the image exists locally before running — avoids an attempted registry pull
+    try:
+        client.images.get(settings.SANDBOX_IMAGE)
+    except ImageNotFound:
+        raise RuntimeError(
+            f"Sandbox image '{settings.SANDBOX_IMAGE}' not found locally. "
+            "Build it with: docker build -t clawbot-sandbox:latest -f infra/Dockerfile.sandbox ."
+        )
+
+    container = client.containers.create(
         image=settings.SANDBOX_IMAGE,
         name=name,
-        detach=True,
         stdin_open=True,
         tty=False,
         working_dir="/workspace",
@@ -43,6 +51,7 @@ def _ensure_sandbox_sync(user_id: str) -> str:
         network_mode="bridge",
         labels={"managed-by": "clawbot", "user-id": user_id},
     )
+    container.start()
     return container.id  # type: ignore[no-any-return]
 
 

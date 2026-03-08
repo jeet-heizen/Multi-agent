@@ -75,6 +75,7 @@ class WorkflowRunPublic(BaseModel):
     workflowId: str
     status: str
     output: Any | None = None
+    isTrial: bool = False
     startedAt: datetime
     finishedAt: datetime | None = None
 

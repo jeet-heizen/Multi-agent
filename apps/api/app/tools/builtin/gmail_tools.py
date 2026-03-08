@@ -17,9 +17,13 @@ logger = logging.getLogger(__name__)
 
 def _md_to_html(text: str) -> str:
     """Convert Markdown text to a styled HTML email body."""
-    import markdown as _md
-
-    inner = _md.markdown(text, extensions=["tables", "fenced_code", "nl2br"])
+    try:
+        import markdown as _md
+        inner = _md.markdown(text, extensions=["tables", "fenced_code", "nl2br"])
+    except ImportError:
+        # Fallback: wrap plain text in <pre> when markdown package is not installed
+        import html as _html
+        inner = f"<pre style='white-space:pre-wrap;font-family:inherit'>{_html.escape(text)}</pre>"
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
         '<body style="font-family:sans-serif;line-height:1.6;color:#222;max-width:600px;margin:0 auto;padding:16px">'

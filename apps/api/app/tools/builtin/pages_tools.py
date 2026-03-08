@@ -14,7 +14,7 @@ class PageCreateInput(BaseModel):
     title: str = Field(min_length=1, max_length=200, description="Title for the page.")
     description: str = Field(
         min_length=1,
-        max_length=2000,
+        max_length=10_000,
         description=(
             "Detailed description of the page layout, sections, data to display, "
             "and visual style. Be specific: mention chart types, card grids, kanban columns, "

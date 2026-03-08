@@ -272,6 +272,7 @@ model WorkflowRun {
   workflowId String    @db.ObjectId
   status     String
   output     Json?
+  isTrial    Boolean   @default(false)
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
 

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import shlex
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
@@ -163,6 +164,78 @@ async def delete_workflow(*, user_id: str, workflow_id: str) -> None:
 
     await unregister_workflow_cron(workflow_id)
     await prisma.workflow.delete(where={"id": workflow_id})
+
+
+async def generate_workflow_clarifications(
+    *, user_id: str, description: str
+) -> list[dict[str, Any]]:
+    """Use an LLM to generate targeted clarifying MCQ questions for a workflow request."""
+    from app.llm.langgraph.model import build_chat_model
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    # Gather user's agents for richer context
+    agents = await prisma.agent.find_many(where={"userId": user_id})
+    agents_info = ", ".join(f'"{a.name}"' for a in agents) if agents else "none configured"
+
+    system_prompt = f"""You are a workflow assistant helping a user build an automation workflow.
+Given the user's request, generate 2-3 targeted clarifying questions in multiple-choice format.
+Only ask about things that are genuinely unclear or have meaningful alternatives.
+
+Available agents for this user: {agents_info}
+
+Return ONLY valid JSON with no markdown fences:
+{{"questions": [{{"text": "question text", "options": ["Option A", "Option B", "Option C", "Other"]}}]}}
+
+Rules:
+1. Generate 2-3 questions maximum — only ask what's truly unclear from the request.
+2. Each question must have 3-5 concrete, specific options relevant to the user's request.
+3. The last option of every question MUST always be "Other".
+4. Options should be short and specific (e.g. "Gmail", "Slack", "Every Monday at 9am").
+5. Do not ask about things already clear from the user's message.
+6. Focus on: trigger/schedule, specific services/tools involved, output destination, data source."""
+
+    user_msg = f"User's workflow request: {description}"
+
+    model = build_chat_model(streaming=False)
+    response = await model.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_msg)])
+    raw = response.content if hasattr(response, "content") else str(response)
+
+    raw = raw.strip()
+    for fence in ("```json", "```"):
+        if raw.startswith(fence):
+            raw = raw[len(fence):]
+    if raw.endswith("```"):
+        raw = raw[:-3]
+    raw = raw.strip()
+
+    try:
+        parsed = json.loads(raw)
+        questions = parsed.get("questions", [])
+        # Validate structure
+        result = []
+        for q in questions:
+            if isinstance(q, dict) and "text" in q and "options" in q and isinstance(q["options"], list):
+                # Ensure "Other" is always last
+                opts = [o for o in q["options"] if o != "Other"]
+                opts.append("Other")
+                result.append({"text": q["text"], "options": opts})
+        return result if result else _fallback_questions()
+    except (json.JSONDecodeError, KeyError):
+        return _fallback_questions()
+
+
+def _fallback_questions() -> list[dict[str, Any]]:
+    """Minimal fallback if LLM returns unexpected output."""
+    return [
+        {
+            "text": "How should this workflow be triggered?",
+            "options": ["Manually (on demand)", "On a schedule", "Other"],
+        },
+        {
+            "text": "What's the main tool or service involved?",
+            "options": ["Email / Calendar", "Web search", "Custom API", "AI agent", "Other"],
+        },
+    ]
 
 
 async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) -> object:
@@ -384,7 +457,6 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
                         handle = e.get("sourceHandle", "")
                         if handle and handle != preferred:
                             _mark_subtree_skipped(e["target"], outgoing, incoming, completed, skipped)
-                            skipped.add(e["target"])
             if hit_end:
                 break
 
@@ -411,7 +483,7 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
 
 
 async def stream_workflow_run(
-    *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None
+    *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None, dry_run: bool = False
 ) -> AsyncIterator[dict[str, Any]]:
     """Async generator that executes a workflow using parallel BFS and yields node-level events.
 
@@ -438,9 +510,17 @@ async def stream_workflow_run(
                 variables = {**node_vars, **variables}
             break
 
-    run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running"})
+    run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run})
 
-    node_outputs: dict[str, Any] = {}
+    # Pre-populate user context so {{user.email}}, {{user.name}}, {{user.id}} resolve in templates
+    user_record = await prisma.user.find_unique(where={"id": user_id})
+    node_outputs: dict[str, Any] = {
+        "user": {
+            "id": user_id,
+            "email": user_record.email if user_record else "",
+            "name": user_record.email if user_record else "",
+        }
+    }
     completed: set[str] = set()
     skipped: set[str] = set()
 
@@ -499,7 +579,6 @@ async def stream_workflow_run(
                         handle = e.get("sourceHandle", "")
                         if handle and handle != preferred:
                             _mark_subtree_skipped(e["target"], outgoing, incoming, completed, skipped)
-                            skipped.add(e["target"])
             if hit_end:
                 break
 
@@ -548,6 +627,8 @@ def _mark_subtree_skipped(
 ) -> None:
     """Recursively mark nodes reachable from start_nid as skipped
     when they have no non-skipped/non-completed predecessors left."""
+    # Mark start_nid first so children see it as skipped when checking their own predecessors
+    skipped.add(start_nid)
     queue = [e["target"] for e in outgoing.get(start_nid, [])]
     while queue:
         nid = queue.pop()
@@ -661,6 +742,10 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
             nid, path = match.group(1), match.group(2)
             if nid in previous_outputs:
                 val = _resolve_dot_path(previous_outputs[nid], path)
+                # AI-generated expressions often use {{nodeId.output.field}} where "output" is
+                # not actually a key — fall back to stripping the leading "output." prefix.
+                if val is None and path.startswith("output."):
+                    val = _resolve_dot_path(previous_outputs[nid], path[len("output."):])
                 if val is not None:
                     str_val = json.dumps(val) if not isinstance(val, str) else val
                     rendered = rendered.replace(match.group(0), str_val)
@@ -911,6 +996,27 @@ async def _execute_tool_node(
                 "Tool node %s has unresolved placeholders in args: %s",
                 node.get("id"), unresolved,
             )
+
+        # For shell_exec nodes: AI-generated scripts often reference `input_data` as a
+        # predefined dict of previous node outputs. Use Python's sitecustomize.py mechanism
+        # (auto-executed before every script on PYTHONPATH) to inject it as a builtin so
+        # it works regardless of whether the script is run inline or written to a file first.
+        if tool_name == "shell_exec" and isinstance(rendered_args, dict):
+            cmd = rendered_args.get("command", "")
+            if cmd and "input_data" in cmd:
+                inputs_json = shlex.quote(json.dumps(previous_outputs, default=str))
+                prelude = (
+                    "mkdir -p /tmp/_wf_pyinit && "
+                    "cat > /tmp/_wf_pyinit/sitecustomize.py << 'WF_SC_EOF'\n"
+                    "import json as _j, os as _os, builtins as _b\n"
+                    "try:\n"
+                    "    _b.input_data = _j.loads(_os.environ.get('WORKFLOW_INPUTS', '{}'))\n"
+                    "except Exception: pass\n"
+                    "WF_SC_EOF\n"
+                    f"export WORKFLOW_INPUTS={inputs_json}\n"
+                    "export PYTHONPATH=/tmp/_wf_pyinit:$PYTHONPATH\n"
+                )
+                rendered_args = {**rendered_args, "command": prelude + cmd}
 
         result = await registry.invoke(
             name=tool_name,

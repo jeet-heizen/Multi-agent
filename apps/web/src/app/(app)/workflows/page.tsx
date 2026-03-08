@@ -1250,6 +1250,9 @@ export default function WorkflowsPage() {
   }, [rightPanelWidth]);
   const [showRunVariables, setShowRunVariables] = React.useState(false);
   const [runVariables, setRunVariables] = React.useState<Record<string, string>>({});
+  const [pendingTrial, setPendingTrial] = React.useState(false);
+  const [pendingRunIsTrial, setPendingRunIsTrial] = React.useState(false);
+  const [showCostEstimate, setShowCostEstimate] = React.useState(false);
   const [toolArgsRaw, setToolArgsRaw] = React.useState(false);
   const [missingSecrets, setMissingSecrets] = React.useState<string[]>([]);
   const [currentRunningNodeId, setCurrentRunningNodeId] = React.useState<string | null>(null);
@@ -1277,12 +1280,35 @@ export default function WorkflowsPage() {
     [runHistory, selectedRunId],
   );
 
+  const estimatedCreditsPerRun = React.useMemo(
+    () => nodes.filter((n) => n.type === "agent_call").length,
+    [nodes],
+  );
+
   // Auto-select most recent run when switching to Runs view or when history changes
   React.useEffect(() => {
     if (viewMode === "runs" && !selectedRunId && runHistory.length > 0) {
       setSelectedRunId(runHistory[0].id);
     }
   }, [viewMode, runHistory, selectedRunId]);
+
+  // Auto-trigger trial run after wizard redirect
+  React.useEffect(() => {
+    if (!pendingTrial || !selectedWorkflowId) return;
+    setPendingTrial(false);
+    // Check if start node defines variables that need values
+    const startNode = nodes.find((n) => n.type === "start");
+    const vars = (startNode?.data as Record<string, unknown>)?.variables as Record<string, string> | undefined;
+    if (vars && Object.keys(vars).length > 0) {
+      setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+      setShowRunVariables(true);
+      setPendingRunIsTrial(true);
+    } else {
+      void handleRun(undefined, true);
+    }
+  // handleRun is stable via useCallback; nodes/selectedWorkflowId are direct deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTrial, selectedWorkflowId, nodes]);
 
   // Auth redirect
   React.useEffect(() => {
@@ -1297,12 +1323,16 @@ export default function WorkflowsPage() {
     void listWorkflows().then(setWorkflows).catch(() => {});
   }, [state.status]);
 
-  // Select workflow from URL param
+  // Select workflow from URL param (and set pendingTrial flag when ?trial=true)
   React.useEffect(() => {
     const id = searchParams.get("id");
+    const trial = searchParams.get("trial") === "true";
     if (id && workflows.length > 0) {
       const wf = workflows.find((w) => w.id === id);
-      if (wf) selectWorkflow(wf);
+      if (wf) {
+        selectWorkflow(wf);
+        if (trial) setPendingTrial(true);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, workflows]);
@@ -1510,11 +1540,12 @@ export default function WorkflowsPage() {
     }
   }, [nodes, edges, workflowName, selectedWorkflowId, triggerType, cronExpression]);
 
-  const handleRun = React.useCallback(async (vars?: Record<string, string>) => {
+  const handleRun = React.useCallback(async (vars?: Record<string, string>, dryRun = false) => {
     if (!selectedWorkflowId) return;
     setRunning(true);
     setError(null);
     setMissingSecrets([]);
+    setShowCostEstimate(false);
 
     // Reset all nodes to idle first, then mark start-reachable nodes as pending
     setNodes((nds) =>
@@ -1528,6 +1559,7 @@ export default function WorkflowsPage() {
       const stream = runWorkflowStream(
         selectedWorkflowId,
         vars && Object.keys(vars).length ? vars : undefined,
+        dryRun,
       );
 
       for await (const event of stream) {
@@ -1573,6 +1605,7 @@ export default function WorkflowsPage() {
             workflowId: selectedWorkflowId,
             status: event.status,
             output: accOutputs,
+            isTrial: dryRun,
             startedAt: new Date().toISOString(),
             finishedAt: new Date().toISOString(),
           });
@@ -1582,6 +1615,7 @@ export default function WorkflowsPage() {
             setSelectedRunId(event.runId);
           }).catch(() => {});
           setViewMode("runs");
+          if (dryRun) setShowCostEstimate(true);
 
         } else if (event.type === "error") {
           setError(event.message);
@@ -1596,7 +1630,7 @@ export default function WorkflowsPage() {
     } finally {
       setRunning(false);
     }
-  }, [selectedWorkflowId, setNodes]);
+  }, [selectedWorkflowId, setNodes, setShowCostEstimate]);
 
   const handleDelete = React.useCallback(async () => {
     if (!selectedWorkflowId) return;
@@ -1853,7 +1887,7 @@ export default function WorkflowsPage() {
                 </div>
               ))}
               <div className="flex gap-2 sticky bottom-0 pt-1">
-                <Button size="sm" onClick={() => { setShowRunVariables(false); void handleRun(runVariables); }}>
+                <Button size="sm" onClick={() => { setShowRunVariables(false); const isTrial = pendingRunIsTrial; setPendingRunIsTrial(false); void handleRun(runVariables, isTrial); }}>
                   Run
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowRunVariables(false)}>Cancel</Button>
@@ -2430,6 +2464,11 @@ export default function WorkflowsPage() {
                       <div className="flex items-center gap-2">
                         <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${statusColor}`} />
                         <span className="font-medium truncate">{statusText}</span>
+                        {run.isTrial && (
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 border-blue-500/40 text-blue-400">
+                            Trial
+                          </Badge>
+                        )}
                         <span className="ml-auto text-[10px] text-muted-foreground shrink-0">
                           {formatDuration(run.startedAt, run.finishedAt)}
                         </span>
@@ -2493,9 +2532,16 @@ export default function WorkflowsPage() {
                           Run for {formatRunTimestamp(displayRun.startedAt)}
                         </h2>
                       </div>
-                      <Badge variant="outline" className={`text-xs ${statusBadgeColor}`}>
-                        {statusLabel}
-                      </Badge>
+                      <div className="flex items-center gap-2">
+                        {displayRun.isTrial && (
+                          <Badge variant="outline" className="text-xs border-blue-500/40 text-blue-400">
+                            Trial Run
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className={`text-xs ${statusBadgeColor}`}>
+                          {statusLabel}
+                        </Badge>
+                      </div>
                     </div>
                     <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
                       <span className="flex items-center gap-1">
@@ -2526,6 +2572,23 @@ export default function WorkflowsPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Cost estimate banner — shown after trial run */}
+                  {showCostEstimate && displayRun.isTrial && (
+                    <div className="mx-6 mt-3 rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm">
+                      <p className="text-blue-300">
+                        Trial run complete — future runs will cost approximately{" "}
+                        <strong>{estimatedCreditsPerRun} credit{estimatedCreditsPerRun !== 1 ? "s" : ""}</strong> each
+                        ({estimatedCreditsPerRun} AI agent call{estimatedCreditsPerRun !== 1 ? "s" : ""}).
+                      </p>
+                      <button
+                        onClick={() => setShowCostEstimate(false)}
+                        className="mt-1 text-xs text-blue-400 underline hover:text-blue-300"
+                      >
+                        Got it
+                      </button>
+                    </div>
+                  )}
 
                   {/* Timeline */}
                   <ScrollArea className="flex-1 min-h-0">

@@ -21,6 +21,7 @@ from app.services.workflow_service import (
     WorkflowError,
     _scan_graph_for_secret_refs,
     ai_edit_workflow,
+    generate_workflow_clarifications,
     create_workflow,
     delete_workflow,
     get_workflow,
@@ -70,6 +71,7 @@ def _run_to_public(r: object) -> WorkflowRunPublic:
         workflowId=r.workflowId,  # type: ignore[union-attr]
         status=r.status,  # type: ignore[union-attr]
         output=output,
+        isTrial=getattr(r, "isTrial", False),
         startedAt=r.startedAt,  # type: ignore[union-attr]
         finishedAt=r.finishedAt,  # type: ignore[union-attr]
     )
@@ -94,6 +96,34 @@ async def post_workflow(
         cron_expression=payload.cronExpression,
     )
     return _to_public(wf)
+
+
+class WorkflowClarifyRequest(BaseModel):
+    description: str
+
+
+class WorkflowClarifyQuestion(BaseModel):
+    text: str
+    options: list[str]
+
+
+class WorkflowClarifyResponse(BaseModel):
+    questions: list[WorkflowClarifyQuestion]
+
+
+@router.post("/clarify", response_model=WorkflowClarifyResponse)
+async def post_workflow_clarify(
+    payload: WorkflowClarifyRequest,
+    current_user: User = Depends(get_current_user),
+) -> WorkflowClarifyResponse:
+    """Generate AI-tailored clarifying MCQ questions for a workflow description."""
+    questions = await generate_workflow_clarifications(
+        user_id=current_user.id,
+        description=payload.description,
+    )
+    return WorkflowClarifyResponse(
+        questions=[WorkflowClarifyQuestion(**q) for q in questions]
+    )
 
 
 @router.get("/{workflow_id}", response_model=WorkflowPublic)
@@ -145,6 +175,7 @@ async def del_workflow(
 
 class WorkflowRunRequest(BaseModel):
     variables: dict[str, Any] | None = None
+    dry_run: bool = False
 
 
 @router.post("/{workflow_id}/run", response_model=WorkflowRunResponse)
@@ -192,6 +223,7 @@ async def post_workflow_run_stream(
       {"type":"run_done","runId":"...","status":"completed"|"partially_completed"|"failed"}
     """
     variables = payload.variables if payload else None
+    dry_run = payload.dry_run if payload else False
 
     # Scan for missing secrets (non-blocking, just include in first event)
     missing_secrets: list[str] = []
@@ -219,6 +251,7 @@ async def post_workflow_run_stream(
                 user_id=current_user.id,
                 workflow_id=workflow_id,
                 variables=variables,
+                dry_run=dry_run,
             ):
                 yield f"data: [EVENT]{json.dumps(event)}\n\n"
         except WorkflowError as exc:
@@ -287,3 +320,5 @@ async def post_workflow_ai_edit(
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return _to_public(wf)
+
+

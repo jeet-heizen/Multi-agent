@@ -56,6 +56,7 @@ export type WorkflowRunPublic = {
   workflowId: string;
   status: string;
   output: Record<string, NodeOutput> | null;
+  isTrial: boolean;
   startedAt: string;
   finishedAt: string | null;
 };
@@ -171,6 +172,16 @@ export async function aiEditWorkflow(id: string, instruction: string): Promise<W
   });
 }
 
+export type WizardQuestion = { text: string; options: string[] };
+
+export async function generateWorkflowClarifications(description: string): Promise<WizardQuestion[]> {
+  const res = await apiFetch<{ questions: WizardQuestion[] }>("/workflows/clarify", {
+    method: "POST",
+    body: { description },
+  });
+  return res.questions;
+}
+
 export async function listTools(): Promise<ToolPublic[]> {
   return apiFetch<ToolPublic[]>("/tools", { method: "GET" });
 }
@@ -188,6 +199,7 @@ export type WorkflowStreamEvent =
 export async function* runWorkflowStream(
   id: string,
   variables?: Record<string, string>,
+  dryRun = false,
 ): AsyncGenerator<WorkflowStreamEvent> {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
   const token = getAccessToken();
@@ -199,7 +211,7 @@ export async function* runWorkflowStream(
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(variables ? { variables } : {}),
+    body: JSON.stringify({ ...(variables ? { variables } : {}), dry_run: dryRun }),
   });
 
   if (!res.ok || !res.body) {

@@ -44,6 +44,15 @@ class ConnectorsStatusTool:
                     "connect_url": "/settings" if not google_connected else None,
                 },
             },
+            # Convenience flat keys so AI-generated conditions like
+            # {{node.google.gmailConnected}} or {{node.googleConnected}} resolve directly
+            "google": {
+                "connected": google_connected,
+                "gmailConnected": google_connected,
+                "calendarConnected": google_connected,
+            },
+            "googleConnected": google_connected,
+            "gmailConnected": google_connected,
             "summary": (
                 "Google account connected — Gmail and Google Calendar tools are available."
                 if google_connected
