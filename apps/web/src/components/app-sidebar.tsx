@@ -14,7 +14,6 @@ import {
   Inbox,
   ListTodo,
   Bell,
-  Plus,
   Sun,
   Moon,
   Settings,
@@ -139,16 +138,6 @@ export function AppSidebar() {
           })}
         </div>
 
-        {/* New Project */}
-        <div className="mt-4 px-1">
-          <Link
-            href="/pages"
-            className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-          >
-            <Plus className="size-[18px]" />
-            <span>New Project</span>
-          </Link>
-        </div>
       </nav>
 
       {/* Bottom section */}

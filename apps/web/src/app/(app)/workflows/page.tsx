@@ -61,6 +61,27 @@ import {
 import { publishWorkflowAsTemplate } from "@/features/library/api/library-api";
 
 /* -------------------------------------------------------------------------- */
+/*  Formatting helpers                                                         */
+/* -------------------------------------------------------------------------- */
+
+function formatDuration(startedAt: string, finishedAt: string | null): string {
+  if (!finishedAt) return "Running...";
+  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function formatRunTimestamp(iso: string): string {
+  const d = new Date(iso);
+  return (
+    d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) +
+    " at " +
+    d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Auto-layout helper                                                         */
 /* -------------------------------------------------------------------------- */
 
@@ -1203,7 +1224,10 @@ export default function WorkflowsPage() {
   const [lastRun, setLastRun] = React.useState<WorkflowRunPublic | null>(null);
   const [runHistory, setRunHistory] = React.useState<WorkflowRunPublic[]>([]);
   const [error, setError] = React.useState<string | null>(null);
-  const [rightTab, setRightTab] = React.useState<"properties" | "output" | "history" | "ai">("properties");
+  const [rightTab, setRightTab] = React.useState<"properties" | "ai">("properties");
+  const [viewMode, setViewMode] = React.useState<"editor" | "runs">("editor");
+  const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null);
+  const [runsModalNode, setRunsModalNode] = React.useState<{ nodeId: string; label: string; output: NodeOutput; runId: string } | null>(null);
   const [rightPanelWidth, setRightPanelWidth] = React.useState(300);
   const rightDragRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -1247,6 +1271,18 @@ export default function WorkflowsPage() {
     () => tools.find((t) => t.name === (selectedNode?.data as Record<string, unknown>)?.toolName) ?? null,
     [tools, selectedNode],
   );
+
+  const selectedRun = React.useMemo(
+    () => runHistory.find((r) => r.id === selectedRunId) ?? null,
+    [runHistory, selectedRunId],
+  );
+
+  // Auto-select most recent run when switching to Runs view or when history changes
+  React.useEffect(() => {
+    if (viewMode === "runs" && !selectedRunId && runHistory.length > 0) {
+      setSelectedRunId(runHistory[0].id);
+    }
+  }, [viewMode, runHistory, selectedRunId]);
 
   // Auth redirect
   React.useEffect(() => {
@@ -1479,7 +1515,6 @@ export default function WorkflowsPage() {
     setRunning(true);
     setError(null);
     setMissingSecrets([]);
-    setRightTab("output");
 
     // Reset all nodes to idle first, then mark start-reachable nodes as pending
     setNodes((nds) =>
@@ -1541,8 +1576,12 @@ export default function WorkflowsPage() {
             startedAt: new Date().toISOString(),
             finishedAt: new Date().toISOString(),
           });
-          // Refresh run history
-          void listWorkflowRuns(selectedWorkflowId).then(setRunHistory).catch(() => {});
+          // Refresh run history and switch to Runs view
+          void listWorkflowRuns(selectedWorkflowId).then((runs) => {
+            setRunHistory(runs);
+            setSelectedRunId(event.runId);
+          }).catch(() => {});
+          setViewMode("runs");
 
         } else if (event.type === "error") {
           setError(event.message);
@@ -1620,12 +1659,50 @@ export default function WorkflowsPage() {
           <span className="text-muted-foreground">|</span>
           <span className="text-lg font-semibold">Workflows</span>
         </div>
+
+        {/* Editor / Runs toggle */}
+        {selectedWorkflowId && (
+          <div className="flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+            <button
+              className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+                viewMode === "editor"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setViewMode("editor")}
+            >
+              <span className="flex items-center gap-1.5">
+                <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Editor
+              </span>
+            </button>
+            <button
+              className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+                viewMode === "runs"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setViewMode("runs")}
+            >
+              <span className="flex items-center gap-1.5">
+                <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+                Runs
+                {runHistory.length > 0 && (
+                  <span className="ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted-foreground/15 px-1 text-[10px] font-semibold">
+                    {runHistory.length}
+                  </span>
+                )}
+              </span>
+            </button>
+          </div>
+        )}
+
         <Button variant="outline" size="sm" onClick={() => void logout().then(() => router.replace("/login"))}>
           Logout
         </Button>
       </header>
 
-      <div className="grid flex-1 overflow-hidden" style={{ gridTemplateColumns: `240px 1fr ${rightPanelWidth}px` }}>
+      <div className="grid flex-1 overflow-hidden" style={{ gridTemplateColumns: viewMode === "editor" ? `240px 1fr ${rightPanelWidth}px` : `240px 1fr` }}>
         {/* Left sidebar */}
         <div className="border-r flex flex-col">
           <div className="p-3 border-b">
@@ -1661,6 +1738,8 @@ export default function WorkflowsPage() {
           </ScrollArea>
         </div>
 
+        {viewMode === "editor" ? (
+        <>
         {/* Center canvas */}
         <div className="flex flex-col overflow-hidden">
           {/* Toolbar */}
@@ -1791,14 +1870,14 @@ export default function WorkflowsPage() {
                     ? "bg-red-500/10 text-red-400"
                     : "bg-yellow-500/10 text-yellow-400"
               }`}
-              onClick={() => setRightTab("output")}
+              onClick={() => { setViewMode("runs"); setSelectedRunId(lastRun.id); }}
             >
               <span className="font-semibold">Last run:</span>
               <span>{lastRun.status}</span>
               {lastRun.finishedAt && (
                 <span className="text-muted-foreground">at {new Date(lastRun.finishedAt).toLocaleTimeString()}</span>
               )}
-              <span className="ml-auto underline">View output →</span>
+              <span className="ml-auto underline">View in Runs →</span>
             </div>
           )}
 
@@ -1915,7 +1994,7 @@ export default function WorkflowsPage() {
           </div>
           {/* Tabs */}
           <div className="flex border-b shrink-0">
-            {(["properties", "output", "history", "ai"] as const).map((tab) => (
+            {(["properties", "ai"] as const).map((tab) => (
               <button
                 key={tab}
                 className={`flex-1 py-2 text-xs font-medium capitalize transition-colors ${
@@ -1924,11 +2003,6 @@ export default function WorkflowsPage() {
                 onClick={() => setRightTab(tab)}
               >
                 {tab === "ai" ? "✦ AI" : tab}
-                {tab === "output" && lastRun && (
-                  <span className={`ml-1 inline-block h-1.5 w-1.5 rounded-full ${
-                    lastRun.status === "completed" ? "bg-green-500" : lastRun.status === "failed" ? "bg-red-500" : "bg-yellow-500"
-                  }`} />
-                )}
               </button>
             ))}
           </div>
@@ -2294,120 +2368,350 @@ export default function WorkflowsPage() {
                 </>
               )}
 
-              {/* Output Tab */}
-              {rightTab === "output" && (
-                <div className="space-y-3">
-                  {!lastRun && !running && (
-                    <p className="text-xs text-muted-foreground">No run yet. Click Run to execute the workflow.</p>
-                  )}
-                  {running && (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-sm text-yellow-400">
-                        <span className="inline-block h-2 w-2 rounded-full bg-yellow-400 animate-pulse" />
-                        Workflow is running...
-                      </div>
-                      {currentRunningNodeId && (() => {
-                        const rn = nodes.find((n) => n.id === currentRunningNodeId);
-                        const label = rn ? (rn.data as Record<string, string>).label || rn.id : currentRunningNodeId;
-                        const typeLabel = rn?.type === "agent_call" ? "Agent" : rn?.type === "api_call" ? "API Call" : rn?.type === "tool_call" ? "Tool" : rn?.type ?? "";
-                        return (
-                          <div className="flex items-center gap-2 rounded-md border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 text-xs">
-                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-yellow-400 animate-ping" />
-                            <span className="text-muted-foreground">{typeLabel}:</span>
-                            <span className="font-medium text-yellow-300">{label}</span>
-                          </div>
-                        );
-                      })()}
-                      {/* Live node cards for completed nodes during run */}
-                      {Object.keys(lastRun?.output ?? {}).length > 0 && (
-                        <div className="space-y-1.5">
-                          <div className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">Completed steps</div>
-                          {Object.entries(lastRun?.output ?? {}).map(([nodeId, nodeOut]) => {
-                            const n = nodes.find((nd) => nd.id === nodeId);
-                            const lbl = n ? (n.data as Record<string, string>).label || nodeId : nodeId;
-                            return (
-                              <NodeOutputCard
-                                key={nodeId}
-                                nodeId={nodeId}
-                                nodeLabel={lbl}
-                                output={nodeOut}
-                                workflowId={selectedWorkflowId!}
-                                runId={lastRun?.id ?? ""}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {lastRun && (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <Badge
-                          variant="outline"
-                          className={
-                            lastRun.status === "completed"
-                              ? "border-green-500 text-green-400"
-                              : lastRun.status === "failed"
-                                ? "border-red-500 text-red-400"
-                                : "border-yellow-500 text-yellow-400"
-                          }
-                        >
-                          {lastRun.status}
-                        </Badge>
-                        {lastRun.finishedAt && (
-                          <span className="text-[10px] text-muted-foreground">
-                            {new Date(lastRun.finishedAt).toLocaleTimeString()}
-                          </span>
-                        )}
-                      </div>
-                      {lastRun.output && Object.keys(lastRun.output).length > 0 ? (
-                        <div className="space-y-2">
-                          {Object.entries(lastRun.output).map(([nodeId, nodeOut]) => {
-                            const n = nodes.find((nd) => nd.id === nodeId);
-                            const label = n ? (n.data as Record<string, string>).label || nodeId : nodeId;
-                            return (
-                              <NodeOutputCard
-                                key={nodeId}
-                                nodeId={nodeId}
-                                nodeLabel={label}
-                                output={nodeOut}
-                                workflowId={selectedWorkflowId!}
-                                runId={lastRun.id}
-                              />
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">No node output captured.</p>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* History Tab */}
-              {rightTab === "history" && (
-                <div className="space-y-2">
-                  {!selectedWorkflowId && (
-                    <p className="text-xs text-muted-foreground">Select a workflow to see run history.</p>
-                  )}
-                  {selectedWorkflowId && runHistory.length === 0 && (
-                    <p className="text-xs text-muted-foreground">No runs yet.</p>
-                  )}
-                  {runHistory.map((r) => (
-                    <RunHistoryItem
-                      key={r.id}
-                      run={r}
-                      nodes={nodes}
-                      workflowId={selectedWorkflowId!}
-                    />
-                  ))}
-                </div>
-              )}
             </div>
           </ScrollArea>
         </div>
+        </>
+        ) : (
+        /* ═══════════════════════════════════════════════════════════════════ */
+        /*  RUNS VIEW                                                         */
+        /* ═══════════════════════════════════════════════════════════════════ */
+        <div className="flex overflow-hidden">
+          {/* Run list sidebar */}
+          <div className="w-[260px] shrink-0 border-r flex flex-col">
+            <div className="p-3 border-b flex items-center justify-between">
+              <span className="text-sm font-semibold">Runs</span>
+              <span className="text-xs text-muted-foreground">{runHistory.length}</span>
+            </div>
+            <ScrollArea className="flex-1">
+              <div className="p-2 space-y-1">
+                {/* Live run entry */}
+                {running && lastRun && (
+                  <button
+                    className={`w-full text-left rounded-md px-3 py-2.5 text-sm transition-colors ${
+                      selectedRunId === lastRun.id ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+                    }`}
+                    onClick={() => setSelectedRunId(lastRun.id)}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-blue-400 animate-pulse" />
+                      <span className="font-medium text-blue-400 text-xs">Running</span>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                      {new Date(lastRun.startedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                  </button>
+                )}
+                {runHistory.map((run) => {
+                  const statusColor =
+                    run.status === "completed"
+                      ? "bg-green-500"
+                      : run.status === "failed"
+                        ? "bg-red-500"
+                        : run.status === "running"
+                          ? "bg-blue-400 animate-pulse"
+                          : "bg-yellow-500";
+                  const statusText =
+                    run.status === "completed"
+                      ? "Complete"
+                      : run.status === "failed"
+                        ? "Failed"
+                        : run.status === "running"
+                          ? "Running"
+                          : "Partial";
+                  return (
+                    <button
+                      key={run.id}
+                      className={`w-full text-left rounded-md px-3 py-2.5 text-sm transition-colors ${
+                        selectedRunId === run.id ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+                      }`}
+                      onClick={() => setSelectedRunId(run.id)}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${statusColor}`} />
+                        <span className="font-medium truncate">{statusText}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground shrink-0">
+                          {formatDuration(run.startedAt, run.finishedAt)}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">
+                        {new Date(run.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })},{" "}
+                        {new Date(run.startedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
+                      </div>
+                    </button>
+                  );
+                })}
+                {runHistory.length === 0 && !running && (
+                  <p className="text-xs text-muted-foreground px-3 py-8 text-center">
+                    No runs yet. Click Run to execute.
+                  </p>
+                )}
+              </div>
+            </ScrollArea>
+          </div>
+
+          {/* Run timeline main area */}
+          <div className="flex-1 overflow-hidden flex flex-col">
+            {selectedRun || (running && lastRun) ? (() => {
+              const displayRun = selectedRun ?? lastRun!;
+              const isLive = running && displayRun.id === lastRun?.id;
+              const outputEntries = Object.entries(displayRun.output ?? {});
+              const totalSteps = outputEntries.length;
+              const completedSteps = outputEntries.filter(([, o]) => o.status === "completed").length;
+              const statusColor =
+                displayRun.status === "completed"
+                  ? "border-green-500/40 bg-green-500/5"
+                  : displayRun.status === "failed"
+                    ? "border-red-500/40 bg-red-500/5"
+                    : isLive
+                      ? "border-blue-500/40 bg-blue-500/5"
+                      : "border-yellow-500/40 bg-yellow-500/5";
+              const statusBadgeColor =
+                displayRun.status === "completed"
+                  ? "bg-green-500/15 text-green-400 border-green-500/30"
+                  : displayRun.status === "failed"
+                    ? "bg-red-500/15 text-red-400 border-red-500/30"
+                    : isLive
+                      ? "bg-blue-500/15 text-blue-400 border-blue-500/30"
+                      : "bg-yellow-500/15 text-yellow-400 border-yellow-500/30";
+              const statusLabel =
+                displayRun.status === "completed"
+                  ? "Complete"
+                  : displayRun.status === "failed"
+                    ? "Failed"
+                    : isLive
+                      ? "Running"
+                      : "Partial";
+
+              return (
+                <>
+                  {/* Run header */}
+                  <div className={`mx-6 mt-4 rounded-lg border p-4 ${statusColor}`}>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-semibold">
+                          Run for {formatRunTimestamp(displayRun.startedAt)}
+                        </h2>
+                      </div>
+                      <Badge variant="outline" className={`text-xs ${statusBadgeColor}`}>
+                        {statusLabel}
+                      </Badge>
+                    </div>
+                    <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1">
+                        <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                        {totalSteps} steps
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                        {formatDuration(displayRun.startedAt, displayRun.finishedAt)}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                        0 AI credits
+                      </span>
+                      <div className="ml-auto flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs gap-1"
+                          onClick={() => {
+                            setViewMode("editor");
+                            void handleRun();
+                          }}
+                        >
+                          <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+                          Replay run
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Timeline */}
+                  <ScrollArea className="flex-1 min-h-0">
+                    <div className="px-6 py-4">
+                      {/* Start marker */}
+                      <div className="flex items-center gap-3 mb-4">
+                        <div className="flex items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+                          <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                          Run started on {formatRunTimestamp(displayRun.startedAt)}
+                        </div>
+                      </div>
+
+                      {/* Steps */}
+                      <div className="ml-4 border-l-2 border-border pl-6 space-y-0">
+                        {outputEntries.map(([nodeId, nodeOut], index) => {
+                          const n = nodes.find((nd) => nd.id === nodeId);
+                          const label = n ? (n.data as Record<string, string>).label || nodeId : nodeId;
+                          const nodeType = n?.type ?? "unknown";
+                          const isRunningNode = isLive && currentRunningNodeId === nodeId;
+
+                          const stepStatusIcon =
+                            isRunningNode ? (
+                              <div className="flex size-7 items-center justify-center rounded-full bg-blue-500/20 text-blue-400 ring-2 ring-blue-500/30 animate-pulse">
+                                <svg className="size-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+                              </div>
+                            ) : nodeOut.status === "completed" ? (
+                              <div className="flex size-7 items-center justify-center rounded-full bg-green-500/20 text-green-400">
+                                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M20 6L9 17l-5-5"/></svg>
+                              </div>
+                            ) : nodeOut.status === "failed" ? (
+                              <div className="flex size-7 items-center justify-center rounded-full bg-red-500/20 text-red-400">
+                                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                              </div>
+                            ) : (
+                              <div className="flex size-7 items-center justify-center rounded-full bg-yellow-500/20 text-yellow-400">
+                                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 9v4M12 17h.01"/></svg>
+                              </div>
+                            );
+
+                          const typeColor =
+                            nodeType === "agent_call"
+                              ? "text-blue-400"
+                              : nodeType === "tool_call"
+                                ? "text-purple-400"
+                                : nodeType === "api_call"
+                                  ? "text-orange-400"
+                                  : nodeType === "condition"
+                                    ? "text-yellow-400"
+                                    : "text-muted-foreground";
+
+                          const typeLabel =
+                            nodeType === "agent_call"
+                              ? "Agent"
+                              : nodeType === "tool_call"
+                                ? "Tool"
+                                : nodeType === "api_call"
+                                  ? "API Call"
+                                  : nodeType === "condition"
+                                    ? "Condition"
+                                    : nodeType;
+
+                          return (
+                            <div key={nodeId} className="relative pb-4">
+                              {/* Connector dot on the border-left */}
+                              <div className="absolute -left-[31px] top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
+
+                              <div className="rounded-lg border border-border bg-card p-3 hover:border-primary/30 transition-colors">
+                                <div className="flex items-center gap-3">
+                                  {stepStatusIcon}
+                                  <div className="flex items-center gap-2 flex-1 min-w-0">
+                                    <span className="text-xs font-mono text-muted-foreground w-5 shrink-0">{index + 1}</span>
+                                    <span className={`text-xs font-medium ${typeColor}`}>{typeLabel}</span>
+                                    <span className="text-sm font-medium truncate">{label}</span>
+                                  </div>
+                                  <button
+                                    className="shrink-0 rounded-md border border-border px-2.5 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                                    onClick={() => setRunsModalNode({ nodeId, label, output: nodeOut, runId: displayRun.id })}
+                                  >
+                                    View output
+                                  </button>
+                                </div>
+                                {nodeOut.status === "failed" && nodeOut.error && (
+                                  <div className="mt-2 rounded bg-red-500/10 px-2 py-1 text-[10px] text-red-400 font-mono truncate">
+                                    {nodeOut.error}
+                                  </div>
+                                )}
+                              </div>
+
+                            </div>
+                          );
+                        })}
+
+                        {/* Pending steps during live run */}
+                        {isLive && (() => {
+                          const executedIds = new Set(outputEntries.map(([id]) => id));
+                          const pendingNodes = nodes.filter(
+                            (n) => !executedIds.has(n.id) && n.type !== "start" && n.type !== "end" && n.id !== currentRunningNodeId,
+                          );
+                          return pendingNodes.map((n) => (
+                            <div key={n.id} className="relative pb-4 opacity-40">
+                              <div className="absolute -left-[31px] top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
+                              <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3">
+                                <div className="flex items-center gap-3">
+                                  <div className="flex size-7 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                                    <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>
+                                  </div>
+                                  <span className="text-sm text-muted-foreground">
+                                    {(n.data as Record<string, string>).label || n.id}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ));
+                        })()}
+                      </div>
+
+                      {/* End marker */}
+                      {!isLive && displayRun.finishedAt && (
+                        <div className="flex items-center gap-3 mt-4">
+                          <div className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${
+                            displayRun.status === "completed"
+                              ? "border-green-500/30 text-green-400"
+                              : displayRun.status === "failed"
+                                ? "border-red-500/30 text-red-400"
+                                : "border-yellow-500/30 text-yellow-400"
+                          }`}>
+                            <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 6L9 17l-5-5"/></svg>
+                            Run {displayRun.status === "completed" ? "completed" : displayRun.status === "failed" ? "failed" : "finished"} on {formatRunTimestamp(displayRun.finishedAt)}
+                          </div>
+                        </div>
+                      )}
+
+                      {isLive && (
+                        <div className="flex items-center gap-3 mt-4">
+                          <div className="flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/5 px-3 py-1.5 text-xs text-blue-400">
+                            <span className="inline-block h-2 w-2 rounded-full bg-blue-400 animate-ping" />
+                            Running...
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </ScrollArea>
+                </>
+              );
+            })() : (
+              <div className="flex-1 flex items-center justify-center">
+                <div className="text-center space-y-3">
+                  <svg className="size-12 text-muted-foreground/30 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+                  <p className="text-sm text-muted-foreground">
+                    {selectedWorkflowId ? "Select a run from the sidebar or click Run to execute." : "Select a workflow first."}
+                  </p>
+                  {selectedWorkflowId && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const vars = workflowVariables;
+                        if (vars && Object.keys(vars).length) {
+                          setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+                          setShowRunVariables(true);
+                          setViewMode("editor");
+                        } else {
+                          void handleRun();
+                        }
+                      }}
+                      disabled={running}
+                    >
+                      {running ? "Running..." : "Start run"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        )}
+
+        {/* Runs view node detail modal */}
+        {runsModalNode && (
+          <NodeDetailModal
+            nodeId={runsModalNode.nodeId}
+            nodeLabel={runsModalNode.label}
+            output={runsModalNode.output}
+            open={true}
+            onClose={() => setRunsModalNode(null)}
+          />
+        )}
       </div>
     </div>
   );
