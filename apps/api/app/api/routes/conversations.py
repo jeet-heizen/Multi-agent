@@ -235,31 +235,41 @@ async def run_chat_turn(
     async def stream():
         acc: list[str] = []
         activities: list[dict[str, object]] = []
+        mcq_override: str | None = None  # Set if a delegate returns MCQ questions
         async for ev in stream_events_from_app(app, input_state):
             ev_type = ev.get("type")
             if ev_type == "token":
                 acc.append(ev["value"])
                 yield f"data: {ev['value']}\n\n"
             elif ev_type in ("tool_start", "tool_end", "delegate_start", "delegate_end"):
-                activities.append(ev)
-                yield f"data: [EVENT]{json.dumps(ev)}\n\n"
+                # Capture MCQ content from delegate results
+                if ev_type == "delegate_end" and "mcq_content" in ev:
+                    mcq_override = ev["mcq_content"]
+                # Don't leak mcq_content to the frontend event
+                clean_ev = {k: v for k, v in ev.items() if k != "mcq_content"}
+                activities.append(clean_ev)
+                yield f"data: [EVENT]{json.dumps(clean_ev)}\n\n"
         assistant_text = "".join(acc).strip()
-        if assistant_text:
-            if settings.REVIEWER_ENABLED:
-                reviewed_text = await review_response(
-                    user_query=payload.content,
-                    assistant_response=assistant_text,
-                )
-            else:
-                reviewed_text = assistant_text
+        # If a delegate returned MCQ questions, force-replace whatever the
+        # supervisor generated with ONLY the clean MCQ text.
+        if mcq_override:
+            assistant_text = mcq_override
+            yield f"data: [REPLACE]{mcq_override}\n\n"
+        elif assistant_text and settings.REVIEWER_ENABLED:
+            reviewed_text = await review_response(
+                user_query=payload.content,
+                assistant_response=assistant_text,
+            )
             if reviewed_text != assistant_text:
+                assistant_text = reviewed_text
                 yield f"data: [REPLACE]{reviewed_text}\n\n"
+        if assistant_text:
             metadata = {"activities": activities} if activities else None
             await prisma.message.create(
                 data={
                     "conversationId": conversation_id,
                     "role": "assistant",
-                    "content": reviewed_text,
+                    "content": assistant_text,
                     "metadata": json.dumps(metadata) if metadata else None,
                 }
             )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -8,6 +9,8 @@ from typing import Any
 
 from langchain.agents import create_agent
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 from app.llm.langgraph.model import ModelConfig, build_chat_model
 from app.llm.langgraph.tool_adapter import make_worker_tool, registry_tools_to_langchain
@@ -77,6 +80,24 @@ def build_supervisor_app(
             if isinstance(result, dict) and "messages" in result:
                 msgs = result.get("messages")
                 if isinstance(msgs, list) and msgs:
+                    # If request_clarification was called, return ONLY the formatted
+                    # questions — discard whatever the LLM generated afterwards.
+                    for msg in msgs:
+                        msg_name = getattr(msg, "name", None)
+                        if msg_name == "request_clarification":
+                            try:
+                                raw = msg.content if isinstance(msg.content, str) else str(msg.content)
+                                data = json.loads(raw)
+                                if isinstance(data, dict) and "formatted_questions" in data:
+                                    logger.info("Intercepted request_clarification — returning formatted questions only")
+                                    # Return ONLY the questions with a relay hint
+                                    return (
+                                        "[RELAY VERBATIM — do not add any text before or after]\n\n"
+                                        + data["formatted_questions"]
+                                    )
+                            except Exception as exc:
+                                logger.warning("Failed to parse request_clarification result: %s", exc)
+
                     last = msgs[-1]
                     if isinstance(last, dict) and isinstance(last.get("content"), str):
                         return last["content"]
@@ -148,7 +169,27 @@ async def stream_events_from_app(app: object, input_state: dict[str, object]) ->
                 output = output[:500] + "…"
             if tool_name.startswith("delegate_to_"):
                 agent_label = tool_name.replace("delegate_to_", "").rsplit("_", 1)[0]
-                yield {"type": "delegate_end", "agent": agent_label}
+                ev_data: dict[str, object] = {"type": "delegate_end", "agent": agent_label}
+                # If the delegate returned MCQ questions, attach them so the
+                # conversation handler can replace the supervisor's response.
+                raw_output = data.get("output", "")
+                logger.debug("delegate on_tool_end output type=%s", type(raw_output).__name__)
+                # LangGraph may return a ToolMessage object — extract .content
+                if not isinstance(raw_output, str):
+                    if hasattr(raw_output, "content"):
+                        raw_output = getattr(raw_output, "content", "")
+                    else:
+                        raw_output = ""
+                    if not isinstance(raw_output, str):
+                        raw_output = ""
+                logger.debug("delegate raw_output (first 200): %s", raw_output[:200])
+                if "[RELAY VERBATIM" in raw_output:
+                    # Strip the relay hint and return clean MCQ text
+                    mcq_text = raw_output.split("\n\n", 1)[-1].strip()
+                    logger.info("MCQ intercepted in stream — %d chars", len(mcq_text))
+                    if mcq_text:
+                        ev_data["mcq_content"] = mcq_text
+                yield ev_data
             else:
                 yield {"type": "tool_end", "tool": tool_name}
 

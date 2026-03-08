@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.tools.builtin.agents_tools import AgentsCreateTool, AgentsListTool, AgentsUpdateTool
+from app.tools.builtin.clarification_tools import RequestClarificationTool
 from app.tools.builtin.code_tools import CodeExecuteTool
 from app.tools.builtin.cron_tools import CronCreateTool, CronDeleteTool, CronListTool
 from app.tools.builtin.data_store_tools import DataStoreTool
@@ -83,6 +84,7 @@ def _builtin_tool_instances() -> list:
             GCalCreateEventTool(),
             GCalUpdateEventTool(),
             GCalDeleteEventTool(),
+            RequestClarificationTool(),
             WorkflowBuildTool(),
             WorkflowCreateTool(),
             WorkflowRunTool(),

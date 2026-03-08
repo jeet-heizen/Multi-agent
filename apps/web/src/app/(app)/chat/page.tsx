@@ -32,6 +32,171 @@ type ActivityItem =
   | { kind: "delegate_start"; agent: string; task: string; ts: number }
   | { kind: "delegate_end"; agent: string; ts: number };
 
+// --- MCQ parsing and rendering ---
+
+type ParsedMCQ = { question: string; options: { letter: string; text: string }[] };
+
+/**
+ * Parse MCQ questions from assistant message content.
+ * Uses a bottom-up approach: find groups of consecutive option lines (A/B/C...),
+ * then look backwards for their question line. Works even when MCQ is buried
+ * in a wall of text.
+ */
+function parseMCQQuestions(content: string): { preamble: string; questions: ParsedMCQ[] } | null {
+  // Quick check: need at least 2 option-like lines
+  const optHits = content.match(/(?:^|\n)\s*(?:\*\*)?[A-J]\)(?:\*\*)?\s/gm);
+  if (!optHits || optHits.length < 2) return null;
+
+  const optRegex = /^\s*(?:\*\*)?([A-J])\)(?:\*\*)?\s+(.+)/;
+  const lines = content.split("\n");
+
+  // Step 1: tag every line as "option" or "other"
+  type OptLine = { idx: number; letter: string; text: string };
+  const opts: OptLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(optRegex);
+    if (m) opts.push({ idx: i, letter: m[1], text: m[2].trim() });
+  }
+  if (opts.length < 2) return null;
+
+  // Step 2: group consecutive option lines (allow 1 blank-line gap)
+  const blocks: { firstOptIdx: number; options: { letter: string; text: string }[] }[] = [];
+  let bStart = 0;
+  for (let i = 1; i <= opts.length; i++) {
+    const consecutive = i < opts.length && opts[i].idx - opts[i - 1].idx <= 2;
+    if (!consecutive) {
+      const group = opts.slice(bStart, i);
+      if (group.length >= 2) {
+        blocks.push({
+          firstOptIdx: group[0].idx,
+          options: group.map((o) => ({ letter: o.letter, text: o.text })),
+        });
+      }
+      bStart = i;
+    }
+  }
+  if (blocks.length === 0) return null;
+
+  // Step 3: for each block, find the question line (first non-empty line above options)
+  const questions: ParsedMCQ[] = [];
+  for (const block of blocks) {
+    let qIdx = block.firstOptIdx - 1;
+    while (qIdx >= 0 && !lines[qIdx].trim()) qIdx--;
+    let qText = qIdx >= 0 ? lines[qIdx].trim() : "Choose one:";
+    // Strip leading numbering: "1." or "**1.**"
+    qText = qText.replace(/^(?:\*\*)?(\d+)\.(?:\*\*)?\s*/, "");
+    // Strip leading bold markers
+    qText = qText.replace(/^\*\*(.+?)\*\*$/, "$1");
+    if (!qText) qText = "Choose one:";
+    questions.push({ question: qText, options: block.options });
+  }
+
+  // Preamble: only keep a short intro (last 2 lines before first question)
+  const firstQIdx = blocks[0].firstOptIdx - 1;
+  let preambleEnd = firstQIdx;
+  while (preambleEnd >= 0 && !lines[preambleEnd].trim()) preambleEnd--;
+  // The question line itself is already used, so take 1 line before it
+  const pLines = lines
+    .slice(Math.max(0, preambleEnd - 1), preambleEnd)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^\[relay/i.test(l) && !/^_?reply with/i.test(l));
+  const preamble = pLines.join(" ").trim();
+
+  return { preamble, questions };
+}
+
+function MCQOptions({
+  questions,
+  preamble,
+  onSubmit,
+  disabled,
+}: {
+  questions: ParsedMCQ[];
+  preamble: string;
+  onSubmit: (answers: string) => void;
+  disabled: boolean;
+}) {
+  const [selections, setSelections] = React.useState<Record<number, string>>({});
+  const [otherTexts, setOtherTexts] = React.useState<Record<number, string>>({});
+  const [submitted, setSubmitted] = React.useState(disabled);
+
+  const allAnswered = Object.keys(selections).length === questions.length;
+
+  function handleSelect(qi: number, letter: string) {
+    if (submitted) return;
+    setSelections((prev) => ({ ...prev, [qi]: letter }));
+  }
+
+  function handleSubmit() {
+    if (!allAnswered || submitted) return;
+    setSubmitted(true);
+    const parts = questions.map((q, i) => {
+      const letter = selections[i];
+      const opt = q.options.find((o) => o.letter === letter);
+      const isOther = opt && opt.text.toLowerCase().startsWith("other");
+      if (isOther && otherTexts[i]) return `${i + 1}. ${otherTexts[i]}`;
+      return questions.length > 1 ? `${i + 1}. ${letter}` : letter;
+    });
+    onSubmit(parts.join(", "));
+  }
+
+  return (
+    <div className="space-y-4">
+      {preamble && <p className="text-sm text-muted-foreground mb-2">{preamble}</p>}
+      {questions.map((q, qi) => {
+        const selectedOpt = q.options.find((o) => o.letter === selections[qi]);
+        const showOtherInput = selectedOpt && selectedOpt.text.toLowerCase().startsWith("other");
+        return (
+          <div key={qi} className="space-y-2">
+            <p className="text-sm font-medium">
+              {questions.length > 1 ? `${qi + 1}. ` : ""}
+              {q.question}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {q.options.map((opt) => (
+                <button
+                  key={opt.letter}
+                  type="button"
+                  disabled={submitted}
+                  onClick={() => handleSelect(qi, opt.letter)}
+                  className={[
+                    "px-3 py-1.5 rounded-lg text-xs border transition-all",
+                    submitted ? "opacity-60 cursor-default" : "cursor-pointer hover:border-indigo-400/50",
+                    selections[qi] === opt.letter
+                      ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
+                      : "border-white/10 text-white/70",
+                  ].join(" ")}
+                >
+                  <span className="font-semibold mr-1">{opt.letter})</span>
+                  {opt.text}
+                </button>
+              ))}
+            </div>
+            {showOtherInput && !submitted && (
+              <input
+                type="text"
+                placeholder="Type your answer..."
+                value={otherTexts[qi] ?? ""}
+                onChange={(e) => setOtherTexts((prev) => ({ ...prev, [qi]: e.target.value }))}
+                className="mt-1 w-full rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:border-indigo-500 focus:outline-none"
+              />
+            )}
+          </div>
+        );
+      })}
+      {allAnswered && !submitted && (
+        <button
+          type="button"
+          onClick={handleSubmit}
+          className="mt-1 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
+        >
+          Continue
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ActivityLog({ items }: { items: ActivityItem[] }) {
   const [expanded, setExpanded] = React.useState(false);
   if (items.length === 0) return null;
@@ -152,10 +317,19 @@ function groupConversationsByDate(conversations: ConversationPublic[]) {
 const MessageBubble = React.memo(function MessageBubble({
   message,
   activities,
+  onSendMessage,
+  isLastAssistant,
 }: {
   message: MessagePublic;
   activities?: ActivityItem[];
+  onSendMessage?: (text: string) => void;
+  isLastAssistant?: boolean;
 }) {
+  const mcq = React.useMemo(
+    () => (message.role === "assistant" ? parseMCQQuestions(message.content) : null),
+    [message.role, message.content],
+  );
+
   return (
     <div
       className={[
@@ -175,11 +349,20 @@ const MessageBubble = React.memo(function MessageBubble({
           <ActivityLog items={activities} />
         )}
         {message.role === "assistant" ? (
-          <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-              {message.content}
-            </ReactMarkdown>
-          </div>
+          mcq ? (
+            <MCQOptions
+              questions={mcq.questions}
+              preamble={mcq.preamble}
+              onSubmit={(answers) => onSendMessage?.(answers)}
+              disabled={!isLastAssistant}
+            />
+          ) : (
+            <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+                {message.content}
+              </ReactMarkdown>
+            </div>
+          )
         ) : (
           <div className="whitespace-pre-wrap">{message.content}</div>
         )}
@@ -403,12 +586,12 @@ function ChatInner(): React.JSX.Element {
     }
   }
 
-  async function onSend() {
+  async function onSend(overrideText?: string) {
     if (!selectedConversationId) return;
-    const content = draft.trim();
+    const content = (overrideText ?? draft).trim();
     if (!content) return;
 
-    const sentMentions = mentions;
+    const sentMentions = overrideText ? [] : mentions;
     setDraft("");
     setMentions([]);
     setMentionQuery(null);
@@ -716,13 +899,21 @@ function ChatInner(): React.JSX.Element {
         {/* Messages (always visible; wizard appends inline when active) */}
         <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-            {messages.map((m) => (
-              <MessageBubble
-                key={m.id}
-                message={m}
-                activities={activitiesMap[m.id]}
-              />
-            ))}
+            {messages.map((m, idx) => {
+              // Find if this is the last assistant message (MCQ buttons only active on it)
+              const isLastAssistant =
+                m.role === "assistant" &&
+                !messages.slice(idx + 1).some((n) => n.role === "assistant");
+              return (
+                <MessageBubble
+                  key={m.id}
+                  message={m}
+                  activities={activitiesMap[m.id]}
+                  onSendMessage={(text) => void onSend(text)}
+                  isLastAssistant={isLastAssistant}
+                />
+              );
+            })}
             {/* Streaming message — rendered separately so only this updates during streaming */}
             {runningConversationId === selectedConversationId && runningConversationId !== null && (
               <StreamingMessage content={streamContent} activities={streamActivities} />

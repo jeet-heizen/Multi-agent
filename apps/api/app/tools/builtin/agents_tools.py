@@ -214,7 +214,8 @@ class AgentsCreateTool:
             for t in registry.list_tools()
         ]
 
-        # If caller provided a systemPrompt, respect it; otherwise auto-generate
+        # If caller provided a systemPrompt, respect it; otherwise use a curated prompt
+        # for known specialist agents, or auto-generate for everything else.
         system_prompt = p.systemPrompt
         enabled_tools: list[str] | None = None
 
