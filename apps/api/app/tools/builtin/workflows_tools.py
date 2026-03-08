@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
-from app.services.workflow_service import WorkflowError, create_workflow, update_workflow
+from app.services.workflow_service import WorkflowError, ai_edit_workflow, create_workflow, update_workflow
 from app.tools.types import ToolContext
 from app.db.client import prisma
 
@@ -158,4 +158,75 @@ class WorkflowUpdateTool:
             "workflow_id": updated.id,
             "name": updated.name,
             "url": f"/workflows?id={updated.id}",
+        }
+
+
+class WorkflowBuildInput(BaseModel):
+    name: str = Field(min_length=1, max_length=200, description="Name for the workflow.")
+    description: str = Field(
+        min_length=10,
+        max_length=5000,
+        description=(
+            "Full natural-language description of what the workflow should do: "
+            "trigger type, steps, tools/services involved, conditions, outputs, etc. "
+            "The more detail, the better the generated nodes."
+        ),
+    )
+    trigger_type: str = Field(
+        default="manual",
+        pattern="^(manual|cron)$",
+        description="'manual' or 'cron'.",
+    )
+    cron_expression: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Cron expression if trigger_type is 'cron' (e.g. '0 9 * * 1').",
+    )
+
+
+@dataclass(frozen=True)
+class WorkflowBuildTool:
+    name: str = "workflow_build"
+    description: str = (
+        "Create a complete workflow from a natural-language description. "
+        "This tool creates the workflow AND uses AI to generate all the nodes and edges "
+        "based on the description — no manual graph building required. "
+        "Use this after you have gathered enough requirements from the user. "
+        "Returns a URL the user can open to see and run the workflow."
+    )
+    input_model: type[BaseModel] = WorkflowBuildInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        p = cast(WorkflowBuildInput, payload)
+        try:
+            wf = await create_workflow(
+                user_id=ctx.user_id,
+                name=p.name,
+                graph={"nodes": [], "edges": []},
+                trigger_type=p.trigger_type,
+                cron_expression=p.cron_expression,
+            )
+        except WorkflowError as exc:
+            return {"error": str(exc), "created": False}
+
+        try:
+            await ai_edit_workflow(
+                user_id=ctx.user_id,
+                workflow_id=wf.id,
+                instruction=p.description,
+            )
+        except Exception as exc:
+            return {
+                "created": True,
+                "workflow_id": wf.id,
+                "warning": f"Workflow created but AI generation failed: {exc}",
+                "url": f"/workflows?id={wf.id}",
+            }
+
+        return {
+            "created": True,
+            "workflow_id": wf.id,
+            "name": wf.name,
+            "url": f"/workflows?id={wf.id}",
+            "message": "Workflow created with AI-generated nodes. The user can open the URL to review and run it.",
         }

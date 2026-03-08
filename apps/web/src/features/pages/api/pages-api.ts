@@ -10,6 +10,16 @@ import type {
   PageUpdatePayload,
 } from "../types/pages-types";
 
+export type PageWizardQuestion = { text: string; options: string[] };
+
+export async function generatePageClarifications(description: string): Promise<PageWizardQuestion[]> {
+  const res = await apiFetch<{ questions: PageWizardQuestion[] }>("/pages/clarify", {
+    method: "POST",
+    body: { description },
+  });
+  return res.questions;
+}
+
 export async function listPages(): Promise<PagePublic[]> {
   return apiFetch<PagePublic[]>("/pages", { method: "GET" });
 }

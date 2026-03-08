@@ -3,10 +3,38 @@ from fastapi.responses import StreamingResponse
 from prisma.models import User
 
 from app.api.deps import get_current_user
+from pydantic import BaseModel
+
 from app.schemas.pages import PageCreateRequest, PageDetailPublic, PageEditRequest, PagePublic, PageUpdateRequest
-from app.services.page_service import PageError, delete_page, generate_page, get_page, list_pages, stream_page_edit, update_page_title
+from app.services.page_service import PageError, delete_page, generate_page, generate_page_clarifications, get_page, list_pages, stream_page_edit, update_page_title
 
 router = APIRouter()
+
+
+class PageClarifyRequest(BaseModel):
+    description: str
+
+
+class PageClarifyQuestion(BaseModel):
+    text: str
+    options: list[str]
+
+
+class PageClarifyResponse(BaseModel):
+    questions: list[PageClarifyQuestion]
+
+
+@router.post("/clarify", response_model=PageClarifyResponse)
+async def post_page_clarify(
+    payload: PageClarifyRequest,
+    current_user: User = Depends(get_current_user),
+) -> PageClarifyResponse:
+    """Generate AI-tailored clarifying MCQ questions for a page/dashboard description."""
+    questions = await generate_page_clarifications(
+        user_id=current_user.id,
+        description=payload.description,
+    )
+    return PageClarifyResponse(questions=[PageClarifyQuestion(**q) for q in questions])
 
 
 @router.get("", response_model=list[PagePublic])

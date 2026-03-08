@@ -19,6 +19,64 @@ class PageError(Exception):
     pass
 
 
+async def generate_page_clarifications(*, user_id: str, description: str) -> list[dict]:
+    """Use an LLM to generate targeted clarifying MCQ questions for a page/dashboard request."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    system_prompt = """You are a design assistant helping a user build an AI-generated HTML dashboard or page.
+Given the user's request, generate 2-3 targeted clarifying questions in multiple-choice format.
+Only ask about things genuinely unclear or with meaningful alternatives.
+
+Return ONLY valid JSON with no markdown fences:
+{"questions": [{"text": "question text", "options": ["Option A", "Option B", "Other"]}]}
+
+Rules:
+1. Generate 2-3 questions maximum.
+2. Each question must have 3-5 concrete, specific options relevant to the request.
+3. The last option of every question MUST always be "Other".
+4. Focus on: visual style/layout, data to display, color scheme, specific sections or charts needed."""
+
+    user_msg = f"User's page request: {description}"
+
+    model = build_chat_model(streaming=False)
+    response = await model.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_msg)])
+    raw = response.content if hasattr(response, "content") else str(response)
+
+    raw = raw.strip()
+    for fence in ("```json", "```"):
+        if raw.startswith(fence):
+            raw = raw[len(fence):]
+    if raw.endswith("```"):
+        raw = raw[:-3]
+    raw = raw.strip()
+
+    try:
+        parsed = json.loads(raw)
+        questions = parsed.get("questions", [])
+        result = []
+        for q in questions:
+            if isinstance(q, dict) and "text" in q and "options" in q and isinstance(q["options"], list):
+                opts = [o for o in q["options"] if o != "Other"]
+                opts.append("Other")
+                result.append({"text": q["text"], "options": opts})
+        return result if result else _page_fallback_questions()
+    except (json.JSONDecodeError, KeyError):
+        return _page_fallback_questions()
+
+
+def _page_fallback_questions() -> list[dict]:
+    return [
+        {
+            "text": "What style should the page have?",
+            "options": ["Dark / glassmorphism", "Light / clean minimal", "Colorful / vibrant", "Other"],
+        },
+        {
+            "text": "What should the page primarily display?",
+            "options": ["Charts & analytics", "Cards & lists", "Kanban board", "Table / data grid", "Other"],
+        },
+    ]
+
+
 def _strip_code_fences(text: str) -> str:
     """Remove ```html ... ``` or ``` ... ``` wrappers that models sometimes add."""
     text = text.strip()

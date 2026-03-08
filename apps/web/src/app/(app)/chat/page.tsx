@@ -23,33 +23,8 @@ import type { MentionItem } from "@/features/chat/api/chat-api";
 import type { ActivityItemRaw, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 import { listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
-import { listWorkflows, createWorkflow, aiEditWorkflow, generateWorkflowClarifications } from "@/features/workflows/api/workflow-api";
-import type { WorkflowPublic, WizardQuestion } from "@/features/workflows/api/workflow-api";
-
-// ─── Workflow creation wizard ─────────────────────────────────────────────────
-
-const LETTERS = ["A", "B", "C", "D", "E", "F"] as const;
-
-function buildWizardPrompt(
-  originalRequest: string,
-  questions: WizardQuestion[],
-  answers: Record<number, string>,
-  customTexts: Record<number, string>,
-): string {
-  const parts = [`Original request: ${originalRequest}.`];
-  questions.forEach((q, i) => {
-    const ans = customTexts[i] || answers[i];
-    if (ans && ans !== "Skip") parts.push(`${q.text}: ${ans}.`);
-  });
-  parts.push("Build a complete workflow with 2-3 meaningful intermediate nodes between start and end.");
-  return parts.join(" ");
-}
-
-function deriveWorkflowName(originalRequest: string): string {
-  const name = originalRequest.replace(/^(create|make|build|new|start|setup|set up)\s+(a\s+)?/i, "").trim();
-  const capitalized = name.charAt(0).toUpperCase() + name.slice(1);
-  return capitalized.length > 50 ? capitalized.slice(0, 47) + "…" : capitalized || "My Workflow";
-}
+import { listWorkflows } from "@/features/workflows/api/workflow-api";
+import type { WorkflowPublic } from "@/features/workflows/api/workflow-api";
 
 type ActivityItem =
   | { kind: "tool_start"; tool: string; ts: number }
@@ -264,19 +239,6 @@ function ChatInner(): React.JSX.Element {
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
 
-  // Workflow creation wizard state
-  const [wizardMode, setWizardMode] = React.useState(false);
-  const [wizardQuestions, setWizardQuestions] = React.useState<WizardQuestion[]>([]);
-  const [wizardDescription, setWizardDescription] = React.useState("");
-  const [wizardLoading, setWizardLoading] = React.useState(false); // while AI generates questions
-  const [wizardStep, setWizardStep] = React.useState(0);
-  const [wizardAnswers, setWizardAnswers] = React.useState<Record<number, string>>({});
-  const [wizardCustomText, setWizardCustomText] = React.useState<Record<number, string>>({});
-  const [wizardOtherOpen, setWizardOtherOpen] = React.useState(false);
-  const [wizardOtherDraft, setWizardOtherDraft] = React.useState("");
-  const [wizardGenerating, setWizardGenerating] = React.useState(false);
-  const [wizardError, setWizardError] = React.useState<string | null>(null);
-
   // Streaming state — kept in refs to avoid re-rendering all messages on every token
   const [streamContent, setStreamContent] = React.useState("");
   const [streamActivities, setStreamActivities] = React.useState<ActivityItem[]>([]);
@@ -364,11 +326,6 @@ function ChatInner(): React.JSX.Element {
     scrollToBottom();
   }, [messages.length, scrollToBottom]);
 
-  // Scroll when wizard step advances so new question is always visible
-  React.useEffect(() => {
-    if (wizardMode) setTimeout(() => scrollToBottom(), 50);
-  }, [wizardStep, wizardMode, scrollToBottom]);
-
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
     Promise.all([listPages(), listWorkflows()]).then(([p, w]) => {
@@ -450,40 +407,6 @@ function ChatInner(): React.JSX.Element {
     if (!selectedConversationId) return;
     const content = draft.trim();
     if (!content) return;
-
-    // Detect workflow creation intent — intercept before sending to AI
-    const isWorkflowIntent = /\b(create|make|build|new|start|setup|set up)\b.{0,30}\b(workflow|automation|automat\w+|flow|pipeline)\b/i.test(content)
-      || /\b(workflow|automation|flow|pipeline)\b.{0,30}\b(create|make|build|new|start|setup)\b/i.test(content);
-
-    if (isWorkflowIntent) {
-      setDraft("");
-      setMentions([]);
-      setMentionQuery(null);
-      // Show the user's message as a chat bubble
-      const tempUser: MessagePublic = {
-        id: `temp-user-${Date.now()}`,
-        role: "user",
-        content,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, tempUser]);
-      // Ask AI to generate clarifying questions
-      setWizardLoading(true);
-      setTimeout(() => scrollToBottom(), 50);
-      try {
-        const questions = await generateWorkflowClarifications(content);
-        openWizard(questions, content);
-      } catch {
-        // Fallback: show a simple error in chat
-        setMessages((prev) => [
-          ...prev,
-          { id: `wizard-err-${Date.now()}`, role: "assistant" as const, content: "Sorry, I couldn't generate questions. Please try again.", createdAt: new Date().toISOString() },
-        ]);
-      } finally {
-        setWizardLoading(false);
-      }
-      return;
-    }
 
     const sentMentions = mentions;
     setDraft("");
@@ -623,65 +546,6 @@ function ChatInner(): React.JSX.Element {
       }
     } catch {
       // silently ignore
-    }
-  }
-
-  function openWizard(questions: WizardQuestion[], description: string) {
-    setWizardQuestions(questions);
-    setWizardDescription(description);
-    setWizardMode(true);
-    setWizardStep(0);
-    setWizardAnswers({});
-    setWizardCustomText({});
-    setWizardOtherOpen(false);
-    setWizardOtherDraft("");
-    setWizardError(null);
-    setTimeout(() => scrollToBottom(), 50);
-  }
-
-  function wizardSelectOption(questionIdx: number, option: string) {
-    const isOther = option === "Other";
-    const isSkip = option === "Skip";
-    if (isOther) {
-      setWizardOtherOpen(true);
-      setWizardOtherDraft("");
-      return;
-    }
-    setWizardAnswers((prev) => ({ ...prev, [questionIdx]: option }));
-    if (isSkip) {
-      setWizardCustomText((prev) => ({ ...prev, [questionIdx]: "" }));
-    }
-    setWizardOtherOpen(false);
-    setWizardStep(questionIdx + 1);
-  }
-
-  function wizardConfirmOther(questionIdx: number) {
-    const text = wizardOtherDraft.trim();
-    setWizardAnswers((prev) => ({ ...prev, [questionIdx]: "Other" }));
-    setWizardCustomText((prev) => ({ ...prev, [questionIdx]: text }));
-    setWizardOtherOpen(false);
-    setWizardOtherDraft("");
-    setWizardStep(questionIdx + 1);
-  }
-
-  async function handleWizardSubmit() {
-    setWizardGenerating(true);
-    setWizardError(null);
-    try {
-      // Check any answer mentions schedule/cron for trigger type
-      const allAnswers = Object.values(wizardCustomText).concat(Object.values(wizardAnswers)).join(" ").toLowerCase();
-      const isCron = allAnswers.includes("schedule") || allAnswers.includes("cron") || allAnswers.includes("weekly") || allAnswers.includes("daily");
-      const wf = await createWorkflow({
-        name: deriveWorkflowName(wizardDescription),
-        graph: { nodes: [], edges: [] },
-        triggerType: isCron ? "cron" : "manual",
-      });
-      const instruction = buildWizardPrompt(wizardDescription, wizardQuestions, wizardAnswers, wizardCustomText);
-      await aiEditWorkflow(wf.id, instruction);
-      router.push(`/workflows?id=${wf.id}&trial=true`);
-    } catch (e) {
-      setWizardError(e instanceof Error ? e.message : "Failed to create workflow");
-      setWizardGenerating(false);
     }
   }
 
@@ -865,120 +729,6 @@ function ChatInner(): React.JSX.Element {
             )}
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-            {/* ── AI generating questions bubble ── */}
-            {wizardLoading && (
-              <div className="flex items-center gap-3 max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-                <div className="size-3.5 animate-spin rounded-full border-2 border-primary border-t-transparent shrink-0" />
-                Let me ask you a few quick questions…
-              </div>
-            )}
-
-            {/* ── Inline workflow wizard (appears after AI generates questions) ── */}
-            {wizardMode && (
-              <div className="flex flex-col gap-4">
-                {/* Answered questions */}
-                {Array.from({ length: wizardStep }, (_, i) => {
-                  const q = wizardQuestions[i];
-                  if (!q) return null;
-                  const displayAnswer = wizardCustomText[i] || wizardAnswers[i] || "";
-                  return (
-                    <React.Fragment key={i}>
-                      <div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3 text-sm">
-                        {q.text}
-                      </div>
-                      {displayAnswer && (
-                        <div className="self-end max-w-[85%] rounded-2xl rounded-tr-sm bg-primary px-4 py-2 text-sm text-primary-foreground">
-                          {displayAnswer}
-                        </div>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-
-                {/* Active question */}
-                {!wizardGenerating && wizardStep < wizardQuestions.length && wizardQuestions[wizardStep] && (
-                  <div className="flex flex-col gap-3">
-                    <div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3 text-sm">
-                      {wizardQuestions[wizardStep].text}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {wizardQuestions[wizardStep].options.map((opt, oi) => {
-                        const isOtherOpt = opt === "Other";
-                        return (
-                          <div key={opt}>
-                            <button
-                              className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-4 py-2.5 text-sm hover:bg-accent hover:border-primary/40 transition-colors text-left w-full max-w-sm"
-                              onClick={() => wizardSelectOption(wizardStep, opt)}
-                            >
-                              <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-[10px] font-semibold text-muted-foreground">
-                                {LETTERS[oi] ?? oi + 1}
-                              </span>
-                              {opt}
-                            </button>
-                            {isOtherOpt && wizardOtherOpen && (
-                              <div className="mt-2 flex flex-col gap-2 max-w-sm">
-                                <textarea
-                                  autoFocus
-                                  value={wizardOtherDraft}
-                                  onChange={(e) => setWizardOtherDraft(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" && !e.shiftKey) {
-                                      e.preventDefault();
-                                      wizardConfirmOther(wizardStep);
-                                    }
-                                  }}
-                                  placeholder="Describe what you need…"
-                                  rows={2}
-                                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                />
-                                <Button size="sm" className="self-start" onClick={() => wizardConfirmOther(wizardStep)}>
-                                  Continue
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* All answered — Create + Cancel */}
-                {!wizardGenerating && wizardStep >= wizardQuestions.length && (
-                  <div className="flex flex-col gap-2">
-                    {wizardError && <p className="text-sm text-destructive">{wizardError}</p>}
-                    <div className="flex items-center gap-2">
-                      <Button className="gap-2" onClick={() => void handleWizardSubmit()}>
-                        <GitBranch className="size-4" />
-                        Create Workflow
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setWizardMode(false)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Building spinner */}
-                {wizardGenerating && (
-                  <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                    <div className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                    Building your workflow…
-                  </div>
-                )}
-
-                {/* Cancel while answering */}
-                {!wizardGenerating && wizardStep < wizardQuestions.length && (
-                  <button
-                    className="self-start text-xs text-muted-foreground hover:text-foreground underline"
-                    onClick={() => setWizardMode(false)}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            )}
-
             <div ref={messagesEndRef} />
           </div>
         </div>
@@ -1032,8 +782,8 @@ function ChatInner(): React.JSX.Element {
                   value={draft}
                   onChange={handleChatInput}
                   onKeyDown={handleKeyDown}
-                  placeholder={wizardLoading ? "Generating questions…" : wizardMode ? "Answer the questions above to create your workflow…" : `Send a message to ${selectedAgent?.name ?? "agent"}… (say "create a workflow" to build one, or @ to mention a page/workflow)`}
-                  disabled={runningConversationId === selectedConversationId || !selectedConversationId || wizardMode || wizardLoading}
+                  placeholder={`Send a message to ${selectedAgent?.name ?? "agent"}… (@ to mention a page or workflow)`}
+                  disabled={runningConversationId === selectedConversationId || !selectedConversationId}
                   rows={1}
                   className="flex w-full rounded-xl border border-input bg-card px-3 py-3 pr-20 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 resize-none min-h-[48px] max-h-40 overflow-y-auto"
                   style={{ height: "48px", lineHeight: "1.5" }}
@@ -1051,7 +801,7 @@ function ChatInner(): React.JSX.Element {
                     size="icon"
                     className="size-8 rounded-lg"
                     onClick={() => void onSend()}
-                    disabled={runningConversationId === selectedConversationId || !draft.trim() || wizardMode || wizardLoading}
+                    disabled={runningConversationId === selectedConversationId || !draft.trim()}
                   >
                     <Send className="size-4" />
                   </Button>
