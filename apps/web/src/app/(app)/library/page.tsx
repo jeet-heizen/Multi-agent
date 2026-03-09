@@ -4,32 +4,56 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
-  Plus,
   Bot,
   GitBranch,
   Wrench,
   Sparkles,
-  Globe,
-  Lock,
+  Star,
+  Download,
+  Users,
+  ChevronRight,
+  TrendingUp,
 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { createConversation } from "@/features/chat/api/chat-api";
-import { addTemplateToWorkspace, addWorkflowTemplateToWorkspace, listAgentLibrary, listWorkflowLibrary, publishTemplate } from "@/features/library/api/library-api";
-import type { AgentTemplatePublic, WorkflowTemplatePublic } from "@/features/library/types/library-types";
+import {
+  listAgentLibrary,
+  listWorkflowLibrary,
+} from "@/features/library/api/library-api";
+import type {
+  AgentTemplatePublic,
+  WorkflowTemplatePublic,
+} from "@/features/library/types/library-types";
 
-const categoryColors: Record<string, string> = {
-  public: "bg-emerald-500/15 text-emerald-500",
-  private: "bg-orange-500/15 text-orange-400",
-};
+// ── Hardcoded store metadata ─────────────────────────────────────────
+
+const PUBLISHER = "Pags";
+
+function getUserCount(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash << 5) - hash + id.charCodeAt(i);
+    hash |= 0;
+  }
+  return 100 + Math.abs(hash % 9900);
+}
+
+function getRating(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash << 3) + hash + id.charCodeAt(i);
+    hash |= 0;
+  }
+  return 3.5 + (Math.abs(hash % 15) / 10);
+}
+
+function formatCount(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
 const workflowCategoryColors: Record<string, string> = {
   Automation: "bg-blue-500/15 text-blue-400",
@@ -46,319 +70,306 @@ const workflowCategoryColors: Record<string, string> = {
   Productivity: "bg-teal-500/15 text-teal-400",
 };
 
+// ── Featured banner ──────────────────────────────────────────────────
+
+function FeaturedBanner({
+  item,
+  type,
+  onClick,
+}: {
+  item: AgentTemplatePublic | WorkflowTemplatePublic;
+  type: "agent" | "workflow";
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full rounded-xl border border-primary/20 bg-linear-to-r from-primary/10 via-primary/5 to-transparent p-5 text-left transition-colors hover:border-primary/40"
+    >
+      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+        <TrendingUp className="size-3" />
+        Featured {type}
+      </div>
+      <h3 className="mt-2 text-lg font-bold">{item.name}</h3>
+      <p className="mt-1 text-sm text-muted-foreground line-clamp-2">
+        {item.description}
+      </p>
+      <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">{PUBLISHER}</span>
+        <span className="flex items-center gap-1">
+          <Users className="size-3" />
+          {formatCount(getUserCount(item.id))} users
+        </span>
+        <span className="flex items-center gap-1">
+          <Star className="size-3 text-yellow-500" />
+          {getRating(item.id).toFixed(1)}
+        </span>
+      </div>
+    </button>
+  );
+}
+
+// ── Card components ──────────────────────────────────────────────────
+
+function AgentCard({
+  template,
+  onClick,
+}: {
+  template: AgentTemplatePublic;
+  onClick: () => void;
+}) {
+  const users = getUserCount(template.id);
+  const rating = getRating(template.id);
+
+  return (
+    <button
+      onClick={onClick}
+      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all hover:border-primary/30 hover:bg-accent/20"
+    >
+      <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+        <Bot className="size-6" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-semibold truncate">{template.name}</h3>
+        <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
+          {template.description}
+        </p>
+        <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground/70">{PUBLISHER}</span>
+          <span className="flex items-center gap-1">
+            <Star className="size-3 text-yellow-500 fill-yellow-500" />
+            {rating.toFixed(1)}
+          </span>
+          <span className="flex items-center gap-1">
+            <Download className="size-3" />
+            {formatCount(users)}
+          </span>
+          <span className="flex items-center gap-0.5">
+            <Wrench className="size-3" />
+            {template.defaultEnabledToolNames.length}
+          </span>
+          <span className="flex items-center gap-0.5">
+            <Sparkles className="size-3" />
+            {template.defaultEnabledSkillNames.length}
+          </span>
+        </div>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity mt-1" />
+    </button>
+  );
+}
+
+function WorkflowCard({
+  template,
+  onClick,
+}: {
+  template: WorkflowTemplatePublic;
+  onClick: () => void;
+}) {
+  const users = getUserCount(template.id);
+  const rating = getRating(template.id);
+  const catColor =
+    workflowCategoryColors[template.category] ?? "bg-muted text-muted-foreground";
+
+  return (
+    <button
+      onClick={onClick}
+      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all hover:border-primary/30 hover:bg-accent/20"
+    >
+      <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-chart-4/15 text-chart-4">
+        <GitBranch className="size-6" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-semibold truncate">{template.name}</h3>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${catColor}`}
+          >
+            {template.category}
+          </span>
+        </div>
+        <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
+          {template.description}
+        </p>
+        <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground/70">{PUBLISHER}</span>
+          <span className="flex items-center gap-1">
+            <Star className="size-3 text-yellow-500 fill-yellow-500" />
+            {rating.toFixed(1)}
+          </span>
+          <span className="flex items-center gap-1">
+            <Download className="size-3" />
+            {formatCount(users)}
+          </span>
+          <span>{template.graph.nodes.length} nodes</span>
+        </div>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity mt-1" />
+    </button>
+  );
+}
+
+// ── Page ─────────────────────────────────────────────────────────────
+
 export default function LibraryPage(): React.JSX.Element {
   const router = useRouter();
   const { state } = useAuth();
 
-  const [items, setItems] = React.useState<AgentTemplatePublic[]>([]);
+  const [agents, setAgents] = React.useState<AgentTemplatePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowTemplatePublic[]>([]);
   const [error, setError] = React.useState<string | null>(null);
-  const [isBusy, setIsBusy] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
-
-  // Publish dialog state
-  const [name, setName] = React.useState("");
-  const [description, setDescription] = React.useState("");
-  const [systemPrompt, setSystemPrompt] = React.useState("");
-
-  async function reload() {
-    const [templates, wf] = await Promise.all([
-      listAgentLibrary(),
-      listWorkflowLibrary().catch(() => [] as WorkflowTemplatePublic[]),
-    ]);
-    setItems(templates);
-    setWorkflows(wf);
-  }
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
-    reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to load"));
-  }, [router, state.status]);
+    Promise.all([
+      listAgentLibrary(),
+      listWorkflowLibrary().catch(() => [] as WorkflowTemplatePublic[]),
+    ])
+      .then(([a, w]) => {
+        setAgents(a);
+        setWorkflows(w);
+      })
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : "Failed to load"),
+      );
+  }, [state.status]);
 
   const filteredAgents = React.useMemo(() => {
-    if (!searchQuery) return items;
+    if (!searchQuery) return agents;
     const q = searchQuery.toLowerCase();
-    return items.filter(
-      (t) => t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q),
+    return agents.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q),
     );
-  }, [items, searchQuery]);
+  }, [agents, searchQuery]);
 
   const filteredWorkflows = React.useMemo(() => {
     if (!searchQuery) return workflows;
     const q = searchQuery.toLowerCase();
-    return workflows.filter((w) => w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q) || w.category.toLowerCase().includes(q));
+    return workflows.filter(
+      (w) =>
+        w.name.toLowerCase().includes(q) ||
+        w.description.toLowerCase().includes(q) ||
+        w.category.toLowerCase().includes(q),
+    );
   }, [workflows, searchQuery]);
 
-  async function onAddWorkflow(templateId: string) {
-    setIsBusy(true);
-    setError(null);
-    try {
-      const { workflowId } = await addWorkflowTemplateToWorkspace(templateId);
-      router.push(`/workflows?id=${workflowId}`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to add workflow");
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function onAdd(templateId: string) {
-    setIsBusy(true);
-    setError(null);
-    try {
-      const { agentId } = await addTemplateToWorkspace(templateId);
-      const convo = await createConversation({ agentId, title: null });
-      router.push(`/chat?agent=${agentId}&conversation=${convo.id}`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to add");
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function onPublish() {
-    const n = name.trim();
-    const d = description.trim();
-    if (!n || !d) return;
-    setIsBusy(true);
-    setError(null);
-    try {
-      await publishTemplate({
-        name: n,
-        description: d,
-        systemPrompt: systemPrompt.trim() ? systemPrompt : null,
-        defaultEnabledToolNames: [],
-        defaultEnabledSkillNames: [],
-        visibility: "public",
-      });
-      setName("");
-      setDescription("");
-      setSystemPrompt("");
-      await reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to publish");
-    } finally {
-      setIsBusy(false);
-    }
+  function openDetail(type: "agent" | "workflow", id: string) {
+    router.push(`/library/${id}?type=${type}`);
   }
 
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <header className="border-b border-border px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">Library</p>
-            <h1 className="mt-1 text-2xl font-bold">Template Library</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Browse agent templates and workflow blueprints. Add them to your workspace with one click.
-            </p>
-          </div>
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button className="gap-2" disabled={isBusy}>
-                <Plus className="size-4" />
-                Publish Template
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Publish Agent Template</DialogTitle>
-              </DialogHeader>
-              <div className="grid gap-3">
-                <div className="grid gap-2">
-                  <Label htmlFor="tpl-name">Name</Label>
-                  <Input id="tpl-name" placeholder="e.g. Customer Support Bot" value={name} onChange={(e) => setName(e.target.value)} />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="tpl-desc">Description</Label>
-                  <Input id="tpl-desc" placeholder="What does this agent do?" value={description} onChange={(e) => setDescription(e.target.value)} />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="tpl-prompt">System Prompt (optional)</Label>
-                  <Textarea
-                    id="tpl-prompt"
-                    placeholder="You are a helpful assistant that..."
-                    value={systemPrompt}
-                    onChange={(e) => setSystemPrompt(e.target.value)}
-                    rows={5}
-                  />
-                </div>
-                <Button onClick={() => void onPublish()} disabled={isBusy || !name.trim() || !description.trim()}>
-                  Publish
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+      <div className="border-b border-border px-6 py-4">
+        <h1 className="text-xl font-semibold">Library</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Discover agents and workflows published by {PUBLISHER}. Add them to
+          your workspace with one click.
+        </p>
+        <div className="mt-4 relative max-w-md">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Search the library..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-9 pl-9"
+          />
         </div>
-
-        {/* Search bar */}
-        <div className="mt-4 flex items-center gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Search templates and workflows..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9"
-            />
-          </div>
-          <span className="text-sm text-muted-foreground">
-            {items.length} agents &middot; {workflows.length} workflows
-          </span>
-        </div>
-      </header>
-
-      {/* Tabs */}
-      <div className="flex-1 overflow-hidden">
-        <Tabs defaultValue="agents" className="flex h-full flex-col">
-          <div className="border-b border-border px-6">
-            <TabsList className="h-auto bg-transparent p-0">
-              <TabsTrigger
-                value="agents"
-                className="rounded-none border-b-2 border-transparent px-4 py-3 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-              >
-                <Bot className="mr-2 size-4" />
-                Agent Templates ({filteredAgents.length})
-              </TabsTrigger>
-              <TabsTrigger
-                value="workflows"
-                className="rounded-none border-b-2 border-transparent px-4 py-3 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-              >
-                <GitBranch className="mr-2 size-4" />
-                Workflow Templates ({filteredWorkflows.length})
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          {/* Agent Templates Tab */}
-          <TabsContent value="agents" className="mt-0 flex-1 overflow-hidden">
-            <ScrollArea className="h-full">
-              <div className="grid grid-cols-1 gap-4 p-6 md:grid-cols-2 lg:grid-cols-3">
-                {filteredAgents.map((template) => (
-                  <Card
-                    key={template.id}
-                    className="group flex flex-col transition-colors hover:border-primary/40"
-                  >
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between">
-                        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                          <Bot className="size-5" />
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase ${
-                            categoryColors[template.visibility] ?? categoryColors.public
-                          }`}
-                        >
-                          {template.visibility === "public" ? (
-                            <span className="flex items-center gap-1"><Globe className="size-3" /> Public</span>
-                          ) : (
-                            <span className="flex items-center gap-1"><Lock className="size-3" /> Private</span>
-                          )}
-                        </span>
-                      </div>
-                      <CardTitle className="mt-3 text-base">{template.name}</CardTitle>
-                      <CardDescription className="line-clamp-2 text-sm">
-                        {template.description}
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="mt-auto pt-0">
-                      <div className="mb-3 flex items-center gap-3">
-                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <Wrench className="size-3" />
-                          {template.defaultEnabledToolNames.length} tools
-                        </span>
-                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <Sparkles className="size-3" />
-                          {template.defaultEnabledSkillNames.length} skills
-                        </span>
-                      </div>
-                      <Button
-                        size="sm"
-                        className="w-full gap-2"
-                        disabled={isBusy}
-                        onClick={() => void onAdd(template.id)}
-                      >
-                        <Plus className="size-4" />
-                        Add to Workspace
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ))}
-
-                {filteredAgents.length === 0 && (
-                  <div className="col-span-full py-12 text-center text-sm text-muted-foreground">
-                    {searchQuery ? "No agent templates match your search." : "No agent templates available yet."}
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
-          </TabsContent>
-
-          {/* Workflow Templates Tab */}
-          <TabsContent value="workflows" className="mt-0 flex-1 overflow-hidden">
-            <ScrollArea className="h-full">
-              <div className="grid grid-cols-1 gap-4 p-6 md:grid-cols-2 lg:grid-cols-3">
-                {filteredWorkflows.map((wt) => (
-                  <Card
-                    key={wt.id}
-                    className="group flex flex-col transition-colors hover:border-primary/40"
-                  >
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between">
-                        <div className="flex size-10 items-center justify-center rounded-lg bg-chart-4/15 text-chart-4">
-                          <GitBranch className="size-5" />
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase ${
-                            workflowCategoryColors[wt.category] ?? "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {wt.category}
-                        </span>
-                      </div>
-                      <CardTitle className="mt-3 text-base">{wt.name}</CardTitle>
-                      <CardDescription className="line-clamp-2 text-sm">
-                        {wt.description}
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="mt-auto pt-0">
-                      <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground">
-                        <span>{wt.graph.nodes.length} nodes</span>
-                        <span>&middot;</span>
-                        <span>{wt.graph.edges.length} edges</span>
-                      </div>
-                      <Button
-                        size="sm"
-                        className="w-full gap-2"
-                        disabled={isBusy}
-                        onClick={() => void onAddWorkflow(wt.id)}
-                      >
-                        <Plus className="size-4" />
-                        Add to Workspace
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ))}
-
-                {filteredWorkflows.length === 0 && (
-                  <div className="col-span-full py-12 text-center text-sm text-muted-foreground">
-                    {searchQuery
-                      ? "No workflow templates match your search."
-                      : "No workflow templates available yet."}
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
-          </TabsContent>
-        </Tabs>
       </div>
 
-      {error ? (
-        <div className="border-t border-border px-6 py-3">
+      {error && (
+        <div className="px-6 pt-4">
           <p className="text-sm text-destructive">{error}</p>
         </div>
-      ) : null}
+      )}
+
+      <Tabs defaultValue="agents" className="flex flex-1 flex-col min-h-0">
+        <div className="border-b border-border px-6">
+          <TabsList className="h-11">
+            <TabsTrigger value="agents" className="gap-2">
+              <Bot className="size-4" />
+              Agents
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {agents.length}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="workflows" className="gap-2">
+              <GitBranch className="size-4" />
+              Workflows
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {workflows.length}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* ═══ Agents Tab ═══ */}
+        <TabsContent value="agents" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="mx-auto max-w-3xl p-6 space-y-4">
+              {!searchQuery && filteredAgents.length > 0 && (
+                <FeaturedBanner
+                  item={filteredAgents[0]}
+                  type="agent"
+                  onClick={() => openDetail("agent", filteredAgents[0].id)}
+                />
+              )}
+              <div className="space-y-2">
+                {filteredAgents.map((t) => (
+                  <AgentCard
+                    key={t.id}
+                    template={t}
+                    onClick={() => openDetail("agent", t.id)}
+                  />
+                ))}
+              </div>
+              {filteredAgents.length === 0 && (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  {searchQuery
+                    ? "No agents match your search."
+                    : "No agent templates available yet."}
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </TabsContent>
+
+        {/* ═══ Workflows Tab ═══ */}
+        <TabsContent value="workflows" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="mx-auto max-w-3xl p-6 space-y-4">
+              {!searchQuery && filteredWorkflows.length > 0 && (
+                <FeaturedBanner
+                  item={filteredWorkflows[0]}
+                  type="workflow"
+                  onClick={() =>
+                    openDetail("workflow", filteredWorkflows[0].id)
+                  }
+                />
+              )}
+              <div className="space-y-2">
+                {filteredWorkflows.map((w) => (
+                  <WorkflowCard
+                    key={w.id}
+                    template={w}
+                    onClick={() => openDetail("workflow", w.id)}
+                  />
+                ))}
+              </div>
+              {filteredWorkflows.length === 0 && (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  {searchQuery
+                    ? "No workflows match your search."
+                    : "No workflow templates available yet."}
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   Bot,
-  Code,
+  MessageSquare,
+  Pencil,
   Search,
-  Wrench,
   Sparkles,
   Trash2,
-  Users,
+  Wrench,
+  Zap,
   Save,
+  ExternalLink,
+  Calendar,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -20,6 +23,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import {
   listAgents,
@@ -32,6 +42,7 @@ import { listBuiltinTools } from "@/features/agents/api/tools-api";
 import type { AgentPublic } from "@/features/agents/types/agents-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import { listUserTools } from "@/features/user-tools/api/user-tools-api";
+import type { UserToolPublic } from "@/features/user-tools/types/user-tool-types";
 import { listSkills } from "@/features/skills/api/skills-api";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 
@@ -47,7 +58,7 @@ function AgentAvatar({ agent }: { agent: AgentPublic }) {
   const color = kindColors[agent.kind] ?? "bg-muted text-muted-foreground";
   return (
     <div
-      className={`flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${color}`}
+      className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${color}`}
     >
       {initial}
     </div>
@@ -74,31 +85,31 @@ function StatusBadge({ agent }: { agent: AgentPublic }) {
 
 export default function TeamPage(): React.JSX.Element {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { state } = useAuth();
 
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
-  const [tools, setTools] = React.useState<BuiltinTool[]>([]);
-  const [customTools, setCustomTools] = React.useState<
-    { name: string; description: string }[]
-  >([]);
+  const [builtinTools, setBuiltinTools] = React.useState<BuiltinTool[]>([]);
+  const [customTools, setCustomTools] = React.useState<UserToolPublic[]>([]);
   const [skills, setSkills] = React.useState<SkillPublic[]>([]);
   const [providers, setProviders] = React.useState<ProviderModelsMap>({});
-  const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(
-    null,
-  );
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
+
+  // Edit sheet state
+  const [editAgent, setEditAgent] = React.useState<AgentPublic | null>(null);
+  const [sheetOpen, setSheetOpen] = React.useState(false);
   const [modelSaving, setModelSaving] = React.useState(false);
   const [modelError, setModelError] = React.useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = React.useState("");
   const [promptDraft, setPromptDraft] = React.useState("");
   const [promptSaving, setPromptSaving] = React.useState(false);
   const [promptDirty, setPromptDirty] = React.useState(false);
 
+  const [searchQuery, setSearchQuery] = React.useState("");
+
+  // Keep editAgent in sync with agents array
   const selected = React.useMemo(
-    () => agents.find((a) => a.id === selectedAgentId) ?? null,
-    [agents, selectedAgentId],
+    () => (editAgent ? agents.find((a) => a.id === editAgent.id) ?? null : null),
+    [agents, editAgent],
   );
 
   const filteredAgents = React.useMemo(() => {
@@ -120,20 +131,10 @@ export default function TeamPage(): React.JSX.Element {
         listProviders(),
       ]);
       setAgents(a);
-      setTools(t);
-      setCustomTools(
-        u.map((x) => ({ name: x.name, description: x.description })),
-      );
+      setBuiltinTools(t);
+      setCustomTools(u);
       setSkills(s);
       setProviders(p);
-
-      // Select agent from URL query param
-      const idParam = new URLSearchParams(window.location.search).get("id");
-      if (idParam && a.some((ag) => ag.id === idParam)) {
-        setSelectedAgentId(idParam);
-      } else if (a.length > 0) {
-        setSelectedAgentId(a[0].id);
-      }
     }
 
     load().catch((e) =>
@@ -141,23 +142,41 @@ export default function TeamPage(): React.JSX.Element {
     );
   }, [state.status]);
 
-  // ── Handlers ────────────────────────────────────────────────────────
-
-  function selectAgent(id: string) {
-    setSelectedAgentId(id);
-    setError(null);
-    setModelError(null);
-    const agent = agents.find((a) => a.id === id);
-    setPromptDraft(agent?.systemPrompt ?? "");
-    setPromptDirty(false);
-  }
-
-  // Sync prompt draft when selected agent data changes (e.g. after save)
+  // Sync prompt draft when selected agent data changes
   React.useEffect(() => {
     if (!promptDirty && selected) {
       setPromptDraft(selected.systemPrompt ?? "");
     }
   }, [selected?.id, selected?.systemPrompt]);
+
+  // ── Handlers ────────────────────────────────────────────────────────
+
+  function openEditSheet(agent: AgentPublic) {
+    setEditAgent(agent);
+    setPromptDraft(agent.systemPrompt ?? "");
+    setPromptDirty(false);
+    setModelError(null);
+    setError(null);
+    setSheetOpen(true);
+  }
+
+  function handleChat(agent: AgentPublic) {
+    window.open(`/chat?agent=${agent.id}`, "_blank");
+  }
+
+  async function handleDeleteAgent(agentId: string) {
+    if (!confirm("Delete this agent? This cannot be undone.")) return;
+    try {
+      await deleteAgent(agentId);
+      setAgents((prev) => prev.filter((a) => a.id !== agentId));
+      if (editAgent?.id === agentId) {
+        setSheetOpen(false);
+        setEditAgent(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete");
+    }
+  }
 
   async function handleSavePrompt() {
     if (!selected || promptSaving) return;
@@ -183,12 +202,8 @@ export default function TeamPage(): React.JSX.Element {
     setIsBusy(true);
     setError(null);
     try {
-      const updated = await updateAgent(selected.id, {
-        enabledToolNames: next,
-      });
-      setAgents((prev) =>
-        prev.map((a) => (a.id === updated.id ? updated : a)),
-      );
+      const updated = await updateAgent(selected.id, { enabledToolNames: next });
+      setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update tools");
     } finally {
@@ -206,30 +221,12 @@ export default function TeamPage(): React.JSX.Element {
     setIsBusy(true);
     setError(null);
     try {
-      const updated = await updateAgent(selected.id, {
-        enabledSkillNames: next,
-      });
-      setAgents((prev) =>
-        prev.map((a) => (a.id === updated.id ? updated : a)),
-      );
+      const updated = await updateAgent(selected.id, { enabledSkillNames: next });
+      setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update skills");
     } finally {
       setIsBusy(false);
-    }
-  }
-
-  async function handleDeleteAgent(agentId: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!confirm("Delete this team member? This cannot be undone.")) return;
-    try {
-      await deleteAgent(agentId);
-      setAgents((prev) => prev.filter((a) => a.id !== agentId));
-      if (selectedAgentId === agentId) {
-        setSelectedAgentId(agents[0]?.id ?? null);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete");
     }
   }
 
@@ -241,9 +238,7 @@ export default function TeamPage(): React.JSX.Element {
       const payload =
         provider && model ? { provider, model } : { clearModel: true };
       const updated = await updateAgent(selected.id, payload);
-      setAgents((prev) =>
-        prev.map((a) => (a.id === updated.id ? updated : a)),
-      );
+      setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) {
       setModelError(e instanceof Error ? e.message : "Failed to save model");
     } finally {
@@ -254,131 +249,394 @@ export default function TeamPage(): React.JSX.Element {
   // ── Render ──────────────────────────────────────────────────────────
 
   return (
-    <div className="flex h-full">
-      {/* ═══════ Left Sidebar ═══════ */}
-      <div className="flex w-72 shrink-0 flex-col border-r border-border">
-        {/* Header */}
-        <div className="border-b border-border px-4 py-4">
-          <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold">Team</h1>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-              {agents.length}
-            </span>
-          </div>
-          <div className="relative mt-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Search team..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9"
-            />
-          </div>
-        </div>
-
-        {/* Agent list */}
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="flex flex-col gap-0.5 p-2">
-            {filteredAgents.map((agent) => {
-              const isSelected = agent.id === selectedAgentId;
-              return (
-                <div
-                  key={agent.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => selectAgent(agent.id)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") selectAgent(agent.id); }}
-                  className={[
-                    "group flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
-                    isSelected
-                      ? "bg-accent"
-                      : "hover:bg-accent/50",
-                  ].join(" ")}
-                >
-                  <AgentAvatar agent={agent} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold">
-                        {agent.name}
-                      </span>
-                      <StatusBadge agent={agent} />
-                    </div>
-                    {agent.description && (
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {agent.description}
-                      </p>
-                    )}
-                  </div>
-                  {/* Delete button for custom sub-agents */}
-                  {!agent.templateId && agent.kind === "sub" && (
-                    <button
-                      onClick={(e) => void handleDeleteAgent(agent.id, e)}
-                      className="mt-1 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
-                      title="Delete"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {filteredAgents.length === 0 && (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                No team members found.
-              </p>
-            )}
-          </div>
-        </ScrollArea>
+    <div className="flex h-full flex-col">
+      {/* Header */}
+      <div className="border-b border-border px-6 py-4">
+        <h1 className="text-xl font-semibold">Team</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Manage your agents, skills, and tools.
+        </p>
       </div>
 
-      {/* ═══════ Right Detail Panel ═══════ */}
-      <div className="flex flex-1 flex-col min-w-0">
-        {selected ? (
-          <>
-            {/* Agent header */}
-            <header className="flex items-center gap-4 border-b border-border px-6 py-4">
-              <AgentAvatar agent={selected} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-semibold">{selected.name}</h2>
-                  <StatusBadge agent={selected} />
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {selected.description ?? `${selected.kind} agent`}
-                </p>
-              </div>
-            </header>
+      {error && (
+        <div className="px-6 pt-4">
+          <p className="text-sm text-destructive">{error}</p>
+        </div>
+      )}
 
-            {/* Detail content */}
-            <ScrollArea className="flex-1 min-h-0">
-              <div className="mx-auto max-w-3xl p-6">
+      {/* Top-level tabs */}
+      <Tabs defaultValue="agents" className="flex flex-1 flex-col min-h-0">
+        <div className="border-b border-border px-6">
+          <TabsList className="h-11">
+            <TabsTrigger value="agents" className="gap-2">
+              <Bot className="size-4" />
+              Agents
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {agents.length}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="skills" className="gap-2">
+              <Sparkles className="size-4" />
+              Skills
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {skills.length}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="tools" className="gap-2">
+              <Wrench className="size-4" />
+              Tools
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {builtinTools.length + customTools.length}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* ═══ Agents Tab ═══ */}
+        <TabsContent value="agents" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="p-6">
+              {/* Search */}
+              <div className="relative mb-6 max-w-sm">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Search agents..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-9 pl-9"
+                />
+              </div>
+
+              {/* Agent cards grid */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredAgents.flatMap((agent) => {
+                  const card = (
+                    <div
+                      key={agent.id}
+                      className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                    >
+                      <div className="flex items-start gap-3">
+                        <AgentAvatar agent={agent} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold">
+                              {agent.name}
+                            </span>
+                            <StatusBadge agent={agent} />
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {agent.description ?? `${agent.kind} agent`}
+                          </p>
+                          <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
+                            <span>{agent.enabledToolNames.length} tools</span>
+                            <span>{agent.enabledSkillNames.length} skills</span>
+                            {agent.provider && agent.model && (
+                              <span className="truncate font-mono">{agent.model}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="mt-4 flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 flex-1"
+                          onClick={() => openEditSheet(agent)}
+                        >
+                          <Pencil className="size-3.5" />
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 flex-1"
+                          onClick={() => handleChat(agent)}
+                        >
+                          <MessageSquare className="size-3.5" />
+                          Chat
+                          <ExternalLink className="size-3" />
+                        </Button>
+                        {!agent.templateId && agent.kind === "sub" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => void handleDeleteAgent(agent.id)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+
+                  // Insert Calendar Agent card right after the main agent
+                  if (agent.kind === "main") {
+                    return [
+                      card,
+                      <div
+                        key="calendar-agent"
+                        className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20 cursor-pointer"
+                        onClick={() => router.push("/calendar")}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-orange-600 text-white text-sm font-bold">
+                            <Calendar className="size-5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-semibold">
+                                Calendar Agent
+                              </span>
+                              <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-500">
+                                active
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              Manage your calendar, availability, and event types.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-4">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 w-full"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              router.push("/calendar");
+                            }}
+                          >
+                            <Calendar className="size-3.5" />
+                            Open Calendar
+                            <ExternalLink className="size-3" />
+                          </Button>
+                        </div>
+                      </div>,
+                    ];
+                  }
+
+                  return [card];
+                })}
+
+                {filteredAgents.length === 0 && (
+                  <p className="col-span-full py-12 text-center text-sm text-muted-foreground">
+                    No agents found.
+                  </p>
+                )}
+              </div>
+            </div>
+          </ScrollArea>
+        </TabsContent>
+
+        {/* ═══ Skills Tab ═══ */}
+        <TabsContent value="skills" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="mx-auto max-w-3xl p-6 space-y-3">
+              {skills.map((s) => (
+                <div
+                  key={s.name}
+                  className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                      <Zap className="size-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">{s.name}</div>
+                      <div className="mt-0.5 text-sm text-muted-foreground">
+                        {s.description}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                        <span className="rounded-full bg-muted px-2 py-0.5">
+                          {s.location}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 ${
+                            s.eligible
+                              ? "bg-green-500/15 text-green-500"
+                              : "bg-destructive/15 text-destructive"
+                          }`}
+                        >
+                          {s.eligible ? "Eligible" : "Ineligible"}
+                        </span>
+                        {!s.eligible && s.ineligibilityReasons.length > 0 && (
+                          <span className="text-destructive/70">
+                            {s.ineligibilityReasons.join(", ")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                      s.enabled
+                        ? "bg-emerald-500/15 text-emerald-500"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {s.enabled ? "Enabled" : "Disabled"}
+                  </span>
+                </div>
+              ))}
+              {skills.length === 0 && (
+                <p className="py-12 text-center text-sm text-muted-foreground">
+                  No skills installed.
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground pt-2">
+                Manage skill installations in{" "}
+                <Link href="/skills" className="text-primary hover:underline">
+                  Skills page
+                </Link>
+                .
+              </p>
+            </div>
+          </ScrollArea>
+        </TabsContent>
+
+        {/* ═══ Tools Tab ═══ */}
+        <TabsContent value="tools" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="mx-auto max-w-3xl p-6">
+              {/* Builtin tools */}
+              {builtinTools.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="mb-3 text-sm font-semibold">
+                    Built-in Tools
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      {builtinTools.length}
+                    </span>
+                  </h3>
+                  <div className="space-y-2">
+                    {builtinTools.map((t) => (
+                      <div
+                        key={t.name}
+                        className="flex items-start gap-3 rounded-lg border border-border p-3"
+                      >
+                        <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
+                          <Wrench className="size-3.5 text-muted-foreground" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium">{t.name}</div>
+                          <div className="text-sm text-muted-foreground">
+                            {t.description}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Custom tools */}
+              <div>
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">
+                    Custom Tools
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      {customTools.length}
+                    </span>
+                  </h3>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href="/tools/builder">Tool Builder</Link>
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  {customTools.map((t) => (
+                    <div
+                      key={t.id}
+                      className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
+                    >
+                      <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
+                        <Wrench className="size-3.5 text-primary" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          {t.name}
+                          <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
+                            {t.implementationType}
+                          </span>
+                        </div>
+                        <div className="text-sm text-muted-foreground">
+                          {t.description}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {customTools.length === 0 && (
+                    <p className="py-8 text-center text-sm text-muted-foreground">
+                      No custom tools yet.{" "}
+                      <Link
+                        href="/tools/builder"
+                        className="text-primary hover:underline"
+                      >
+                        Create one
+                      </Link>
+                      .
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </ScrollArea>
+        </TabsContent>
+      </Tabs>
+
+      {/* ═══ Edit Agent Sheet (Side Panel) ═══ */}
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
+          {selected && (
+            <>
+              <SheetHeader>
+                <div className="flex items-center gap-3">
+                  <AgentAvatar agent={selected} />
+                  <div>
+                    <SheetTitle className="flex items-center gap-2">
+                      {selected.name}
+                      <StatusBadge agent={selected} />
+                    </SheetTitle>
+                    <SheetDescription>
+                      {selected.description ?? `${selected.kind} agent`}
+                    </SheetDescription>
+                  </div>
+                </div>
+              </SheetHeader>
+
+              <div className="px-4 pb-6">
                 <Tabs defaultValue="settings">
-                  <TabsList>
-                    <TabsTrigger value="settings">Settings</TabsTrigger>
-                    <TabsTrigger value="skills">Skills</TabsTrigger>
+                  <TabsList className="w-full">
+                    <TabsTrigger value="settings" className="flex-1">
+                      Settings
+                    </TabsTrigger>
+                    <TabsTrigger value="agent-tools" className="flex-1">
+                      Tools
+                    </TabsTrigger>
+                    <TabsTrigger value="agent-skills" className="flex-1">
+                      Skills
+                    </TabsTrigger>
                   </TabsList>
 
                   {/* ── Settings Tab ── */}
-                  <TabsContent value="settings" className="mt-4 space-y-6">
+                  <TabsContent value="settings" className="mt-4 space-y-5">
                     {/* Model Selection */}
                     <div className="rounded-lg border border-border p-4">
                       <div className="mb-3">
-                        <div className="text-sm font-semibold">
-                          Model Selection
-                        </div>
+                        <div className="text-sm font-semibold">Model</div>
                         <div className="mt-0.5 text-xs text-muted-foreground">
-                          Choose the LLM provider and model. Store your API key
-                          in{" "}
+                          Choose provider & model.{" "}
                           <Link
                             href="/settings"
                             className="text-primary hover:underline"
                           >
-                            Settings → Secrets
+                            API keys in Settings
                           </Link>
-                          . Leave unset for system default.
+                          .
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
                         <select
                           className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                           value={selected.provider ?? ""}
@@ -398,17 +656,13 @@ export default function TeamPage(): React.JSX.Element {
                             </option>
                           ))}
                         </select>
-                        {selected.provider &&
-                        providers[selected.provider] ? (
+                        {selected.provider && providers[selected.provider] ? (
                           <select
                             className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                             value={selected.model ?? ""}
                             disabled={modelSaving}
                             onChange={(e) => {
-                              void updateModel(
-                                selected.provider,
-                                e.target.value || null,
-                              );
+                              void updateModel(selected.provider, e.target.value || null);
                             }}
                           >
                             {providers[selected.provider].map((m) => (
@@ -424,50 +678,38 @@ export default function TeamPage(): React.JSX.Element {
                             disabled={modelSaving}
                             onClick={() => void updateModel(null, null)}
                           >
-                            Reset to default
+                            Reset
                           </button>
                         ) : null}
                       </div>
                       {modelError && (
-                        <p className="mt-2 text-xs text-destructive">
-                          {modelError}
-                        </p>
+                        <p className="mt-2 text-xs text-destructive">{modelError}</p>
                       )}
                       {modelSaving && (
-                        <p className="mt-2 text-xs text-muted-foreground">
-                          Saving…
-                        </p>
+                        <p className="mt-2 text-xs text-muted-foreground">Saving...</p>
                       )}
                     </div>
 
                     {/* Current Configuration */}
                     <div className="rounded-lg border border-border p-4">
-                      <div className="text-sm font-semibold mb-3">
-                        Current Configuration
-                      </div>
+                      <div className="text-sm font-semibold mb-3">Configuration</div>
                       <div className="grid grid-cols-3 gap-4 text-sm">
                         <div>
-                          <p className="text-xs text-muted-foreground">
-                            Active Model
-                          </p>
+                          <p className="text-xs text-muted-foreground">Model</p>
                           <p className="mt-0.5 font-mono text-xs">
                             {selected.provider && selected.model
-                              ? `${selected.model}`
+                              ? selected.model
                               : "System Default"}
                           </p>
                         </div>
                         <div>
-                          <p className="text-xs text-muted-foreground">
-                            Tools
-                          </p>
+                          <p className="text-xs text-muted-foreground">Tools</p>
                           <p className="mt-0.5 font-medium">
                             {selected.enabledToolNames.length}
                           </p>
                         </div>
                         <div>
-                          <p className="text-xs text-muted-foreground">
-                            Skills
-                          </p>
+                          <p className="text-xs text-muted-foreground">Skills</p>
                           <p className="mt-0.5 font-medium">
                             {selected.enabledSkillNames.length}
                           </p>
@@ -478,9 +720,7 @@ export default function TeamPage(): React.JSX.Element {
                     {/* System Prompt */}
                     <div className="rounded-lg border border-border p-4">
                       <div className="mb-3 flex items-center justify-between">
-                        <div className="text-sm font-semibold">
-                          System Prompt
-                        </div>
+                        <div className="text-sm font-semibold">System Prompt</div>
                         <Button
                           size="sm"
                           variant={promptDirty ? "default" : "ghost"}
@@ -489,7 +729,7 @@ export default function TeamPage(): React.JSX.Element {
                           className="gap-1.5"
                         >
                           <Save className="size-3.5" />
-                          {promptSaving ? "Saving…" : "Save"}
+                          {promptSaving ? "Saving..." : "Save"}
                         </Button>
                       </div>
                       <Textarea
@@ -499,92 +739,79 @@ export default function TeamPage(): React.JSX.Element {
                           setPromptDirty(true);
                         }}
                         placeholder="Enter a system prompt for this agent..."
-                        className="min-h-[200px] font-mono text-xs leading-relaxed resize-y"
+                        className="min-h-[180px] font-mono text-xs leading-relaxed resize-y"
                       />
                     </div>
+                  </TabsContent>
 
-                    {/* Tools */}
-                    <div>
-                      <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                        <Wrench className="size-4" />
-                        Tools
-                      </div>
-                      <div className="grid gap-2">
-                        {tools.map((t) => {
-                          const checked =
-                            selected.enabledToolNames.includes(t.name);
-                          return (
-                            <label
-                              key={`builtin-${t.name}`}
-                              className="flex items-start gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-accent/30"
-                            >
-                              <Checkbox
-                                checked={checked}
-                                disabled={isBusy || !!selected.templateId}
-                                onCheckedChange={() => void toggleTool(t.name)}
-                              />
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium">
-                                  {t.name}
-                                </div>
-                                <div className="text-sm text-muted-foreground">
-                                  {t.description}
-                                </div>
+                  {/* ── Tools Tab ── */}
+                  <TabsContent value="agent-tools" className="mt-4">
+                    <div className="grid gap-2">
+                      {builtinTools.map((t) => {
+                        const checked = selected.enabledToolNames.includes(t.name);
+                        return (
+                          <label
+                            key={`builtin-${t.name}`}
+                            className="flex items-start gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-accent/30"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={isBusy || !!selected.templateId}
+                              onCheckedChange={() => void toggleTool(t.name)}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium">{t.name}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {t.description}
                               </div>
-                            </label>
-                          );
-                        })}
-                        {customTools.map((t) => {
-                          const checked =
-                            selected.enabledToolNames.includes(t.name);
-                          return (
-                            <label
-                              key={`custom-${t.name}`}
-                              className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
-                            >
-                              <Checkbox
-                                checked={checked}
-                                disabled={isBusy || !!selected.templateId}
-                                onCheckedChange={() => void toggleTool(t.name)}
-                              />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2 text-sm font-medium">
-                                  {t.name}
-                                  <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
-                                    custom
-                                  </span>
-                                </div>
-                                <div className="text-sm text-muted-foreground">
-                                  {t.description}
-                                </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                      {customTools.map((t) => {
+                        const checked = selected.enabledToolNames.includes(t.name);
+                        return (
+                          <label
+                            key={`custom-${t.name}`}
+                            className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={isBusy || !!selected.templateId}
+                              onCheckedChange={() => void toggleTool(t.name)}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 text-sm font-medium">
+                                {t.name}
+                                <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
+                                  custom
+                                </span>
                               </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                      <p className="mt-3 text-xs text-muted-foreground">
-                        Build custom tools in{" "}
-                        <Link
-                          href="/tools/builder"
-                          className="text-primary hover:underline"
-                        >
-                          Tools Builder
-                        </Link>
-                        .
-                      </p>
+                              <div className="text-xs text-muted-foreground">
+                                {t.description}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
                     </div>
-
-                    {error && (
-                      <p className="text-sm text-destructive">{error}</p>
-                    )}
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      Build custom tools in{" "}
+                      <Link
+                        href="/tools/builder"
+                        className="text-primary hover:underline"
+                      >
+                        Tools Builder
+                      </Link>
+                      .
+                    </p>
                   </TabsContent>
 
                   {/* ── Skills Tab ── */}
-                  <TabsContent value="skills" className="mt-4">
+                  <TabsContent value="agent-skills" className="mt-4">
                     <div className="grid gap-2">
                       {skills.map((s) => {
-                        const checked =
-                          selected.enabledSkillNames.includes(s.name);
+                        const checked = selected.enabledSkillNames.includes(s.name);
                         return (
                           <label
                             key={s.name}
@@ -596,10 +823,8 @@ export default function TeamPage(): React.JSX.Element {
                               onCheckedChange={() => void toggleSkill(s.name)}
                             />
                             <div className="min-w-0">
-                              <div className="text-sm font-medium">
-                                {s.name}
-                              </div>
-                              <div className="text-sm text-muted-foreground">
+                              <div className="text-sm font-medium">{s.name}</div>
+                              <div className="text-xs text-muted-foreground">
                                 {s.description}
                                 {selected.templateId
                                   ? " (managed by admin template)"
@@ -607,8 +832,7 @@ export default function TeamPage(): React.JSX.Element {
                               </div>
                               {!s.eligible && (
                                 <div className="mt-1 text-xs text-destructive/80">
-                                  Ineligible:{" "}
-                                  {s.ineligibilityReasons.join(", ")}
+                                  Ineligible: {s.ineligibilityReasons.join(", ")}
                                 </div>
                               )}
                             </div>
@@ -616,24 +840,13 @@ export default function TeamPage(): React.JSX.Element {
                         );
                       })}
                     </div>
-                    {error && (
-                      <p className="mt-4 text-sm text-destructive">{error}</p>
-                    )}
                   </TabsContent>
                 </Tabs>
               </div>
-            </ScrollArea>
-          </>
-        ) : (
-          /* Empty state */
-          <div className="flex flex-1 flex-col items-center justify-center text-center">
-            <Users className="size-12 text-muted-foreground/30" />
-            <p className="mt-4 text-sm text-muted-foreground">
-              Select a team member to configure
-            </p>
-          </div>
-        )}
-      </div>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
