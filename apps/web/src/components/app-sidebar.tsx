@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   MessageSquare,
   Bot,
+  CalendarDays,
   GitBranch,
   Hammer,
   Library,
@@ -32,6 +33,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/chat", icon: MessageSquare, label: "Chat" },
   { href: "/team", icon: Bot, label: "Team" },
+  { href: "/calendar", icon: CalendarDays, label: "Calendar" },
   { href: "/pages", icon: LayoutDashboard, label: "Hub" },
   { href: "/bucket", icon: Inbox, label: "Bucket" },
   { href: "/cron", icon: ListTodo, label: "Tasks" },

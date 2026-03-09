@@ -20,6 +20,8 @@ from app.api.routes.notifications import router as notifications_router
 from app.api.routes.pages import router as pages_router
 from app.api.routes.todos import router as todos_router
 from app.api.routes.notes import router as notes_router
+from app.api.routes.calendar import router as calendar_router
+from app.api.routes.calendar_public import router as calendar_public_router
 
 api_router = APIRouter()
 
@@ -43,4 +45,6 @@ api_router.include_router(notifications_router, prefix="/notifications", tags=["
 api_router.include_router(pages_router, prefix="/pages", tags=["pages"])
 api_router.include_router(todos_router, prefix="/todos", tags=["todos"])
 api_router.include_router(notes_router, prefix="/notes", tags=["notes"])
+api_router.include_router(calendar_router, prefix="/calendar", tags=["calendar"])
+api_router.include_router(calendar_public_router, prefix="/cal", tags=["calendar-public"])
 

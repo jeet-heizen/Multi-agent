@@ -9,7 +9,17 @@ class UserPublic(BaseModel):
     plan: str
     credits: int
     creditsResetAt: datetime
+    username: str | None = None
+    displayName: str | None = None
+    avatarUrl: str | None = None
+    timezone: str | None = None
     createdAt: datetime
+
+
+class UserProfileUpdateRequest(BaseModel):
+    username: str | None = None
+    displayName: str | None = None
+    timezone: str | None = None
 
 
 class AdminUserPublic(BaseModel):

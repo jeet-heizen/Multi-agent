@@ -5,7 +5,8 @@ from prisma.models import User
 
 from app.api.deps import get_current_user
 from app.schemas.secrets import SecretKeyItem, SecretUpsertRequest
-from app.schemas.user import UserPublic
+from app.schemas.user import UserProfileUpdateRequest, UserPublic
+from app.services import calendar_service
 from app.services.secrets_service import delete_secret, list_secrets, upsert_secret
 
 router = APIRouter()
@@ -19,6 +20,39 @@ async def get_me(current_user: User = Depends(get_current_user)) -> UserPublic:
         plan=getattr(current_user, "plan", None) or "free",
         credits=getattr(current_user, "credits", None) if getattr(current_user, "credits", None) is not None else 100,
         creditsResetAt=getattr(current_user, "creditsResetAt", None) or datetime.now(timezone.utc),
+        username=getattr(current_user, "username", None),
+        displayName=getattr(current_user, "displayName", None),
+        avatarUrl=getattr(current_user, "avatarUrl", None),
+        timezone=getattr(current_user, "timezone", None),
+        createdAt=current_user.createdAt,
+    )
+
+
+@router.patch("", response_model=UserPublic)
+async def update_me(
+    payload: UserProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+) -> UserPublic:
+    kwargs = payload.model_dump(exclude_none=True)
+    if kwargs:
+        try:
+            await calendar_service.update_user_profile(current_user.id, **kwargs)
+        except ValueError as e:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail=str(e))
+        # Re-fetch user
+        from app.services.user_service import get_user_by_id
+        current_user = await get_user_by_id(user_id=current_user.id)
+    return UserPublic(
+        id=current_user.id,
+        email=current_user.email,
+        plan=getattr(current_user, "plan", None) or "free",
+        credits=getattr(current_user, "credits", None) if getattr(current_user, "credits", None) is not None else 100,
+        creditsResetAt=getattr(current_user, "creditsResetAt", None) or datetime.now(timezone.utc),
+        username=getattr(current_user, "username", None),
+        displayName=getattr(current_user, "displayName", None),
+        avatarUrl=getattr(current_user, "avatarUrl", None),
+        timezone=getattr(current_user, "timezone", None),
         createdAt=current_user.createdAt,
     )
 
