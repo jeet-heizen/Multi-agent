@@ -2,7 +2,7 @@ import { ApiError } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
-import type { ConversationPublic, MessagePublic } from "../types/chat-types";
+import type { Artifact, ConversationPublic, MessagePublic } from "../types/chat-types";
 
 export async function listConversations(): Promise<ConversationPublic[]> {
   return apiFetch<ConversationPublic[]>("/conversations", { method: "GET" });
@@ -37,6 +37,7 @@ export type StreamEvent =
   | { type: "tool_end"; tool: string }
   | { type: "delegate_start"; agent: string; task: string }
   | { type: "delegate_end"; agent: string }
+  | { type: "artifact"; artifact: Artifact }
   | { type: "done" };
 
 export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<StreamEvent> {
@@ -88,6 +89,13 @@ export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<Stre
       }
       if (data.startsWith("[TITLE]")) {
         yield { type: "title", value: data.slice("[TITLE]".length) };
+        continue;
+      }
+      if (data.startsWith("[ARTIFACT]")) {
+        try {
+          const artifact = JSON.parse(data.slice("[ARTIFACT]".length)) as Artifact;
+          yield { type: "artifact" as const, artifact };
+        } catch { /* ignore malformed artifact */ }
         continue;
       }
       if (data.startsWith("[EVENT]")) {

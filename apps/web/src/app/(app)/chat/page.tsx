@@ -20,7 +20,8 @@ import {
   runTurnStream,
 } from "@/features/chat/api/chat-api";
 import type { MentionItem } from "@/features/chat/api/chat-api";
-import type { ActivityItemRaw, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import type { ActivityItemRaw, Artifact, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import { ArtifactCard } from "./artifact-card";
 import { listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
 import { listWorkflows } from "@/features/workflows/api/workflow-api";
@@ -287,6 +288,15 @@ function buildActivitiesMap(msgs: MessagePublic[]): Record<string, ActivityItem[
   return map;
 }
 
+function buildArtifactsMap(msgs: MessagePublic[]): Record<string, Artifact[]> {
+  const map: Record<string, Artifact[]> = {};
+  for (const m of msgs) {
+    const artifacts = m.metadata?.artifacts;
+    if (artifacts && artifacts.length > 0) map[m.id] = artifacts;
+  }
+  return map;
+}
+
 function pickDefaultAgent(agents: AgentPublic[]): AgentPublic | null {
   const main = agents.find((a) => a.kind === "main");
   return main ?? agents[0] ?? null;
@@ -317,11 +327,13 @@ function groupConversationsByDate(conversations: ConversationPublic[]) {
 const MessageBubble = React.memo(function MessageBubble({
   message,
   activities,
+  artifacts,
   onSendMessage,
   isLastAssistant,
 }: {
   message: MessagePublic;
   activities?: ActivityItem[];
+  artifacts?: Artifact[];
   onSendMessage?: (text: string) => void;
   isLastAssistant?: boolean;
 }) {
@@ -347,6 +359,11 @@ const MessageBubble = React.memo(function MessageBubble({
       >
         {message.role === "assistant" && activities && activities.length > 0 && (
           <ActivityLog items={activities} />
+        )}
+        {message.role === "assistant" && artifacts && artifacts.length > 0 && (
+          <div className="my-2 space-y-2">
+            {artifacts.map((a, i) => <ArtifactCard key={i} artifact={a} />)}
+          </div>
         )}
         {message.role === "assistant" ? (
           mcq ? (
@@ -381,14 +398,21 @@ const MessageBubble = React.memo(function MessageBubble({
 function StreamingMessage({
   content,
   activities,
+  artifacts,
 }: {
   content: string;
   activities: ActivityItem[];
+  artifacts: Artifact[];
 }) {
   return (
     <div className="flex justify-start">
       <div className="max-w-[85%] rounded-2xl px-4 py-3 text-sm bg-card border border-border">
         {activities.length > 0 && <ActivityLog items={activities} />}
+        {artifacts.length > 0 && (
+          <div className="my-2 space-y-2">
+            {artifacts.map((a, i) => <ArtifactCard key={i} artifact={a} />)}
+          </div>
+        )}
         <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
           <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
             {content || "..."}
@@ -414,6 +438,7 @@ function ChatInner(): React.JSX.Element {
   const [runningConversationId, setRunningConversationId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [activitiesMap, setActivitiesMap] = React.useState<Record<string, ActivityItem[]>>({});
+  const [artifactsMap, setArtifactsMap] = React.useState<Record<string, Artifact[]>>({});
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [renameValue, setRenameValue] = React.useState("");
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
@@ -425,6 +450,7 @@ function ChatInner(): React.JSX.Element {
   // Streaming state — kept in refs to avoid re-rendering all messages on every token
   const [streamContent, setStreamContent] = React.useState("");
   const [streamActivities, setStreamActivities] = React.useState<ActivityItem[]>([]);
+  const [streamArtifacts, setStreamArtifacts] = React.useState<Artifact[]>([]);
   const streamAccRef = React.useRef("");
   const rafRef = React.useRef<number | null>(null);
 
@@ -463,6 +489,7 @@ function ChatInner(): React.JSX.Element {
           const msgs = await listMessages(convo.id);
           setMessages(msgs);
           setActivitiesMap(buildActivitiesMap(msgs));
+          setArtifactsMap(buildArtifactsMap(msgs));
           return;
         }
       }
@@ -479,6 +506,7 @@ function ChatInner(): React.JSX.Element {
         const msgs = await listMessages(convoForAgent.id);
         setMessages(msgs);
         setActivitiesMap(buildActivitiesMap(msgs));
+        setArtifactsMap(buildArtifactsMap(msgs));
         router.replace(`/chat?agent=${defaultAgent.id}&conversation=${convoForAgent.id}`);
         return;
       }
@@ -576,6 +604,7 @@ function ChatInner(): React.JSX.Element {
       const msgs = await listMessages(conversationId);
       setMessages(msgs);
       setActivitiesMap(buildActivitiesMap(msgs));
+      setArtifactsMap(buildArtifactsMap(msgs));
       const convo = conversations.find((x) => x.id === conversationId) ?? null;
       if (convo) {
         setSelectedAgentId(convo.agentId);
@@ -608,6 +637,7 @@ function ChatInner(): React.JSX.Element {
     setRunningConversationId(selectedConversationId);
     setStreamContent("");
     setStreamActivities([]);
+    setStreamArtifacts([]);
     streamAccRef.current = "";
 
     // Flush streaming content to React state via rAF batching
@@ -641,6 +671,8 @@ function ChatInner(): React.JSX.Element {
           setStreamActivities((prev) => [...prev, { kind: "delegate_start", agent: ev.agent, task: ev.task, ts: Date.now() }]);
         } else if (ev.type === "delegate_end") {
           setStreamActivities((prev) => [...prev, { kind: "delegate_end", agent: ev.agent, ts: Date.now() }]);
+        } else if (ev.type === "artifact") {
+          setStreamArtifacts((prev) => [...prev, ev.artifact]);
         }
       }
 
@@ -654,8 +686,10 @@ function ChatInner(): React.JSX.Element {
       const freshMessages = await listMessages(selectedConversationId);
       setMessages(freshMessages);
       setActivitiesMap(buildActivitiesMap(freshMessages));
+      setArtifactsMap(buildArtifactsMap(freshMessages));
       setStreamContent("");
       setStreamActivities([]);
+      setStreamArtifacts([]);
       streamAccRef.current = "";
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to run turn");
@@ -673,6 +707,7 @@ function ChatInner(): React.JSX.Element {
       }
       setStreamContent("");
       setStreamActivities([]);
+      setStreamArtifacts([]);
       streamAccRef.current = "";
     } finally {
       setRunningConversationId(null);
@@ -909,6 +944,7 @@ function ChatInner(): React.JSX.Element {
                   key={m.id}
                   message={m}
                   activities={activitiesMap[m.id]}
+                  artifacts={artifactsMap[m.id]}
                   onSendMessage={(text) => void onSend(text)}
                   isLastAssistant={isLastAssistant}
                 />
@@ -916,7 +952,7 @@ function ChatInner(): React.JSX.Element {
             })}
             {/* Streaming message — rendered separately so only this updates during streaming */}
             {runningConversationId === selectedConversationId && runningConversationId !== null && (
-              <StreamingMessage content={streamContent} activities={streamActivities} />
+              <StreamingMessage content={streamContent} activities={streamActivities} artifacts={streamArtifacts} />
             )}
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
 

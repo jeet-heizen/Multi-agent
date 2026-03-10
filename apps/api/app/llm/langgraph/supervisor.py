@@ -164,7 +164,20 @@ async def stream_events_from_app(app: object, input_state: dict[str, object]) ->
         elif event_type == "on_tool_end":
             data = ev.get("data", {})
             tool_name = ev.get("name", "unknown")
-            output = data.get("output", "")
+            raw_output = data.get("output", "")
+            # Extract tool result before truncation (for artifact cards)
+            tool_result: dict[str, Any] | None = None
+            raw_for_parse = raw_output
+            if not isinstance(raw_for_parse, str):
+                raw_for_parse = getattr(raw_for_parse, "content", "") if hasattr(raw_for_parse, "content") else ""
+            if isinstance(raw_for_parse, str) and raw_for_parse:
+                try:
+                    parsed = json.loads(raw_for_parse)
+                    if isinstance(parsed, dict):
+                        tool_result = parsed
+                except (json.JSONDecodeError, TypeError):
+                    pass
+            output = raw_output
             if isinstance(output, str) and len(output) > 500:
                 output = output[:500] + "…"
             if tool_name.startswith("delegate_to_"):
@@ -172,26 +185,29 @@ async def stream_events_from_app(app: object, input_state: dict[str, object]) ->
                 ev_data: dict[str, object] = {"type": "delegate_end", "agent": agent_label}
                 # If the delegate returned MCQ questions, attach them so the
                 # conversation handler can replace the supervisor's response.
-                raw_output = data.get("output", "")
-                logger.debug("delegate on_tool_end output type=%s", type(raw_output).__name__)
+                delegate_raw = raw_output
+                logger.debug("delegate on_tool_end output type=%s", type(delegate_raw).__name__)
                 # LangGraph may return a ToolMessage object — extract .content
-                if not isinstance(raw_output, str):
-                    if hasattr(raw_output, "content"):
-                        raw_output = getattr(raw_output, "content", "")
+                if not isinstance(delegate_raw, str):
+                    if hasattr(delegate_raw, "content"):
+                        delegate_raw = getattr(delegate_raw, "content", "")
                     else:
-                        raw_output = ""
-                    if not isinstance(raw_output, str):
-                        raw_output = ""
-                logger.debug("delegate raw_output (first 200): %s", raw_output[:200])
-                if "[RELAY VERBATIM" in raw_output:
+                        delegate_raw = ""
+                    if not isinstance(delegate_raw, str):
+                        delegate_raw = ""
+                logger.debug("delegate raw_output (first 200): %s", delegate_raw[:200])
+                if "[RELAY VERBATIM" in delegate_raw:
                     # Strip the relay hint and return clean MCQ text
-                    mcq_text = raw_output.split("\n\n", 1)[-1].strip()
+                    mcq_text = delegate_raw.split("\n\n", 1)[-1].strip()
                     logger.info("MCQ intercepted in stream — %d chars", len(mcq_text))
                     if mcq_text:
                         ev_data["mcq_content"] = mcq_text
                 yield ev_data
             else:
-                yield {"type": "tool_end", "tool": tool_name}
+                ev_out: dict[str, Any] = {"type": "tool_end", "tool": tool_name}
+                if tool_result:
+                    ev_out["result"] = tool_result
+                yield ev_out
 
 
 async def stream_tokens_from_app(app: object, input_state: dict[str, object]) -> AsyncIterator[str]:

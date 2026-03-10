@@ -11,11 +11,18 @@ export type ConversationPublic = {
 
 export type MessageRole = "user" | "assistant" | "tool";
 
+export type Artifact = {
+  type: string;
+  tool: string;
+  data: Record<string, unknown>;
+  args: Record<string, unknown>;
+};
+
 export type MessagePublic = {
   id: string;
   role: MessageRole;
   content: string;
-  metadata?: { activities?: ActivityItemRaw[] } | null;
+  metadata?: { activities?: ActivityItemRaw[]; artifacts?: Artifact[] } | null;
   createdAt: string;
 };
 

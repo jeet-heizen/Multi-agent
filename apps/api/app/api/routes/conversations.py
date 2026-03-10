@@ -19,6 +19,33 @@ from app.services.title_service import generate_title
 
 router = APIRouter()
 
+_ARTIFACT_TOOLS: dict[str, str] = {
+    "gcal_create_event": "calendar_event_created",
+    "gcal_update_event": "calendar_event_updated",
+    "gcal_delete_event": "calendar_event_deleted",
+    "gmail_send_email": "email_sent",
+    "send_email_from_app": "email_sent",
+    "page_create": "page_created",
+    "page_edit": "page_edited",
+    "create_workflow": "workflow_created",
+    "workflow_build": "workflow_created",
+    "workflow_run": "workflow_run",
+    "workflow_update": "workflow_updated",
+    "cron_create": "cron_created",
+    "todo_create": "todo_created",
+    "note_create": "note_created",
+    "telegram_send_message": "message_sent",
+}
+
+
+def _build_artifact(tool_name: str, result: dict, args: dict) -> dict | None:
+    """Build an artifact card payload from a tool result, or None if not applicable."""
+    card_type = _ARTIFACT_TOOLS.get(tool_name)
+    if not card_type or not isinstance(result, dict) or result.get("error"):
+        return None
+    return {"type": card_type, "tool": tool_name, "data": result, "args": args}
+
+
 _TITLE_PREFIX_TO_CHANNEL = {
     "[telegram]": "telegram",
     "[discord]": "discord",
@@ -235,6 +262,8 @@ async def run_chat_turn(
     async def stream():
         acc: list[str] = []
         activities: list[dict[str, object]] = []
+        artifacts: list[dict[str, object]] = []
+        tool_args_cache: dict[str, dict] = {}
         mcq_override: str | None = None  # Set if a delegate returns MCQ questions
         async for ev in stream_events_from_app(app, input_state):
             ev_type = ev.get("type")
@@ -245,8 +274,18 @@ async def run_chat_turn(
                 # Capture MCQ content from delegate results
                 if ev_type == "delegate_end" and "mcq_content" in ev:
                     mcq_override = ev["mcq_content"]
-                # Don't leak mcq_content to the frontend event
-                clean_ev = {k: v for k, v in ev.items() if k != "mcq_content"}
+                # Cache tool args for artifact building
+                if ev_type == "tool_start":
+                    tool_args_cache[ev.get("tool", "")] = ev.get("args", {})
+                # Build artifact on tool_end
+                if ev_type == "tool_end" and "result" in ev:
+                    cached_args = tool_args_cache.pop(ev.get("tool", ""), {})
+                    artifact = _build_artifact(ev["tool"], ev["result"], cached_args)
+                    if artifact:
+                        artifacts.append(artifact)
+                        yield f"data: [ARTIFACT]{json.dumps(artifact)}\n\n"
+                # Strip internal fields from EVENT payload
+                clean_ev = {k: v for k, v in ev.items() if k not in ("mcq_content", "result")}
                 activities.append(clean_ev)
                 yield f"data: [EVENT]{json.dumps(clean_ev)}\n\n"
         assistant_text = "".join(acc).strip()
@@ -264,7 +303,11 @@ async def run_chat_turn(
                 assistant_text = reviewed_text
                 yield f"data: [REPLACE]{reviewed_text}\n\n"
         if assistant_text:
-            metadata = {"activities": activities} if activities else None
+            metadata: dict[str, object] = {}
+            if activities:
+                metadata["activities"] = activities
+            if artifacts:
+                metadata["artifacts"] = artifacts
             await prisma.message.create(
                 data={
                     "conversationId": conversation_id,
