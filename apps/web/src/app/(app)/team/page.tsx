@@ -196,15 +196,17 @@ export default function TeamPage(): React.JSX.Element {
     }
   }
 
-  async function handleSavePrompt() {
-    if (!selected || promptSaving) return;
+  async function handleSavePrompt(): Promise<boolean> {
+    if (!selected || promptSaving) return false;
     setPromptSaving(true);
     try {
       const updated = await updateAgent(selected.id, { systemPrompt: promptDraft });
       setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       setPromptDirty(false);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save prompt");
+      return false;
     } finally {
       setPromptSaving(false);
     }
@@ -276,6 +278,26 @@ export default function TeamPage(): React.JSX.Element {
     } finally {
       setModelSaving(false);
     }
+  }
+
+  async function handleSheetOpenChange(nextOpen: boolean) {
+    if (!nextOpen && promptDirty) {
+      const shouldSave = window.confirm(
+        "You have unsaved changes to this agent. Save before closing?",
+      );
+      if (!shouldSave) {
+        // Keep the sheet open so the user can review or discard manually
+        setSheetOpen(true);
+        return;
+      }
+      const saved = await handleSavePrompt();
+      if (!saved) {
+        // Saving failed; keep the sheet open so the user can try again
+        setSheetOpen(true);
+        return;
+      }
+    }
+    setSheetOpen(nextOpen);
   }
 
   // ── Render ──────────────────────────────────────────────────────────
@@ -353,7 +375,8 @@ export default function TeamPage(): React.JSX.Element {
                       const card = (
                         <div
                           key={agent.id}
-                          className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                          className="group cursor-pointer rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                          onClick={() => openEditSheet(agent)}
                         >
                           <div className="flex items-start gap-3">
                             <AgentAvatar agent={agent} />
@@ -378,36 +401,20 @@ export default function TeamPage(): React.JSX.Element {
                           </div>
 
                           {/* Action buttons */}
-                          <div className="mt-4 flex items-center gap-2">
+                          <div className="mt-4 flex items-center justify-end">
                             <Button
                               size="sm"
                               variant="outline"
-                              className="gap-1.5 flex-1"
-                              onClick={() => openEditSheet(agent)}
-                            >
-                              <Pencil className="size-3.5" />
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1.5 flex-1"
-                              onClick={() => handleChat(agent)}
+                              className="gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleChat(agent);
+                              }}
                             >
                               <MessageSquare className="size-3.5" />
                               Chat
                               <ExternalLink className="size-3" />
                             </Button>
-                            {!agent.templateId && agent.kind === "sub" && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                onClick={() => void handleDeleteAgent(agent.id)}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            )}
                           </div>
                         </div>
                       );
@@ -682,22 +689,34 @@ export default function TeamPage(): React.JSX.Element {
       </Tabs>
 
       {/* ═══ Edit Agent Sheet (Side Panel) ═══ */}
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      <Sheet open={sheetOpen} onOpenChange={handleSheetOpenChange}>
         <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
           {selected && (
             <>
               <SheetHeader>
-                <div className="flex items-center gap-3">
-                  <AgentAvatar agent={selected} />
-                  <div>
-                    <SheetTitle className="flex items-center gap-2">
-                      {selected.name}
-                      <StatusBadge agent={selected} />
-                    </SheetTitle>
-                    <SheetDescription>
-                      {selected.description ?? `${selected.kind} agent`}
-                    </SheetDescription>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <AgentAvatar agent={selected} />
+                    <div>
+                      <SheetTitle className="flex items-center gap-2">
+                        {selected.name}
+                        <StatusBadge agent={selected} />
+                      </SheetTitle>
+                      <SheetDescription>
+                        {selected.description ?? `${selected.kind} agent`}
+                      </SheetDescription>
+                    </div>
                   </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => handleChat(selected)}
+                  >
+                    <MessageSquare className="size-3.5" />
+                    Chat
+                    <ExternalLink className="size-3" />
+                  </Button>
                 </div>
               </SheetHeader>
 
@@ -938,6 +957,19 @@ export default function TeamPage(): React.JSX.Element {
                     </div>
                   </TabsContent>
                 </Tabs>
+                {!selected.templateId && selected.kind === "sub" && (
+                  <div className="mt-6 flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      onClick={() => void handleDeleteAgent(selected.id)}
+                    >
+                      <Trash2 className="size-3.5" />
+                      Delete agent
+                    </Button>
+                  </div>
+                )}
               </div>
             </>
           )}
