@@ -17,6 +17,7 @@ import {
   Save,
   ExternalLink,
   Calendar,
+  Heart,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,13 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import {
   listAgents,
@@ -107,6 +115,8 @@ export default function TeamPage(): React.JSX.Element {
   const [promptDraft, setPromptDraft] = React.useState("");
   const [promptSaving, setPromptSaving] = React.useState(false);
   const [promptDirty, setPromptDirty] = React.useState(false);
+  const [exitDialogOpen, setExitDialogOpen] = React.useState(false);
+  const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
 
   const [searchQuery, setSearchQuery] = React.useState("");
 
@@ -121,6 +131,16 @@ export default function TeamPage(): React.JSX.Element {
     const q = searchQuery.toLowerCase();
     return agents.filter((a) => a.name.toLowerCase().includes(q));
   }, [agents, searchQuery]);
+
+  const sortedFilteredAgents = React.useMemo(() => {
+    return [...filteredAgents].sort((a, b) => {
+      const aFav = favoriteIds.has(a.id);
+      const bFav = favoriteIds.has(b.id);
+      if (aFav && !bFav) return -1;
+      if (!aFav && bFav) return 1;
+      return 0;
+    });
+  }, [filteredAgents, favoriteIds]);
 
   async function reloadSkills() {
     try {
@@ -280,24 +300,39 @@ export default function TeamPage(): React.JSX.Element {
     }
   }
 
-  async function handleSheetOpenChange(nextOpen: boolean) {
+  function toggleFavorite(agentId: string) {
+    setFavoriteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(agentId)) {
+        next.delete(agentId);
+      } else {
+        next.add(agentId);
+      }
+      return next;
+    });
+  }
+
+  function handleSheetOpenChange(nextOpen: boolean) {
     if (!nextOpen && promptDirty) {
-      const shouldSave = window.confirm(
-        "You have unsaved changes to this agent. Save before closing?",
-      );
-      if (!shouldSave) {
-        // Keep the sheet open so the user can review or discard manually
-        setSheetOpen(true);
-        return;
-      }
-      const saved = await handleSavePrompt();
-      if (!saved) {
-        // Saving failed; keep the sheet open so the user can try again
-        setSheetOpen(true);
-        return;
-      }
+      // Block immediate close and show a custom confirm dialog instead.
+      setExitDialogOpen(true);
+      return;
     }
     setSheetOpen(nextOpen);
+  }
+
+  async function handleSaveAndExit() {
+    const saved = await handleSavePrompt();
+    if (saved) {
+      setExitDialogOpen(false);
+      setSheetOpen(false);
+    }
+  }
+
+  function handleDiscardAndExit() {
+    setExitDialogOpen(false);
+    setPromptDirty(false);
+    setSheetOpen(false);
   }
 
   // ── Render ──────────────────────────────────────────────────────────
@@ -371,16 +406,34 @@ export default function TeamPage(): React.JSX.Element {
                 <>
                   {/* Agent cards grid */}
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {filteredAgents.flatMap((agent) => {
+                    {sortedFilteredAgents.flatMap((agent) => {
+                      const isFav = favoriteIds.has(agent.id);
                       const card = (
                         <div
                           key={agent.id}
-                          className="group cursor-pointer rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                          className="group relative cursor-pointer rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
                           onClick={() => openEditSheet(agent)}
                         >
+                          <button
+                            type="button"
+                            className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavorite(agent.id);
+                            }}
+                            aria-label={isFav ? "Unfavorite" : "Favorite"}
+                          >
+                            <Heart
+                              className={
+                                isFav
+                                  ? "size-4 fill-pink-500 text-pink-500"
+                                  : "size-4"
+                              }
+                            />
+                          </button>
                           <div className="flex items-start gap-3">
                             <AgentAvatar agent={agent} />
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 pr-6">
                               <div className="flex items-center gap-2">
                                 <span className="truncate text-sm font-semibold">
                                   {agent.name}
@@ -468,7 +521,7 @@ export default function TeamPage(): React.JSX.Element {
                       return [card];
                     })}
 
-                    {filteredAgents.length === 0 && (
+                    {sortedFilteredAgents.length === 0 && (
                       <p className="col-span-full py-12 text-center text-sm text-muted-foreground">
                         No agents found.
                       </p>
@@ -693,30 +746,82 @@ export default function TeamPage(): React.JSX.Element {
         <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
           {selected && (
             <>
-              <SheetHeader>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <AgentAvatar agent={selected} />
-                    <div>
-                      <SheetTitle className="flex items-center gap-2">
-                        {selected.name}
-                        <StatusBadge agent={selected} />
-                      </SheetTitle>
-                      <SheetDescription>
-                        {selected.description ?? `${selected.kind} agent`}
-                      </SheetDescription>
+              {/** Header profile card */}
+              <SheetHeader className="pt-6">
+                <div className="flex flex-col items-center gap-3">
+                  <AgentAvatar agent={selected} />
+                  <div className="w-full space-y-1 text-center">
+                    <SheetTitle className="flex items-center justify-center gap-2">
+                      {selected.name}
+                      <StatusBadge agent={selected} />
+                    </SheetTitle>
+                    <SheetDescription className="block text-center">
+                      {selected.description ?? `${selected.kind} agent`}
+                    </SheetDescription>
+                  </div>
+
+                  <div className="mt-3 flex w-full justify-center">
+                    <div className="w-full max-w-xs space-y-2">
+                      <Button
+                        size="lg"
+                        className="w-full"
+                        onClick={() => handleChat(selected)}
+                      >
+                        Chat
+                      </Button>
+                      {!selected.templateId && selected.kind === "sub" && (
+                        <div className="grid w-full grid-cols-2 gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 w-full"
+                            onClick={() => toggleFavorite(selected.id)}
+                          >
+                            <Heart
+                              className={
+                                favoriteIds.has(selected.id)
+                                  ? "size-3.5 fill-pink-500 text-pink-500"
+                                  : "size-3.5"
+                              }
+                            />
+                            Favorite
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 w-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => void handleDeleteAgent(selected.id)}
+                          >
+                            <Trash2 className="size-3.5" />
+                            Delete agent
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => handleChat(selected)}
-                  >
-                    <MessageSquare className="size-3.5" />
-                    Chat
-                    <ExternalLink className="size-3" />
-                  </Button>
+
+                  <div className="mt-4 flex w-full justify-center">
+                    <div className="grid w-full max-w-xs grid-cols-3 gap-4 text-xs text-muted-foreground text-center">
+                      <div>
+                        <p className="uppercase tracking-wide">Tools</p>
+                        <p className="mt-1 text-sm font-semibold text-foreground">
+                          {selected.enabledToolNames.length}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="uppercase tracking-wide">Skills</p>
+                        <p className="mt-1 text-sm font-semibold text-foreground">
+                          {selected.enabledSkillNames.length}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="uppercase tracking-wide">Model</p>
+                        <p className="mt-1 text-xs font-mono text-foreground">
+                          {selected.provider && selected.model ? selected.model : "Default"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </SheetHeader>
 
@@ -957,24 +1062,39 @@ export default function TeamPage(): React.JSX.Element {
                     </div>
                   </TabsContent>
                 </Tabs>
-                {!selected.templateId && selected.kind === "sub" && (
-                  <div className="mt-6 flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => void handleDeleteAgent(selected.id)}
-                    >
-                      <Trash2 className="size-3.5" />
-                      Delete agent
-                    </Button>
-                  </div>
-                )}
               </div>
             </>
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={exitDialogOpen} onOpenChange={setExitDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Unsaved changes</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            You have unsaved changes to this agent. What would you like to do?
+          </p>
+          <DialogFooter className="mt-4 flex flex-row items-center justify-between gap-2">
+            <div className="flex-1">
+              <Button
+                variant="outline"
+                className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={handleDiscardAndExit}
+              >
+                Discard
+              </Button>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" onClick={() => setExitDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button onClick={() => void handleSaveAndExit()}>Save</Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
