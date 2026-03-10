@@ -431,7 +431,7 @@ function ChatInner(): React.JSX.Element {
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
   const [conversations, setConversations] = React.useState<ConversationPublic[]>([]);
   const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(null);
-  const [selectedChannel, setSelectedChannel] = React.useState<ConversationChannel | "all">("all");
+  const [selectedChannel, setSelectedChannel] = React.useState<ConversationChannel | "all">("web");
   const [selectedConversationId, setSelectedConversationId] = React.useState<string | null>(null);
   const [messages, setMessages] = React.useState<MessagePublic[]>([]);
   const [draft, setDraft] = React.useState("");
@@ -500,17 +500,19 @@ function ChatInner(): React.JSX.Element {
       if (!defaultAgent) return;
       setSelectedAgentId(defaultAgent.id);
 
-      const convoForAgent = c.find((x) => x.agentId === defaultAgent.id) ?? null;
-      if (convoForAgent) {
-        setSelectedConversationId(convoForAgent.id);
-        const msgs = await listMessages(convoForAgent.id);
+      // First try to find a web channel conversation for the default agent
+      const webConvoForAgent = c.find((x) => x.agentId === defaultAgent.id && (x.channel ?? "web") === "web") ?? null;
+      if (webConvoForAgent) {
+        setSelectedConversationId(webConvoForAgent.id);
+        const msgs = await listMessages(webConvoForAgent.id);
         setMessages(msgs);
         setActivitiesMap(buildActivitiesMap(msgs));
         setArtifactsMap(buildArtifactsMap(msgs));
-        router.replace(`/chat?agent=${defaultAgent.id}&conversation=${convoForAgent.id}`);
+        router.replace(`/chat?agent=${defaultAgent.id}&conversation=${webConvoForAgent.id}`);
         return;
       }
 
+      // If no web conversation exists for the agent, create a new one
       const created = await createConversation({ agentId: defaultAgent.id, title: null });
       setConversations((prev) => [created, ...prev]);
       setSelectedConversationId(created.id);

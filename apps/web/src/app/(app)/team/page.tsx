@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
   Zap,
   Save,
@@ -20,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,7 +45,7 @@ import type { AgentPublic } from "@/features/agents/types/agents-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import { listUserTools } from "@/features/user-tools/api/user-tools-api";
 import type { UserToolPublic } from "@/features/user-tools/types/user-tool-types";
-import { listSkills } from "@/features/skills/api/skills-api";
+import { listSkills, installSkillZip } from "@/features/skills/api/skills-api";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -117,6 +119,15 @@ export default function TeamPage(): React.JSX.Element {
     const q = searchQuery.toLowerCase();
     return agents.filter((a) => a.name.toLowerCase().includes(q));
   }, [agents, searchQuery]);
+
+  async function reloadSkills() {
+    try {
+      const s = await listSkills();
+      setSkills(s);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load skills");
+    }
+  }
 
   // Load data
   React.useEffect(() => {
@@ -225,6 +236,20 @@ export default function TeamPage(): React.JSX.Element {
       setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update skills");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleSkillUpload(file: File | null) {
+    if (!file) return;
+    setIsBusy(true);
+    setError(null);
+    try {
+      await installSkillZip(file);
+      await reloadSkills();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to install skill");
     } finally {
       setIsBusy(false);
     }
@@ -434,59 +459,93 @@ export default function TeamPage(): React.JSX.Element {
         {/* ═══ Skills Tab ═══ */}
         <TabsContent value="skills" className="flex-1 min-h-0 mt-0">
           <ScrollArea className="h-full">
-            <div className="mx-auto max-w-3xl p-6 space-y-3">
-              {skills.map((s) => (
-                <div
-                  key={s.name}
-                  className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                      <Zap className="size-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">{s.name}</div>
-                      <div className="mt-0.5 text-sm text-muted-foreground">
-                        {s.description}
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="rounded-full bg-muted px-2 py-0.5">
-                          {s.location}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 ${
-                            s.eligible
-                              ? "bg-green-500/15 text-green-500"
-                              : "bg-destructive/15 text-destructive"
-                          }`}
-                        >
-                          {s.eligible ? "Eligible" : "Ineligible"}
-                        </span>
-                        {!s.eligible && s.ineligibilityReasons.length > 0 && (
-                          <span className="text-destructive/70">
-                            {s.ineligibilityReasons.join(", ")}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-                      s.enabled
-                        ? "bg-emerald-500/15 text-emerald-500"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {s.enabled ? "Enabled" : "Disabled"}
-                  </span>
+            <div className="mx-auto max-w-3xl p-6">
+              {/* Upload Skill Section */}
+              <div className="mb-6 rounded-lg border border-border p-4">
+                <div className="flex items-center gap-2 mb-3">
+                  <Upload className="size-5 text-primary" />
+                  <h3 className="text-base font-semibold">Upload Skill</h3>
                 </div>
-              ))}
-              {skills.length === 0 && (
-                <p className="py-12 text-center text-sm text-muted-foreground">
-                  No skills installed.
+                <p className="text-sm text-muted-foreground mb-3">
+                  Upload a zip containing one skill folder with SKILL.md.
                 </p>
-              )}
-              <p className="text-xs text-muted-foreground pt-2">
+                <Input
+                  type="file"
+                  accept=".zip,application/zip"
+                  disabled={isBusy}
+                  onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
+                  className="max-w-sm"
+                />
+                {isBusy && (
+                  <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
+                )}
+              </div>
+
+              <Separator className="my-6" />
+
+              {/* Skills List */}
+              <div className="mb-4">
+                <h3 className="text-lg font-semibold">Available Skills</h3>
+                <p className="text-sm text-muted-foreground">
+                  Enable skills for your agents to extend their capabilities.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {skills.map((s) => (
+                  <div
+                    key={s.name}
+                    className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                        <Zap className="size-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium">{s.name}</div>
+                        <div className="mt-0.5 text-sm text-muted-foreground">
+                          {s.description}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                          <span className="rounded-full bg-muted px-2 py-0.5">
+                            {s.location}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 ${
+                              s.eligible
+                                ? "bg-green-500/15 text-green-500"
+                                : "bg-destructive/15 text-destructive"
+                            }`}
+                          >
+                            {s.eligible ? "Eligible" : "Ineligible"}
+                          </span>
+                          {!s.eligible && s.ineligibilityReasons.length > 0 && (
+                            <span className="text-destructive/70">
+                              {s.ineligibilityReasons.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                        s.enabled
+                          ? "bg-emerald-500/15 text-emerald-500"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {s.enabled ? "Enabled" : "Disabled"}
+                    </span>
+                  </div>
+                ))}
+                {skills.length === 0 && (
+                  <p className="py-12 text-center text-sm text-muted-foreground">
+                    No skills installed.
+                  </p>
+                )}
+              </div>
+
+              <p className="text-xs text-muted-foreground pt-4">
                 Manage skill installations in{" "}
                 <Link href="/skills" className="text-primary hover:underline">
                   Skills page
