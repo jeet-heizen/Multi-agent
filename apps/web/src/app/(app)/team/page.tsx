@@ -477,98 +477,108 @@ export default function TeamPage(): React.JSX.Element {
         <TabsContent value="skills" className="flex-1 min-h-0 mt-0">
           <ScrollArea className="h-full">
             <div className="mx-auto max-w-3xl p-6">
-              {/* Upload Skill Section */}
-              <div className="mb-6 rounded-lg border border-border p-4">
-                <div className="flex items-center gap-2 mb-3">
-                  <Upload className="size-5 text-primary" />
-                  <h3 className="text-base font-semibold">Upload Skill</h3>
+              {/* Loading state */}
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
+                  <p className="mt-2 text-sm text-muted-foreground">Loading skills...</p>
                 </div>
-                <p className="text-sm text-muted-foreground mb-3">
-                  Upload a zip containing one skill folder with SKILL.md.
-                </p>
-                <Input
-                  type="file"
-                  accept=".zip,application/zip"
-                  disabled={isBusy}
-                  onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
-                  className="max-w-sm"
-                />
-                {isBusy && (
-                  <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
-                )}
-              </div>
-
-              <Separator className="my-6" />
-
-              {/* Skills List */}
-              <div className="mb-4">
-                <h3 className="text-lg font-semibold">Available Skills</h3>
-                <p className="text-sm text-muted-foreground">
-                  Enable skills for your agents to extend their capabilities.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {skills.map((s) => (
-                  <div
-                    key={s.name}
-                    className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                        <Zap className="size-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium">{s.name}</div>
-                        <div className="mt-0.5 text-sm text-muted-foreground">
-                          {s.description}
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                          <span className="rounded-full bg-muted px-2 py-0.5">
-                            {s.location}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 ${
-                              s.eligible
-                                ? "bg-green-500/15 text-green-500"
-                                : "bg-destructive/15 text-destructive"
-                            }`}
-                          >
-                            {s.eligible ? "Eligible" : "Ineligible"}
-                          </span>
-                          {!s.eligible && s.ineligibilityReasons.length > 0 && (
-                            <span className="text-destructive/70">
-                              {s.ineligibilityReasons.join(", ")}
-                            </span>
-                          )}
-                        </div>
-                      </div>
+              ) : (
+                <>
+                  {/* Upload Skill Section */}
+                  <div className="mb-6 rounded-lg border border-border p-4">
+                    <div className="flex items-center gap-2 mb-3">
+                      <Upload className="size-5 text-primary" />
+                      <h3 className="text-base font-semibold">Upload Skill</h3>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-                        s.enabled
-                          ? "bg-emerald-500/15 text-emerald-500"
-                          : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {s.enabled ? "Enabled" : "Disabled"}
-                    </span>
+                    <p className="text-sm text-muted-foreground mb-3">
+                      Upload a zip containing one skill folder with SKILL.md.
+                    </p>
+                    <Input
+                      type="file"
+                      accept=".zip,application/zip"
+                      disabled={isBusy}
+                      onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
+                      className="max-w-sm"
+                    />
+                    {isBusy && (
+                      <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
+                    )}
                   </div>
-                ))}
-                {skills.length === 0 && (
-                  <p className="py-12 text-center text-sm text-muted-foreground">
-                    No skills installed.
-                  </p>
-                )}
-              </div>
 
-              <p className="text-xs text-muted-foreground pt-4">
-                Manage skill installations in{" "}
-                <Link href="/skills" className="text-primary hover:underline">
-                  Skills page
-                </Link>
-                .
-              </p>
+                  <Separator className="my-6" />
+
+                  {/* Skills List */}
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold">Available Skills</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Enable skills for your agents to extend their capabilities.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    {skills.map((s) => (
+                      <div
+                        key={s.name}
+                        className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                            <Zap className="size-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium">{s.name}</div>
+                            <div className="mt-0.5 text-sm text-muted-foreground">
+                              {s.description}
+                            </div>
+                            <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                              <span className="rounded-full bg-muted px-2 py-0.5">
+                                {s.location}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 ${
+                                  s.eligible
+                                    ? "bg-green-500/15 text-green-500"
+                                    : "bg-destructive/15 text-destructive"
+                                }`}
+                              >
+                                {s.eligible ? "Eligible" : "Ineligible"}
+                              </span>
+                              {!s.eligible && s.ineligibilityReasons.length > 0 && (
+                                <span className="text-destructive/70">
+                                  {s.ineligibilityReasons.join(", ")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                            s.enabled
+                              ? "bg-emerald-500/15 text-emerald-500"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {s.enabled ? "Enabled" : "Disabled"}
+                        </span>
+                      </div>
+                    ))}
+                    {skills.length === 0 && (
+                      <p className="py-12 text-center text-sm text-muted-foreground">
+                        No skills installed.
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-muted-foreground pt-4">
+                    Manage skill installations in{" "}
+                    <Link href="/skills" className="text-primary hover:underline">
+                      Skills page
+                    </Link>
+                    .
+                  </p>
+                </>
+              )}
             </div>
           </ScrollArea>
         </TabsContent>
@@ -577,85 +587,95 @@ export default function TeamPage(): React.JSX.Element {
         <TabsContent value="tools" className="flex-1 min-h-0 mt-0">
           <ScrollArea className="h-full">
             <div className="mx-auto max-w-3xl p-6">
-              {/* Builtin tools */}
-              {builtinTools.length > 0 && (
-                <div className="mb-6">
-                  <h3 className="mb-3 text-sm font-semibold">
-                    Built-in Tools
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {builtinTools.length}
-                    </span>
-                  </h3>
-                  <div className="space-y-2">
-                    {builtinTools.map((t) => (
-                      <div
-                        key={t.name}
-                        className="flex items-start gap-3 rounded-lg border border-border p-3"
-                      >
-                        <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
-                          <Wrench className="size-3.5 text-muted-foreground" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium">{t.name}</div>
-                          <div className="text-sm text-muted-foreground">
-                            {t.description}
+              {/* Loading state */}
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
+                  <p className="mt-2 text-sm text-muted-foreground">Loading tools...</p>
+                </div>
+              ) : (
+                <>
+                  {/* Builtin tools */}
+                  {builtinTools.length > 0 && (
+                    <div className="mb-6">
+                      <h3 className="mb-3 text-sm font-semibold">
+                        Built-in Tools
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          {builtinTools.length}
+                        </span>
+                      </h3>
+                      <div className="space-y-2">
+                        {builtinTools.map((t) => (
+                          <div
+                            key={t.name}
+                            className="flex items-start gap-3 rounded-lg border border-border p-3"
+                          >
+                            <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
+                              <Wrench className="size-3.5 text-muted-foreground" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium">{t.name}</div>
+                              <div className="text-sm text-muted-foreground">
+                                {t.description}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Custom tools */}
-              <div>
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">
-                    Custom Tools
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {customTools.length}
-                    </span>
-                  </h3>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link href="/tools/builder">Tool Builder</Link>
-                  </Button>
-                </div>
-                <div className="space-y-2">
-                  {customTools.map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
-                    >
-                      <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
-                        <Wrench className="size-3.5 text-primary" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-sm font-medium">
-                          {t.name}
-                          <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
-                            {t.implementationType}
-                          </span>
-                        </div>
-                        <div className="text-sm text-muted-foreground">
-                          {t.description}
-                        </div>
+                        ))}
                       </div>
                     </div>
-                  ))}
-                  {customTools.length === 0 && (
-                    <p className="py-8 text-center text-sm text-muted-foreground">
-                      No custom tools yet.{" "}
-                      <Link
-                        href="/tools/builder"
-                        className="text-primary hover:underline"
-                      >
-                        Create one
-                      </Link>
-                      .
-                    </p>
                   )}
-                </div>
-              </div>
+
+                  {/* Custom tools */}
+                  <div>
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-sm font-semibold">
+                        Custom Tools
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          {customTools.length}
+                        </span>
+                      </h3>
+                      <Button variant="outline" size="sm" asChild>
+                        <Link href="/tools/builder">Tool Builder</Link>
+                      </Button>
+                    </div>
+                    <div className="space-y-2">
+                      {customTools.map((t) => (
+                        <div
+                          key={t.id}
+                          className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
+                        >
+                          <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
+                            <Wrench className="size-3.5 text-primary" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 text-sm font-medium">
+                              {t.name}
+                              <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
+                                {t.implementationType}
+                              </span>
+                            </div>
+                            <div className="text-sm text-muted-foreground">
+                              {t.description}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      {customTools.length === 0 && (
+                        <p className="py-8 text-center text-sm text-muted-foreground">
+                          No custom tools yet.{" "}
+                          <Link
+                            href="/tools/builder"
+                            className="text-primary hover:underline"
+                          >
+                            Create one
+                          </Link>
+                          .
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </ScrollArea>
         </TabsContent>
