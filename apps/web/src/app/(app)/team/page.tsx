@@ -5,6 +5,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   Bot,
+  Loader2,
   MessageSquare,
   Pencil,
   Search,
@@ -96,6 +97,7 @@ export default function TeamPage(): React.JSX.Element {
   const [providers, setProviders] = React.useState<ProviderModelsMap>({});
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
+  const [isLoading, setIsLoading] = React.useState(true);
 
   // Edit sheet state
   const [editAgent, setEditAgent] = React.useState<AgentPublic | null>(null);
@@ -134,23 +136,28 @@ export default function TeamPage(): React.JSX.Element {
     if (state.status !== "authenticated") return;
 
     async function load() {
-      const [a, t, u, s, p] = await Promise.all([
-        listAgents(),
-        listBuiltinTools(),
-        listUserTools(),
-        listSkills(),
-        listProviders(),
-      ]);
-      setAgents(a);
-      setBuiltinTools(t);
-      setCustomTools(u);
-      setSkills(s);
-      setProviders(p);
+      setIsLoading(true);
+      try {
+        const [a, t, u, s, p] = await Promise.all([
+          listAgents(),
+          listBuiltinTools(),
+          listUserTools(),
+          listSkills(),
+          listProviders(),
+        ]);
+        setAgents(a);
+        setBuiltinTools(t);
+        setCustomTools(u);
+        setSkills(s);
+        setProviders(p);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load");
+      } finally {
+        setIsLoading(false);
+      }
     }
 
-    load().catch((e) =>
-      setError(e instanceof Error ? e.message : "Failed to load"),
-    );
+    load();
   }, [state.status]);
 
   // Sync prompt draft when selected agent data changes
@@ -332,126 +339,136 @@ export default function TeamPage(): React.JSX.Element {
                 />
               </div>
 
-              {/* Agent cards grid */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredAgents.flatMap((agent) => {
-                  const card = (
-                    <div
-                      key={agent.id}
-                      className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
-                    >
-                      <div className="flex items-start gap-3">
-                        <AgentAvatar agent={agent} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold">
-                              {agent.name}
-                            </span>
-                            <StatusBadge agent={agent} />
+              {/* Loading state */}
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
+                  <p className="mt-2 text-sm text-muted-foreground">Loading agents...</p>
+                </div>
+              ) : (
+                <>
+                  {/* Agent cards grid */}
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredAgents.flatMap((agent) => {
+                      const card = (
+                        <div
+                          key={agent.id}
+                          className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                        >
+                          <div className="flex items-start gap-3">
+                            <AgentAvatar agent={agent} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-sm font-semibold">
+                                  {agent.name}
+                                </span>
+                                <StatusBadge agent={agent} />
+                              </div>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {agent.description ?? `${agent.kind} agent`}
+                              </p>
+                              <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
+                                <span>{agent.enabledToolNames.length} tools</span>
+                                <span>{agent.enabledSkillNames.length} skills</span>
+                                {agent.provider && agent.model && (
+                                  <span className="truncate font-mono">{agent.model}</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {agent.description ?? `${agent.kind} agent`}
-                          </p>
-                          <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
-                            <span>{agent.enabledToolNames.length} tools</span>
-                            <span>{agent.enabledSkillNames.length} skills</span>
-                            {agent.provider && agent.model && (
-                              <span className="truncate font-mono">{agent.model}</span>
+
+                          {/* Action buttons */}
+                          <div className="mt-4 flex items-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5 flex-1"
+                              onClick={() => openEditSheet(agent)}
+                            >
+                              <Pencil className="size-3.5" />
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5 flex-1"
+                              onClick={() => handleChat(agent)}
+                            >
+                              <MessageSquare className="size-3.5" />
+                              Chat
+                              <ExternalLink className="size-3" />
+                            </Button>
+                            {!agent.templateId && agent.kind === "sub" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                onClick={() => void handleDeleteAgent(agent.id)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
                             )}
                           </div>
                         </div>
-                      </div>
+                      );
 
-                      {/* Action buttons */}
-                      <div className="mt-4 flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5 flex-1"
-                          onClick={() => openEditSheet(agent)}
-                        >
-                          <Pencil className="size-3.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5 flex-1"
-                          onClick={() => handleChat(agent)}
-                        >
-                          <MessageSquare className="size-3.5" />
-                          Chat
-                          <ExternalLink className="size-3" />
-                        </Button>
-                        {!agent.templateId && agent.kind === "sub" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            onClick={() => void handleDeleteAgent(agent.id)}
+                      // Insert Calendar Agent card right after the main agent
+                      if (agent.kind === "main") {
+                        return [
+                          card,
+                          <div
+                            key="calendar-agent"
+                            className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20 cursor-pointer"
+                            onClick={() => router.push("/calendar")}
                           >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  );
-
-                  // Insert Calendar Agent card right after the main agent
-                  if (agent.kind === "main") {
-                    return [
-                      card,
-                      <div
-                        key="calendar-agent"
-                        className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20 cursor-pointer"
-                        onClick={() => router.push("/calendar")}
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-orange-600 text-white text-sm font-bold">
-                            <Calendar className="size-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-sm font-semibold">
-                                Calendar Agent
-                              </span>
-                              <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-500">
-                                active
-                              </span>
+                            <div className="flex items-start gap-3">
+                              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-orange-600 text-white text-sm font-bold">
+                                <Calendar className="size-5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="truncate text-sm font-semibold">
+                                    Calendar Agent
+                                  </span>
+                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-500">
+                                    active
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  Manage your calendar, availability, and event types.
+                                </p>
+                              </div>
                             </div>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              Manage your calendar, availability, and event types.
-                            </p>
-                          </div>
-                        </div>
-                        <div className="mt-4">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="gap-1.5 w-full"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              router.push("/calendar");
-                            }}
-                          >
-                            <Calendar className="size-3.5" />
-                            Open Calendar
-                            <ExternalLink className="size-3" />
-                          </Button>
-                        </div>
-                      </div>,
-                    ];
-                  }
+                            <div className="mt-4">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 w-full"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  router.push("/calendar");
+                                }}
+                              >
+                                <Calendar className="size-3.5" />
+                                Open Calendar
+                                <ExternalLink className="size-3" />
+                              </Button>
+                            </div>
+                          </div>,
+                        ];
+                      }
 
-                  return [card];
-                })}
+                      return [card];
+                    })}
 
-                {filteredAgents.length === 0 && (
-                  <p className="col-span-full py-12 text-center text-sm text-muted-foreground">
-                    No agents found.
-                  </p>
-                )}
-              </div>
+                    {filteredAgents.length === 0 && (
+                      <p className="col-span-full py-12 text-center text-sm text-muted-foreground">
+                        No agents found.
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </ScrollArea>
         </TabsContent>
