@@ -82,47 +82,67 @@
   --sidebar-accent-foreground: oklch(0.205 0.015 280);
   --sidebar-border: oklch(0.91 0.015 280);
   --sidebar-ring: oklch(0.488 0.200 270);
+  --status-active: oklch(0.45 0.15 160);
+  --status-idle: oklch(0.65 0.14 75);
+  --status-paused: oklch(0.55 0.02 280);
 }
 
 .dark {
-  --background: oklch(0.13 0.02 280);
-  --foreground: oklch(0.93 0.01 280);
-  --card: oklch(0.17 0.025 280);
-  --card-foreground: oklch(0.93 0.01 280);
-  --popover: oklch(0.17 0.025 280);
-  --popover-foreground: oklch(0.93 0.01 280);
-  --primary: oklch(0.55 0.22 270);
+  --background: oklch(0.11 0.02 280);
+  --foreground: oklch(0.97 0.005 280);
+  --card: oklch(0.15 0.025 280);
+  --card-foreground: oklch(0.97 0.005 280);
+  --popover: oklch(0.15 0.025 280);
+  --popover-foreground: oklch(0.97 0.005 280);
+  --primary: oklch(0.60 0.22 260);
   --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.22 0.03 280);
+  --secondary: oklch(0.21 0.03 280);
   --secondary-foreground: oklch(0.93 0.01 280);
-  --muted: oklch(0.22 0.03 280);
-  --muted-foreground: oklch(0.60 0.02 280);
-  --accent: oklch(0.22 0.04 275);
+  --muted: oklch(0.21 0.03 280);
+  --muted-foreground: oklch(0.70 0.02 280);
+  --accent: oklch(0.21 0.04 275);
   --accent-foreground: oklch(0.93 0.01 280);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.55 0.22 270);
-  --chart-1: oklch(0.55 0.22 270);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.60 0.22 260);
+  --chart-1: oklch(0.60 0.22 260);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.11 0.025 280);
-  --sidebar-foreground: oklch(0.85 0.01 280);
-  --sidebar-primary: oklch(0.55 0.22 270);
+  /* Replit-style status semantics */
+  --status-active: oklch(0.65 0.19 160);
+  --status-idle: oklch(0.75 0.16 75);
+  --status-paused: oklch(0.62 0.02 280);
+  --sidebar: oklch(0.09 0.02 280);
+  --sidebar-foreground: oklch(0.90 0.01 280);
+  --sidebar-primary: oklch(0.60 0.22 260);
   --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.20 0.035 275);
+  --sidebar-accent: oklch(0.19 0.035 275);
   --sidebar-accent-foreground: oklch(0.93 0.01 280);
-  --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.55 0.22 270);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.60 0.22 260);
 }
 
+/*
+ * Typography & color tuning for a crisper, Replit-style dark UX:
+ * - Explicit font-sans (Geist) and font smoothing for sharper text
+ * - Heading hierarchy with tighter tracking and medium/semibold weight
+ * - Semantic status colors (active=green, idle=amber) in .dark
+ */
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans antialiased;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+  h1, h2, h3 {
+    @apply font-semibold tracking-tight;
+  }
+  h1 { letter-spacing: -0.02em; }
+  h2 { letter-spacing: -0.01em; }
 }

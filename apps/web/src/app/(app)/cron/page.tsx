@@ -424,7 +424,7 @@ export default function TasksPage(): React.JSX.Element | null {
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                               job.enabled
-                                ? "bg-emerald-500/15 text-emerald-500"
+                                ? "bg-emerald-500/15 text-emerald-400"
                                 : "bg-muted text-muted-foreground"
                             }`}
                           >

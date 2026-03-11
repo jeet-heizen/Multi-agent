@@ -83,8 +83,8 @@ function StatusBadge({ agent }: { agent: AgentPublic }) {
       className={[
         "rounded-full px-2 py-0.5 text-[10px] font-medium",
         hasModel
-          ? "bg-emerald-500/15 text-emerald-500"
-          : "bg-muted text-muted-foreground",
+          ? "bg-emerald-500/15 text-emerald-400"
+          : "bg-amber-500/15 text-amber-400",
       ].join(" ")}
     >
       {hasModel ? "active" : "idle"}
@@ -341,7 +341,7 @@ export default function TeamPage(): React.JSX.Element {
     <div className="flex h-full flex-col">
       {/* Header */}
       <div className="border-b border-border px-6 py-4">
-        <h1 className="text-xl font-semibold">Team</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Team</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Manage your agents, skills, and tools.
         </p>
@@ -473,7 +473,7 @@ export default function TeamPage(): React.JSX.Element {
                                   <span className="truncate text-sm font-semibold">
                                     Calendar Agent
                                   </span>
-                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-500">
+                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-400">
                                     active
                                   </span>
                                 </div>
@@ -598,7 +598,7 @@ export default function TeamPage(): React.JSX.Element {
                         <span
                           className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
                             s.enabled
-                              ? "bg-emerald-500/15 text-emerald-500"
+                              ? "bg-emerald-500/15 text-emerald-400"
                               : "bg-muted text-muted-foreground"
                           }`}
                         >
