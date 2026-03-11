@@ -369,10 +369,10 @@ export default function BucketPage(): React.JSX.Element {
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {notes.map((note) => (
-                    <div
-                      key={note.id}
-                      className="group relative rounded-lg border border-border bg-card p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30"
-                    >
+                <div
+                  key={note.id}
+                  className="group relative rounded-lg border border-border bg-card p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/30"
+                >
                       {editingNoteId === note.id ? (
                         /* Inline edit mode */
                         <div className="space-y-2">
