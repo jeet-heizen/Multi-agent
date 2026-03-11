@@ -84,7 +84,7 @@ function FeaturedBanner({
   return (
     <button
       onClick={onClick}
-      className="w-full rounded-xl border border-primary/20 bg-linear-to-r from-primary/10 via-primary/5 to-transparent p-5 text-left transition-colors hover:border-primary/40"
+      className="w-full rounded-xl border border-primary/20 bg-linear-to-r from-primary/10 via-primary/5 to-transparent p-5 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/40"
     >
       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
         <TrendingUp className="size-3" />
@@ -124,7 +124,7 @@ function AgentCard({
   return (
     <button
       onClick={onClick}
-      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all hover:border-primary/30 hover:bg-accent/20"
+      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30 hover:bg-accent/20"
     >
       <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
         <Bot className="size-6" />
@@ -174,7 +174,7 @@ function WorkflowCard({
   return (
     <button
       onClick={onClick}
-      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all hover:border-primary/30 hover:bg-accent/20"
+      className="group flex w-full items-start gap-4 rounded-xl border border-border p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30 hover:bg-accent/20"
     >
       <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-chart-4/15 text-chart-4">
         <GitBranch className="size-6" />

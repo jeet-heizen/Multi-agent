@@ -817,7 +817,7 @@ export default function EventTypesPage() {
                     if (e.key === "Enter")
                       router.push(`/calendar/event-types/${et.id}`);
                   }}
-                  className="group rounded-lg border border-border p-4 cursor-pointer transition-colors hover:bg-accent/50"
+                  className="group rounded-lg border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">

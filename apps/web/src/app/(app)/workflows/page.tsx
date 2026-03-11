@@ -890,7 +890,7 @@ function NodeOutputCard({
   return (
     <>
       <div
-        className={`rounded-lg border p-3 cursor-pointer ${statusColor} hover:opacity-80 transition-opacity`}
+        className={`rounded-lg border p-3 cursor-pointer ${statusColor} transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:opacity-90`}
         onClick={() => setModalOpen(true)}
       >
         <div className="flex items-center justify-between">

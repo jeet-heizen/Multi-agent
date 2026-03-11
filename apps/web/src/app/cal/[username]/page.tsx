@@ -59,7 +59,7 @@ export default function PublicProfilePage() {
           <Link
             key={et.id}
             href={`/cal/${username}/${et.slug}`}
-            className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-accent/50"
+            className="flex items-center justify-between rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
           >
             <div className="flex items-center gap-3">
               <div className="flex size-3 rounded-full bg-primary" />
