@@ -43,7 +43,7 @@ MarkupSafe==3.0.3
 mem0ai==1.0.4
 nodeenv==1.10.0
 numpy==2.4.2
-openai==2.24.0
+openai
 orjson==3.11.7
 ormsgpack==1.12.2
 packaging==26.0
@@ -85,7 +85,7 @@ uvicorn==0.41.0
 playwright>=1.44.0
 # browser-use must be installed separately to avoid its strict openai pin conflicting
 # with mem0ai/langchain-openai. Run: pip install browser-use==0.12.1 --no-deps
-# browser-use==0.12.1
+browser-use
 steel-sdk>=0.1.0
 uvloop==0.22.1
 watchfiles==1.1.1
