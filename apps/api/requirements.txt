@@ -101,3 +101,4 @@ python-telegram-bot
 langchain
 langchain-anthropic
 langchain-google-genai
+psutil
