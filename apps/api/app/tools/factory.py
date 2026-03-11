@@ -41,6 +41,11 @@ from app.tools.builtin.bucket_tools import (
     TodoCreateTool, TodoListTool, TodoUpdateTool, TodoDeleteTool,
     NoteCreateTool, NoteListTool, NoteUpdateTool, NoteDeleteTool,
 )
+from app.tools.builtin.browser_tools import (
+    BrowserTaskTool,
+    BrowserSessionInfoTool,
+    BrowserCloseSessionTool,
+)
 from app.tools.registry import ToolRegistry
 
 
@@ -103,6 +108,9 @@ def _builtin_tool_instances() -> list:
             NoteListTool(),
             NoteUpdateTool(),
             NoteDeleteTool(),
+            BrowserTaskTool(),
+            BrowserSessionInfoTool(),
+            BrowserCloseSessionTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

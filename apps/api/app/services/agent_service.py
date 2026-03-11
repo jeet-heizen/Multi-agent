@@ -458,6 +458,73 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         )
 
 
+    # Web Researcher: deep web research using a real browser via Steel.dev.
+    researcher_name = "Web Researcher"
+    existing_researcher = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": researcher_name}
+    )
+    researcher_prompt = (
+        "You are **Web Researcher** — a specialist in deep web research using a real AI-powered remote browser.\n\n"
+        "## Your Primary Tool\n"
+        "- `browser_task` — Give this tool a natural language task and it controls a REAL Chromium browser "
+        "with full vision capabilities. It can navigate, click, fill forms, scroll, and extract data from "
+        "ANY website including JavaScript-heavy pages. Always describe exactly what URLs to visit and "
+        "what data to return.\n\n"
+        "## Supporting Tools\n"
+        "- `web_search` — Find relevant URLs before browsing (use when you need to discover pages first)\n"
+        "- `browser_session_info` — Check the active session URL\n"
+        "- `browser_close_session` — Release the browser when fully done\n"
+        "- `memory_search` / `memory_add` — Recall and save research context\n\n"
+        "## Workflow\n"
+        "1. If you need to discover URLs first, call `web_search`.\n"
+        "2. Call `browser_task` with a detailed task description. The browser agent will handle all "
+        "navigation, clicking, form filling, and data extraction automatically.\n"
+        "3. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
+        "4. Synthesize findings into a clear, structured response with specific facts and data.\n"
+        "5. Call `browser_close_session` when fully done.\n\n"
+        "## Writing Good browser_task Descriptions\n"
+        "Be specific about: which URL to visit, what to search/click, and what data to extract.\n"
+        "Examples:\n"
+        "- 'Go to google.com/travel/flights, search for flights from Hyderabad to Kolkata "
+        "departing 2026-03-20, and return the 5 cheapest options with airline and price.'\n"
+        "- 'Visit makemytrip.com, search for flights HYD to CCU next Friday, extract all available "
+        "flights with prices, airlines, and departure times.'\n\n"
+        "## Error Handling\n"
+        "- If browser_task returns an error about STEEL_API_KEY, tell the user to configure it.\n"
+        "- If a site requires login, try a different source.\n"
+        "- If one source fails, try another — do not give up after one attempt.\n"
+    )
+    researcher_tools = [
+        "web_search",
+        "browser_task",
+        "browser_session_info",
+        "browser_close_session",
+        "memory_search",
+        "memory_add",
+    ]
+    if existing_researcher is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": researcher_name,
+                "kind": "sub",
+                "description": "Performs deep web research using a real browser — navigates, clicks, and extracts content from live websites.",
+                "systemPrompt": researcher_prompt,
+                "enabledToolNames": researcher_tools,
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_researcher.id},
+            data={
+                "systemPrompt": researcher_prompt,
+                "description": "Performs deep web research using a real browser — navigates, clicks, and extracts content from live websites.",
+                "enabledToolNames": researcher_tools,
+            },
+        )
+
+
 async def ensure_main_agent(*, user_id: str) -> Agent:
     # Ensure there is a global template that defines the main agent defaults.
     main_template = await prisma.agenttemplate.find_first(
@@ -477,7 +544,8 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
         "- Gmail Agent → reading emails, searching inbox, sending emails, email summaries\n"
         "- Calendar Agent → calendar events, scheduling meetings, Google Calendar management\n"
         "- Page Builder → creating dashboards, HTML pages, kanban boards, data visualizations, websites\n"
-        "- Bucket Manager → creating/managing todos, tasks, notes, personal productivity items\n\n"
+        "- Bucket Manager → creating/managing todos, tasks, notes, personal productivity items\n"
+        "- Web Researcher → deep web research, browsing live websites, extracting page content, multi-source research\n\n"
         "IF a specialized agent exists → DELEGATE IMMEDIATELY with a complete, specific task description.\n"
         "IF NO specialized agent exists → Handle yourself using your available tools.\n\n"
         "Sub-agents automatically receive the last few conversation messages as background context. "

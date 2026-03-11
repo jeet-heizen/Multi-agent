@@ -34,3 +34,6 @@ export type ActivityItemRaw = {
   args?: Record<string, unknown>;
 };
 
+export type BrowserPanelEvent = { type: "browser_panel"; viewer_url: string };
+export type BrowserPanelCloseEvent = { type: "browser_panel_close" };
+

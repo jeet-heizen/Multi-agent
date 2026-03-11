@@ -16,6 +16,7 @@ from app.services.credit_service import check_and_reset_monthly, deduct_credit
 from app.core.settings import settings
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
+from app.services.browser_session_service import get_or_create_session
 
 router = APIRouter()
 
@@ -274,9 +275,23 @@ async def run_chat_turn(
                 # Capture MCQ content from delegate results
                 if ev_type == "delegate_end" and "mcq_content" in ev:
                     mcq_override = ev["mcq_content"]
-                # Cache tool args for artifact building
+                # Cache tool args for artifact building, and open browser panel
+                # as early as possible for long-running browser tasks.
                 if ev_type == "tool_start":
-                    tool_args_cache[ev.get("tool", "")] = ev.get("args", {})
+                    tool_name = ev.get("tool", "")
+                    tool_args_cache[tool_name] = ev.get("args", {})
+                    # For browser_task, eagerly ensure a Steel session exists and
+                    # emit a browser panel event so the user sees live execution.
+                    # get_or_create_session is now safe for warm-up because
+                    # session liveness accepts non-terminal startup statuses.
+                    if tool_name == "browser_task":
+                        try:
+                            _, _, viewer_url = await get_or_create_session(current_user.id)
+                        except Exception:
+                            viewer_url = ""
+                        if viewer_url:
+                            panel_ev = {"viewer_url": viewer_url}
+                            yield f"data: [BROWSER_PANEL]{json.dumps(panel_ev)}\n\n"
                 # Build artifact on tool_end
                 if ev_type == "tool_end" and "result" in ev:
                     cached_args = tool_args_cache.pop(ev.get("tool", ""), {})
@@ -284,6 +299,14 @@ async def run_chat_turn(
                     if artifact:
                         artifacts.append(artifact)
                         yield f"data: [ARTIFACT]{json.dumps(artifact)}\n\n"
+                    # Emit browser panel events when browser tools run
+                    result = ev.get("result") or {}
+                    if isinstance(result, dict):
+                        if result.get("_close_browser_panel"):
+                            yield f"data: [BROWSER_PANEL_CLOSE]\n\n"
+                        elif result.get("_viewer_url"):
+                            panel_ev = {"viewer_url": result["_viewer_url"]}
+                            yield f"data: [BROWSER_PANEL]{json.dumps(panel_ev)}\n\n"
                 # Strip internal fields from EVENT payload
                 clean_ev = {k: v for k, v in ev.items() if k not in ("mcq_content", "result")}
                 activities.append(clean_ev)

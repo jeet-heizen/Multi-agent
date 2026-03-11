@@ -2,7 +2,7 @@ import { ApiError } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
-import type { Artifact, ConversationPublic, MessagePublic } from "../types/chat-types";
+import type { Artifact, BrowserPanelCloseEvent, BrowserPanelEvent, ConversationPublic, MessagePublic } from "../types/chat-types";
 
 export async function listConversations(): Promise<ConversationPublic[]> {
   return apiFetch<ConversationPublic[]>("/conversations", { method: "GET" });
@@ -38,6 +38,8 @@ export type StreamEvent =
   | { type: "delegate_start"; agent: string; task: string }
   | { type: "delegate_end"; agent: string }
   | { type: "artifact"; artifact: Artifact }
+  | BrowserPanelEvent
+  | BrowserPanelCloseEvent
   | { type: "done" };
 
 export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<StreamEvent> {
@@ -105,6 +107,17 @@ export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<Stre
         } catch {
           // ignore malformed events
         }
+        continue;
+      }
+      if (data.startsWith("[BROWSER_PANEL_CLOSE]")) {
+        yield { type: "browser_panel_close" } satisfies BrowserPanelCloseEvent;
+        continue;
+      }
+      if (data.startsWith("[BROWSER_PANEL]")) {
+        try {
+          const parsed = JSON.parse(data.slice("[BROWSER_PANEL]".length));
+          yield { type: "browser_panel", viewer_url: parsed.viewer_url } satisfies BrowserPanelEvent;
+        } catch { /* ignore malformed */ }
         continue;
       }
       if (data) yield { type: "token", value: data };
