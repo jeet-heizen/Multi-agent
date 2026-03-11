@@ -9,6 +9,8 @@ from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_channel_service import ChatChannelError, get_channel_secret_value
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
+from app.llm.langgraph.usage_tracker import RunUsageTracker
+from app.services.usage_service import log_usage
 from app.utils.telegram_format import md_to_telegram_html, chunk_message
 
 logger = logging.getLogger(__name__)
@@ -19,16 +21,18 @@ class ChatRouterError(Exception):
 
 
 async def _get_or_create_conversation(
-    *, user_id: str, source: str, channel_id: str, external_chat_id: str | None = None,
+    *,
+    user_id: str,
+    source: str,
+    channel_id: str,
+    external_chat_id: str | None = None,
 ):
     """Return an existing conversation for this external chat, or create one.
 
     We look for a conversation whose title matches the channel+chat combo so
     that follow-up messages land in the same thread and the agent has history.
     """
-    main_agent = await prisma.agent.find_first(
-        where={"userId": user_id, "kind": "main"}
-    )
+    main_agent = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
     if main_agent is None:
         raise ChatRouterError("Main agent not found for user.")
 
@@ -51,12 +55,18 @@ async def _get_or_create_conversation(
 
 
 async def route_incoming_message(
-    *, user_id: str, source: str, channel_id: str, text: str,
+    *,
+    user_id: str,
+    source: str,
+    channel_id: str,
+    text: str,
     external_chat_id: str | None = None,
 ) -> str:
     """Route an inbound external message into a conversation and return assistant reply."""
     conversation = await _get_or_create_conversation(
-        user_id=user_id, source=source, channel_id=channel_id,
+        user_id=user_id,
+        source=source,
+        channel_id=channel_id,
         external_chat_id=external_chat_id,
     )
 
@@ -64,9 +74,12 @@ async def route_incoming_message(
         data={"conversationId": conversation.id, "role": "user", "content": text}
     )
 
+    usage = RunUsageTracker()
     try:
         app, input_state = await build_conversation_turn_app(
-            user_id=user_id, conversation_id=conversation.id
+            user_id=user_id,
+            conversation_id=conversation.id,
+            usage_tracker=usage,
         )
     except ChatRunError as exc:
         raise ChatRouterError(str(exc)) from exc
@@ -85,6 +98,21 @@ async def route_incoming_message(
                 "content": assistant_text,
             }
         )
+
+        try:
+            for totals in usage.grouped().values():
+                await log_usage(
+                    user_id=user_id,
+                    provider=totals.provider,
+                    model=totals.model,
+                    input_tokens=totals.input_tokens,
+                    output_tokens=totals.output_tokens,
+                    conversation_id=conversation.id,
+                    agent_id=conversation.agentId,
+                    reason="chat",
+                )
+        except Exception:
+            logger.exception("Failed to log token usage for routed chat")
 
         # For Telegram sources, proactively send the assistant reply back
         # to the originating chat using the configured ChatChannel.
@@ -122,9 +150,7 @@ async def route_incoming_message(
                         )
                         plain_chunks = chunk_message(assistant_text)
                         for pc in plain_chunks:
-                            await bot.send_message(
-                                chat_id=external_chat_id, text=pc
-                            )
+                            await bot.send_message(chat_id=external_chat_id, text=pc)
                         break
             except ChatChannelError:
                 # Channel misconfiguration; ignore for now.
@@ -135,4 +161,3 @@ async def route_incoming_message(
                 pass
 
     return assistant_text
-
