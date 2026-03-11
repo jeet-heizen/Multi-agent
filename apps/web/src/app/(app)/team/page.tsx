@@ -452,23 +452,6 @@ export default function TeamPage(): React.JSX.Element {
                               </div>
                             </div>
                           </div>
-
-                          {/* Action buttons */}
-                          <div className="mt-4 flex items-center justify-end">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleChat(agent);
-                              }}
-                            >
-                              <MessageSquare className="size-3.5" />
-                              Chat
-                              <ExternalLink className="size-3" />
-                            </Button>
-                          </div>
                         </div>
                       );
 
