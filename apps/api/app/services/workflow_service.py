@@ -10,7 +10,11 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
 from app.db.client import prisma
-from app.services.cron_service import register_workflow_cron, unregister_workflow_cron, validate_cron_expression
+from app.services.cron_service import (
+    register_workflow_cron,
+    unregister_workflow_cron,
+    validate_cron_expression,
+)
 from app.services.secrets_service import list_secrets
 from app.core.settings import settings
 from app.utils.crypto import decrypt_str, derive_aes256_key
@@ -53,6 +57,7 @@ def _sanitize_json_control_chars(raw: str) -> str:
 # ---------------------------------------------------------------------------
 # CRUD
 # ---------------------------------------------------------------------------
+
 
 async def _resolve_agent_ids_in_graph(graph: dict[str, Any], user_id: str) -> dict[str, Any]:
     """Walk the graph and resolve placeholder agentIds in agent_call nodes to real DB IDs."""
@@ -170,7 +175,9 @@ async def generate_workflow_clarifications(
     *, user_id: str, description: str
 ) -> list[dict[str, Any]]:
     """Use an LLM to generate targeted clarifying MCQ questions for a workflow request."""
-    from app.llm.langgraph.model import build_chat_model
+    from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
     from langchain_core.messages import HumanMessage, SystemMessage
 
     # Gather user's agents for richer context
@@ -196,14 +203,36 @@ Rules:
 
     user_msg = f"User's workflow request: {description}"
 
-    model = build_chat_model(streaming=False)
-    response = await model.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_msg)])
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+    response = await model.ainvoke(
+        [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+    )
+
+    try:
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="workflow",
+            )
+    except Exception:
+        logger.exception("Failed to log token usage for workflow clarification")
     raw = response.content if hasattr(response, "content") else str(response)
 
     raw = raw.strip()
     for fence in ("```json", "```"):
         if raw.startswith(fence):
-            raw = raw[len(fence):]
+            raw = raw[len(fence) :]
     if raw.endswith("```"):
         raw = raw[:-3]
     raw = raw.strip()
@@ -214,7 +243,12 @@ Rules:
         # Validate structure
         result = []
         for q in questions:
-            if isinstance(q, dict) and "text" in q and "options" in q and isinstance(q["options"], list):
+            if (
+                isinstance(q, dict)
+                and "text" in q
+                and "options" in q
+                and isinstance(q["options"], list)
+            ):
                 # Ensure "Other" is always last
                 opts = [o for o in q["options"] if o != "Other"]
                 opts.append("Other")
@@ -240,7 +274,9 @@ def _fallback_questions() -> list[dict[str, Any]]:
 
 async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) -> object:
     """Use an LLM to modify a workflow graph based on a natural language instruction."""
-    from app.llm.langgraph.model import build_chat_model
+    from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
     from app.tools.factory import build_tool_registry
     from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -268,7 +304,9 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
             pdesc = pdef.get("description", "")
             param_parts.append(f"    - {pname}: {ptype}{req_marker} — {pdesc}")
         params_str = "\n".join(param_parts) if param_parts else "    (no parameters)"
-        tool_lines.append(f'  toolName: "{t.name}"\n  description: {t.description}\n  args schema:\n{params_str}')
+        tool_lines.append(
+            f'  toolName: "{t.name}"\n  description: {t.description}\n  args schema:\n{params_str}'
+        )
 
     tools_catalog = "\n\n".join(tool_lines)
 
@@ -308,15 +346,37 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 
     user_msg = f"Instruction: {instruction}"
 
-    model = build_chat_model(streaming=False)
-    response = await model.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_msg)])
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+    response = await model.ainvoke(
+        [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+    )
+
+    try:
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="workflow",
+            )
+    except Exception:
+        logger.exception("Failed to log token usage for workflow edit")
     raw = response.content if hasattr(response, "content") else str(response)
 
     # Strip markdown fences if present
     raw = raw.strip()
     for fence in ("```json", "```"):
         if raw.startswith(fence):
-            raw = raw[len(fence):]
+            raw = raw[len(fence) :]
     if raw.endswith("```"):
         raw = raw[:-3]
     raw = raw.strip()
@@ -345,6 +405,7 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 # ---------------------------------------------------------------------------
 # Workflow Run
 # ---------------------------------------------------------------------------
+
 
 async def list_workflow_runs(*, workflow_id: str) -> list[object]:
     return await prisma.workflowrun.find_many(
@@ -398,7 +459,9 @@ async def rerun_workflow_node(
     return result
 
 
-async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None) -> object:
+async def run_workflow(
+    *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None
+) -> object:
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
         raise WorkflowError("Workflow not found")
@@ -438,7 +501,11 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
                     )
                 except Exception as exc:
                     logger.exception("Node %s execution failed", nid)
-                    result = {"error": str(exc), "status": "failed", "error_type": type(exc).__name__}
+                    result = {
+                        "error": str(exc),
+                        "status": "failed",
+                        "error_type": type(exc).__name__,
+                    }
                 return nid, result
 
             results = await asyncio.gather(*[_run_node(nid) for nid in ready])
@@ -456,18 +523,23 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
                     for e in outgoing.get(nid, []):
                         handle = e.get("sourceHandle", "")
                         if handle and handle != preferred:
-                            _mark_subtree_skipped(e["target"], outgoing, incoming, completed, skipped)
+                            _mark_subtree_skipped(
+                                e["target"], outgoing, incoming, completed, skipped
+                            )
             if hit_end:
                 break
 
         has_failures = any(
-            isinstance(v, dict) and v.get("status") == "failed"
-            for v in node_outputs.values()
+            isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
         )
         final_status = "completed" if not has_failures else "partially_completed"
         run = await prisma.workflowrun.update(
             where={"id": run.id},
-            data={"status": final_status, "output": json.dumps(node_outputs), "finishedAt": datetime.now(timezone.utc)},
+            data={
+                "status": final_status,
+                "output": json.dumps(node_outputs),
+                "finishedAt": datetime.now(timezone.utc),
+            },
         )
     except Exception as exc:
         logger.exception("Workflow run %s failed", run.id)
@@ -475,7 +547,13 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
             where={"id": run.id},
             data={
                 "status": "failed",
-                "output": json.dumps({"error": str(exc), "error_type": type(exc).__name__, "node_outputs": node_outputs}),
+                "output": json.dumps(
+                    {
+                        "error": str(exc),
+                        "error_type": type(exc).__name__,
+                        "node_outputs": node_outputs,
+                    }
+                ),
                 "finishedAt": datetime.now(timezone.utc),
             },
         )
@@ -483,7 +561,11 @@ async def run_workflow(*, user_id: str, workflow_id: str, variables: dict[str, A
 
 
 async def stream_workflow_run(
-    *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None, dry_run: bool = False
+    *,
+    user_id: str,
+    workflow_id: str,
+    variables: dict[str, Any] | None = None,
+    dry_run: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     """Async generator that executes a workflow using parallel BFS and yields node-level events.
 
@@ -510,7 +592,9 @@ async def stream_workflow_run(
                 variables = {**node_vars, **variables}
             break
 
-    run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run})
+    run = await prisma.workflowrun.create(
+        data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run}
+    )
 
     # Pre-populate user context so {{user.email}}, {{user.name}}, {{user.id}} resolve in templates
     user_record = await prisma.user.find_unique(where={"id": user_id})
@@ -533,7 +617,11 @@ async def stream_workflow_run(
 
             # Emit node_start for all nodes in this wave
             for nid in ready:
-                yield {"type": "node_start", "nodeId": nid, "nodeType": nodes_by_id[nid].get("type", "")}
+                yield {
+                    "type": "node_start",
+                    "nodeId": nid,
+                    "nodeType": nodes_by_id[nid].get("type", ""),
+                }
 
             # Execute all nodes in this wave concurrently
             async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
@@ -544,7 +632,11 @@ async def stream_workflow_run(
                     )
                 except Exception as exc:
                     logger.exception("Node %s execution failed (stream)", nid)
-                    result = {"error": str(exc), "status": "failed", "error_type": type(exc).__name__}
+                    result = {
+                        "error": str(exc),
+                        "status": "failed",
+                        "error_type": type(exc).__name__,
+                    }
                 return nid, result
 
             results = await asyncio.gather(*[_run_node(nid) for nid in ready])
@@ -556,7 +648,11 @@ async def stream_workflow_run(
                 node = nodes_by_id[nid]
 
                 node_out = result
-                status = node_out.get("status", "completed") if isinstance(node_out, dict) else "completed"
+                status = (
+                    node_out.get("status", "completed")
+                    if isinstance(node_out, dict)
+                    else "completed"
+                )
                 safe_out: dict[str, Any] = {"status": status}
                 if isinstance(node_out, dict):
                     if "error" in node_out:
@@ -578,18 +674,23 @@ async def stream_workflow_run(
                     for e in outgoing.get(nid, []):
                         handle = e.get("sourceHandle", "")
                         if handle and handle != preferred:
-                            _mark_subtree_skipped(e["target"], outgoing, incoming, completed, skipped)
+                            _mark_subtree_skipped(
+                                e["target"], outgoing, incoming, completed, skipped
+                            )
             if hit_end:
                 break
 
         has_failures = any(
-            isinstance(v, dict) and v.get("status") == "failed"
-            for v in node_outputs.values()
+            isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
         )
         final_status = "completed" if not has_failures else "partially_completed"
         run = await prisma.workflowrun.update(
             where={"id": run.id},
-            data={"status": final_status, "output": json.dumps(node_outputs), "finishedAt": datetime.now(timezone.utc)},
+            data={
+                "status": final_status,
+                "output": json.dumps(node_outputs),
+                "finishedAt": datetime.now(timezone.utc),
+            },
         )
         yield {"type": "run_done", "runId": run.id, "status": final_status}
 
@@ -648,8 +749,10 @@ def _get_ready_nodes(
 ) -> list[str]:
     """Return node IDs whose every predecessor is completed or skipped."""
     return [
-        nid for nid in nodes_by_id
-        if nid not in completed and nid not in skipped
+        nid
+        for nid in nodes_by_id
+        if nid not in completed
+        and nid not in skipped
         and all(src in completed or src in skipped for src in incoming.get(nid, set()))
     ]
 
@@ -737,7 +840,7 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
         rendered = value
 
         # Replace dot-notation node references: {{nodeId.field}} or {{nodeId.field.nested}}
-        dot_pattern = re.compile(r'\{\{([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_.]+)\}\}')
+        dot_pattern = re.compile(r"\{\{([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_.]+)\}\}")
         for match in dot_pattern.finditer(rendered):
             nid, path = match.group(1), match.group(2)
             if nid in previous_outputs:
@@ -745,7 +848,7 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
                 # AI-generated expressions often use {{nodeId.output.field}} where "output" is
                 # not actually a key — fall back to stripping the leading "output." prefix.
                 if val is None and path.startswith("output."):
-                    val = _resolve_dot_path(previous_outputs[nid], path[len("output."):])
+                    val = _resolve_dot_path(previous_outputs[nid], path[len("output.") :])
                 if val is not None:
                     str_val = json.dumps(val) if not isinstance(val, str) else val
                     rendered = rendered.replace(match.group(0), str_val)
@@ -766,12 +869,14 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
     return value
 
 
-async def _render_with_secrets(value: Any, previous_outputs: dict[str, Any], variables: dict[str, Any], user_id: str) -> Any:
+async def _render_with_secrets(
+    value: Any, previous_outputs: dict[str, Any], variables: dict[str, Any], user_id: str
+) -> Any:
     """Like _render but also substitutes {{UPPERCASE_KEY}} patterns with user secrets."""
     rendered = _render(value, previous_outputs, variables)
     # Find any remaining unresolved placeholders that look like secret keys (UPPER_CASE pattern)
     remaining = _find_unresolved_placeholders(rendered)
-    secret_candidates = [p for p in remaining if re.fullmatch(r'\{\{[A-Z][A-Z0-9_]*\}\}', p)]
+    secret_candidates = [p for p in remaining if re.fullmatch(r"\{\{[A-Z][A-Z0-9_]*\}\}", p)]
     if secret_candidates:
         secrets = await list_secrets(user_id=user_id)
         aes_key = derive_aes256_key(settings.APP_SECRET_KEY)
@@ -801,25 +906,25 @@ def _evaluate_condition(expr: str) -> bool:
         return False
 
     # LHS == RHS
-    m = re.match(r'^(.+?)\s*==\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*==\s*(.+)$", expr)
     if m:
-        lhs, rhs = m.group(1).strip().strip('"\''), m.group(2).strip().strip('"\'')
+        lhs, rhs = m.group(1).strip().strip("\"'"), m.group(2).strip().strip("\"'")
         return lhs == rhs
 
     # LHS != RHS
-    m = re.match(r'^(.+?)\s*!=\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*!=\s*(.+)$", expr)
     if m:
-        lhs, rhs = m.group(1).strip().strip('"\''), m.group(2).strip().strip('"\'')
+        lhs, rhs = m.group(1).strip().strip("\"'"), m.group(2).strip().strip("\"'")
         return lhs != rhs
 
     # LHS contains RHS
-    m = re.match(r'^(.+?)\s+contains\s+(.+)$', expr, re.IGNORECASE)
+    m = re.match(r"^(.+?)\s+contains\s+(.+)$", expr, re.IGNORECASE)
     if m:
-        lhs, rhs = m.group(1).strip().strip('"\''), m.group(2).strip().strip('"\'')
+        lhs, rhs = m.group(1).strip().strip("\"'"), m.group(2).strip().strip("\"'")
         return rhs in lhs
 
     # LHS >= RHS  (numeric)
-    m = re.match(r'^(.+?)\s*>=\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*>=\s*(.+)$", expr)
     if m:
         try:
             return float(m.group(1).strip()) >= float(m.group(2).strip())
@@ -827,7 +932,7 @@ def _evaluate_condition(expr: str) -> bool:
             pass
 
     # LHS <= RHS  (numeric)
-    m = re.match(r'^(.+?)\s*<=\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*<=\s*(.+)$", expr)
     if m:
         try:
             return float(m.group(1).strip()) <= float(m.group(2).strip())
@@ -835,7 +940,7 @@ def _evaluate_condition(expr: str) -> bool:
             pass
 
     # LHS > RHS  (numeric)
-    m = re.match(r'^(.+?)\s*>\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*>\s*(.+)$", expr)
     if m:
         try:
             return float(m.group(1).strip()) > float(m.group(2).strip())
@@ -843,7 +948,7 @@ def _evaluate_condition(expr: str) -> bool:
             pass
 
     # LHS < RHS  (numeric)
-    m = re.match(r'^(.+?)\s*<\s*(.+)$', expr)
+    m = re.match(r"^(.+?)\s*<\s*(.+)$", expr)
     if m:
         try:
             return float(m.group(1).strip()) < float(m.group(2).strip())
@@ -896,7 +1001,11 @@ async def _resolve_agent_id(agent_id: str | None, user_id: str) -> str | None:
 
 
 async def _execute_agent_node(
-    *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
+    *,
+    user_id: str,
+    node: dict[str, Any],
+    previous_outputs: dict[str, Any],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     raw_agent_id = data.get("agentId")
@@ -906,7 +1015,9 @@ async def _execute_agent_node(
         variables = {}
 
     # Render template variables in agentId and prompt
-    rendered_agent_id = _render(raw_agent_id, previous_outputs, variables) if raw_agent_id else raw_agent_id
+    rendered_agent_id = (
+        _render(raw_agent_id, previous_outputs, variables) if raw_agent_id else raw_agent_id
+    )
     prompt = _render(prompt, previous_outputs, variables)
 
     # Resolve placeholder names (e.g. {{MainAgent}}) to real DB agent IDs
@@ -921,7 +1032,10 @@ async def _execute_agent_node(
             pass
 
     if not agent_id:
-        return {"error": "No agentId specified on agent_call node. Please configure an agent in the workflow editor.", "status": "failed"}
+        return {
+            "error": "No agentId specified on agent_call node. Please configure an agent in the workflow editor.",
+            "status": "failed",
+        }
 
     try:
         conversation = await prisma.conversation.create(
@@ -968,13 +1082,20 @@ async def _execute_agent_node(
 
 
 async def _execute_tool_node(
-    *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
+    *,
+    user_id: str,
+    node: dict[str, Any],
+    previous_outputs: dict[str, Any],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     tool_name = data.get("toolName")
 
     if not tool_name:
-        return {"error": "No toolName specified on tool_call node. Please configure a tool in the workflow editor.", "status": "failed"}
+        return {
+            "error": "No toolName specified on tool_call node. Please configure a tool in the workflow editor.",
+            "status": "failed",
+        }
 
     try:
         from app.tools.factory import build_tool_registry
@@ -994,7 +1115,8 @@ async def _execute_tool_node(
         if unresolved:
             logger.warning(
                 "Tool node %s has unresolved placeholders in args: %s",
-                node.get("id"), unresolved,
+                node.get("id"),
+                unresolved,
             )
 
         # For shell_exec nodes: AI-generated scripts often reference `input_data` as a
@@ -1030,7 +1152,11 @@ async def _execute_tool_node(
 
 
 async def _execute_api_call_node(
-    *, user_id: str, node: dict[str, Any], previous_outputs: dict[str, Any], variables: dict[str, Any] | None = None
+    *,
+    user_id: str,
+    node: dict[str, Any],
+    previous_outputs: dict[str, Any],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a dedicated api_call node by making an HTTP request with secret substitution."""
     from app.tools.builtin.http_tools import HttpRequestTool, HttpRequestInput
@@ -1065,7 +1191,9 @@ async def _execute_api_call_node(
     # Build body
     body: dict[str, Any] | str | None = None
     if body_type == "json" and body_content:
-        rendered_body = await _render_with_secrets(body_content, previous_outputs, variables, user_id)
+        rendered_body = await _render_with_secrets(
+            body_content, previous_outputs, variables, user_id
+        )
         try:
             body = json.loads(rendered_body)
         except json.JSONDecodeError:
@@ -1102,7 +1230,7 @@ async def _execute_api_call_node(
 def _scan_graph_for_secret_refs(graph: dict[str, Any]) -> set[str]:
     """Scan all node data in the graph for {{UPPERCASE_KEY}} style secret references."""
     found: set[str] = set()
-    secret_pattern = re.compile(r'\{\{([A-Z][A-Z0-9_]*)\}\}')
+    secret_pattern = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 
     def scan_value(v: Any) -> None:
         if isinstance(v, str):
