@@ -125,6 +125,8 @@ export default function TeamPage(): React.JSX.Element {
   const [promptDirty, setPromptDirty] = React.useState(false);
   const [exitDialogOpen, setExitDialogOpen] = React.useState(false);
   const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
+  const [isUploadingSkill, setIsUploadingSkill] = React.useState(false);
+  const [togglingSkillName, setTogglingSkillName] = React.useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = React.useState("");
   const [skillsSearchQuery, setSkillsSearchQuery] = React.useState("");
@@ -302,8 +304,8 @@ export default function TeamPage(): React.JSX.Element {
   }
 
   async function toggleGlobalSkill(skill: SkillPublic) {
-    if (!skill.eligible || isBusy) return;
-    setIsBusy(true);
+    if (!skill.eligible || togglingSkillName) return;
+    setTogglingSkillName(skill.name);
     setError(null);
     try {
       if (skill.enabled) {
@@ -315,13 +317,13 @@ export default function TeamPage(): React.JSX.Element {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update skill");
     } finally {
-      setIsBusy(false);
+      setTogglingSkillName(null);
     }
   }
 
   async function handleSkillUpload(file: File | null) {
     if (!file) return;
-    setIsBusy(true);
+    setIsUploadingSkill(true);
     setError(null);
     try {
       await installSkillZip(file);
@@ -329,7 +331,7 @@ export default function TeamPage(): React.JSX.Element {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to install skill");
     } finally {
-      setIsBusy(false);
+      setIsUploadingSkill(false);
     }
   }
 
@@ -619,11 +621,11 @@ export default function TeamPage(): React.JSX.Element {
                     <Input
                       type="file"
                       accept=".zip,application/zip"
-                      disabled={isBusy}
+                      disabled={isUploadingSkill}
                       onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
                       className="max-w-sm"
                     />
-                    {isBusy && (
+                    {isUploadingSkill && (
                       <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
                     )}
                   </div>
@@ -687,7 +689,7 @@ export default function TeamPage(): React.JSX.Element {
                         </div>
                         <button
                           type="button"
-                          disabled={isBusy || !s.eligible}
+                          disabled={togglingSkillName === s.name || !s.eligible}
                           onClick={() => void toggleGlobalSkill(s)}
                           className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                             s.enabled
