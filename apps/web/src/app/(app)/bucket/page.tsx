@@ -371,7 +371,7 @@ export default function BucketPage(): React.JSX.Element {
                   {notes.map((note) => (
                     <div
                       key={note.id}
-                      className="group relative rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/30"
+                      className="group relative rounded-lg border border-border bg-card p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30"
                     >
                       {editingNoteId === note.id ? (
                         /* Inline edit mode */

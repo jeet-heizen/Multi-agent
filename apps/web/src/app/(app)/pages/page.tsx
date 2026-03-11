@@ -101,7 +101,7 @@ export default function PagesPage(): React.JSX.Element {
             {pages.map((page) => (
               <Card
                 key={page.id}
-                className="cursor-pointer transition-colors hover:bg-muted/50"
+                className="cursor-pointer transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-muted/50"
                 onClick={() => router.push(`/pages/${page.id}`)}
               >
                 <CardContent className="flex items-start justify-between p-4">

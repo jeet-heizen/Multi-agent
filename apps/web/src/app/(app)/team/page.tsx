@@ -411,7 +411,7 @@ export default function TeamPage(): React.JSX.Element {
                       const card = (
                         <div
                           key={agent.id}
-                          className="group relative cursor-pointer rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                          className="group relative cursor-pointer rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                           onClick={() => openEditSheet(agent)}
                         >
                           <button
@@ -478,7 +478,7 @@ export default function TeamPage(): React.JSX.Element {
                           card,
                           <div
                             key="calendar-agent"
-                            className="group rounded-xl border border-border p-4 transition-colors hover:bg-accent/20 cursor-pointer"
+                            className="group rounded-xl border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                             onClick={() => router.push("/calendar")}
                           >
                             <div className="flex items-start gap-3">
@@ -580,7 +580,7 @@ export default function TeamPage(): React.JSX.Element {
                     {skills.map((s) => (
                       <div
                         key={s.name}
-                        className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+                        className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                       >
                         <div className="flex items-start gap-3">
                           <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
