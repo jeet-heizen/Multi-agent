@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow } from "lucide-react";
+import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import ReactMarkdown from "react-markdown";
@@ -447,6 +447,8 @@ function ChatInner(): React.JSX.Element {
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
 
+  const [browserViewerUrl, setBrowserViewerUrl] = React.useState<string | null>(null);
+
   // Streaming state — kept in refs to avoid re-rendering all messages on every token
   const [streamContent, setStreamContent] = React.useState("");
   const [streamActivities, setStreamActivities] = React.useState<ActivityItem[]>([]);
@@ -675,6 +677,10 @@ function ChatInner(): React.JSX.Element {
           setStreamActivities((prev) => [...prev, { kind: "delegate_end", agent: ev.agent, ts: Date.now() }]);
         } else if (ev.type === "artifact") {
           setStreamArtifacts((prev) => [...prev, ev.artifact]);
+        } else if (ev.type === "browser_panel") {
+          setBrowserViewerUrl(ev.viewer_url);
+        } else if (ev.type === "browser_panel_close") {
+          setBrowserViewerUrl(null);
         }
       }
 
@@ -914,8 +920,9 @@ function ChatInner(): React.JSX.Element {
         </div>
       </aside>
 
-      {/* Chat area */}
-      <section className="flex flex-1 min-h-0 flex-col">
+      {/* Chat area + optional live browser panel */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <section className={`flex min-h-0 flex-col transition-all duration-300 ${browserViewerUrl ? "w-1/2" : "flex-1"}`}>
         {/* Header */}
         <header className="flex items-center justify-between border-b border-border px-6 py-3">
           <div className="flex items-center gap-3">
@@ -1043,6 +1050,33 @@ function ChatInner(): React.JSX.Element {
           </p>
         </div>
       </section>
+
+      {/* Live browser panel — shown when a browser tool is active */}
+      {browserViewerUrl && (
+        <div className="flex w-1/2 min-h-0 flex-col border-l border-border bg-background">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
+            <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+              <span className="inline-flex size-2 rounded-full bg-green-500 animate-pulse" />
+              <Monitor className="size-3.5" />
+              Live Browser
+            </span>
+            <button
+              className="flex size-6 items-center justify-center rounded hover:bg-accent"
+              onClick={() => setBrowserViewerUrl(null)}
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <iframe
+            src={browserViewerUrl}
+            className="flex-1 w-full border-0"
+            sandbox="allow-same-origin allow-scripts"
+            title="Live browser session"
+          />
+        </div>
+      )}
+
+      </div>{/* end chat+panel flex row */}
     </div>
   );
 }

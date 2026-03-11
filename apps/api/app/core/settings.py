@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     TUNNEL_URL: str | None = None
     google_api_key: str | None = None
 
+    STEEL_API_KEY: str | None = None
+    STEEL_BASE_URL: str = "https://api.steel.dev"
+    STEEL_SESSION_TIMEOUT: int = 900
+
+    # LLM used internally by the browser-use agent for vision/reasoning.
+    # Defaults to the global OpenAI config. Override to use a different provider.
+    BROWSER_USE_PROVIDER: str = "openai"
+    BROWSER_USE_MODEL: str = "gpt-4o"
+    BROWSER_TASK_TIMEOUT_SECONDS: int = 120
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]
 
