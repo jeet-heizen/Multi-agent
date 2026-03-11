@@ -75,7 +75,8 @@ async def _model_config_for_agent(agent: object, user_id: str) -> ModelConfig | 
 
 
 async def build_conversation_turn_app(
-    *, user_id: str, conversation_id: str, extra_context: str | None = None
+    *, user_id: str, conversation_id: str, extra_context: str | None = None,
+    mention_names: list[str] | None = None,
 ) -> tuple[object, dict[str, object]]:
     conversation = await prisma.conversation.find_unique(where={"id": conversation_id})
     if conversation is None or conversation.userId != user_id:
@@ -93,13 +94,20 @@ async def build_conversation_turn_app(
     ctx = ToolContext(user_id=user_id, agent_id=agent.id, conversation_id=conversation.id)
     messages = history_to_langgraph_messages(history)
 
-    # Inject mention context by prepending to the last user message
+    # Inject mention context by prepending to the last user message.
+    # Strip @mention names from the user text so the agent doesn't
+    # confuse them with keywords in the actual request.
     if extra_context and messages:
         from langchain_core.messages import HumanMessage
         last = messages[-1]
         if hasattr(last, "content") and isinstance(last.content, str):
+            user_text = last.content
+            for name in (mention_names or []):
+                user_text = user_text.replace(f"<@{name}> ", "").replace(f"<@{name}>", "")
+                user_text = user_text.replace(f"@{name} ", "").replace(f"@{name}", "")
+            user_text = user_text.strip()
             messages = list(messages[:-1]) + [
-                HumanMessage(content=f"{extra_context}\n\n---\nUser request: {last.content}")
+                HumanMessage(content=f"{extra_context}\n\n---\nUser request: {user_text}")
             ]
 
     input_state: dict[str, object] = {"messages": messages}

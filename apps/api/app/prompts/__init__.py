@@ -10,11 +10,14 @@ if TYPE_CHECKING:
     from app.tools.registry import ToolRegistry
 
 _PROMPTS_DIR = Path(__file__).parent
-_BASE_PROMPT = (_PROMPTS_DIR / "main_agent.md").read_text()
+
+
+def _read_base_prompt() -> str:
+    return (_PROMPTS_DIR / "main_agent.md").read_text()
 
 
 def load_main_agent_prompt() -> str:
-    return _BASE_PROMPT
+    return _read_base_prompt()
 
 
 def _safe_suffix(value: str) -> str:
@@ -30,7 +33,7 @@ def build_supervisor_prompt(
     registry: ToolRegistry,
     sub_agents: list[Agent],
 ) -> str:
-    prompt = base_prompt or _BASE_PROMPT
+    prompt = base_prompt or _read_base_prompt()
 
     # --- dynamic tools section ---
     tools = registry.list_tools()

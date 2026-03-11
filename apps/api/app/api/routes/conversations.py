@@ -70,9 +70,14 @@ def _resolve_channel(conversation) -> str:
 
 async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
     """Fetch content for @mentioned entities and format as AI context."""
+    import logging
+    _mc_log = logging.getLogger("app.mention_context")
     if not mentions:
         return None
-    parts: list[str] = ["The user is referencing the following items via @mentions. Use these when fulfilling the request:\n"]
+    parts: list[str] = [
+        "The user is referencing the following items via @mentions.\n"
+    ]
+    has_workflow_runs = False
     for mention in mentions:
         if mention.type == "page":
             page = await prisma.page.find_unique(where={"id": mention.id})
@@ -86,13 +91,52 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> s
         elif mention.type == "workflow":
             wf = await prisma.workflow.find_unique(where={"id": mention.id})
             if wf and wf.userId == user_id:
-                parts.append(
+                wf_parts = [
                     f"--- WORKFLOW: \"{mention.name}\" (id: {mention.id}) ---\n"
                     f"Trigger: {wf.triggerType}, Enabled: {wf.enabled}\n"
                     f"To run this workflow use the `workflow_run` tool with workflow_id=\"{mention.id}\".\n"
                     f"To update this workflow use the `workflow_update` tool with workflow_id=\"{mention.id}\".\n"
+                    f"To list past runs use the `workflow_list_runs` tool with workflow_id=\"{mention.id}\".\n"
+                ]
+                recent_runs = await prisma.workflowrun.find_many(
+                    where={"workflowId": mention.id},
+                    order={"startedAt": "desc"},
+                    take=5,
                 )
-    return "\n".join(parts) if len(parts) > 1 else None
+                _mc_log.info("Workflow %s: found %d recent runs", mention.id, len(recent_runs))
+                if recent_runs:
+                    has_workflow_runs = True
+                    wf_parts.append(f"Recent runs ({len(recent_runs)} most recent):\n")
+                    for run in recent_runs:
+                        output = run.output
+                        if isinstance(output, str):
+                            try:
+                                output = json.loads(output)
+                            except (json.JSONDecodeError, TypeError):
+                                pass
+                        output_preview = json.dumps(output, default=str)[:4000] if output else "No output"
+                        wf_parts.append(
+                            f"  - Run {run.id}: status={run.status}, "
+                            f"started={run.startedAt.isoformat() if run.startedAt else 'N/A'}, "
+                            f"finished={run.finishedAt.isoformat() if run.finishedAt else 'N/A'}\n"
+                            f"    Output: {output_preview}\n"
+                        )
+                else:
+                    wf_parts.append("No runs recorded yet.\n")
+                parts.append("".join(wf_parts))
+    if has_workflow_runs:
+        parts.insert(0,
+            "=== WORKFLOW RUN DATA IS INCLUDED BELOW ===\n"
+            "You MUST answer the user's question directly using the workflow run outputs provided here.\n"
+            "DO NOT delegate to any sub-agent. DO NOT search Gmail or any other service.\n"
+            "The run outputs below are the authoritative data the user is asking about.\n"
+            "================================================\n\n"
+        )
+    result = "\n".join(parts) if len(parts) > 1 else None
+    _mc_log.info("Mention context length: %d chars", len(result) if result else 0)
+    if result:
+        _mc_log.info("Mention context preview: %.500s", result)
+    return result
 
 
 @router.get("", response_model=list[ConversationPublic])
@@ -247,12 +291,14 @@ async def run_chat_turn(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
     mention_context = await _build_mention_context(payload.mentions, user_id=current_user.id)
+    mention_names = [m.name for m in payload.mentions] if payload.mentions else None
 
     try:
         app, input_state = await build_conversation_turn_app(
             user_id=current_user.id,
             conversation_id=conversation_id,
             extra_context=mention_context,
+            mention_names=mention_names,
         )
     except ChatRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

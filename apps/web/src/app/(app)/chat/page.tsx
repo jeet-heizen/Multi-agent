@@ -389,6 +389,35 @@ function formatRunTimestamp(dateStr: string): string {
   return `${dateFormatted}, ${time}`;
 }
 
+function renderContentWithMentionPills(content: string, variant: "user" | "assistant" = "user") {
+  const parts = content.split(/(<@[^>]+>)/g);
+  if (parts.length === 1) return <span className="whitespace-pre-wrap">{content}</span>;
+  return (
+    <span className="whitespace-pre-wrap">
+      {parts.map((part, i) => {
+        const match = part.match(/^<@(.+)>$/);
+        if (match) {
+          return (
+            <span
+              key={i}
+              className={[
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium align-middle mx-0.5",
+                variant === "user"
+                  ? "bg-primary-foreground/20 text-primary-foreground"
+                  : "border border-primary/30 bg-primary/10 text-primary",
+              ].join(" ")}
+            >
+              <GitBranch className="size-3 inline" />
+              {match[1]}
+            </span>
+          );
+        }
+        return <React.Fragment key={i}>{part}</React.Fragment>;
+      })}
+    </span>
+  );
+}
+
 // Memoized message bubble — prevents re-rendering every message when one is streaming
 const MessageBubble = React.memo(function MessageBubble({
   message,
@@ -447,7 +476,7 @@ const MessageBubble = React.memo(function MessageBubble({
             </div>
           )
         ) : (
-          <div className="whitespace-pre-wrap">{message.content}</div>
+          <div>{renderContentWithMentionPills(message.content, "user")}</div>
         )}
         <div className={[
           "mt-1 text-[10px]",
@@ -510,6 +539,7 @@ function ChatInner(): React.JSX.Element {
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [mentions, setMentions] = React.useState<MentionItem[]>([]);
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = React.useState(0);
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
 
@@ -534,6 +564,43 @@ function ChatInner(): React.JSX.Element {
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
   const [showScrollToTop, setShowScrollToTop] = React.useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = React.useState(false);
+
+  // Resizable sidebar
+  const [sidebarWidth, setSidebarWidth] = React.useState(288);
+  const isDraggingRef = React.useRef(false);
+  const startXRef = React.useRef(0);
+  const startWidthRef = React.useRef(288);
+
+  React.useEffect(() => {
+    function onMouseMove(e: MouseEvent) {
+      if (!isDraggingRef.current) return;
+      const delta = e.clientX - startXRef.current;
+      const newWidth = Math.min(Math.max(startWidthRef.current + delta, 200), 600);
+      setSidebarWidth(newWidth);
+    }
+    function onMouseUp() {
+      if (!isDraggingRef.current) return;
+      isDraggingRef.current = false;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    }
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  function startSidebarResize(e: React.MouseEvent) {
+    e.preventDefault();
+    isDraggingRef.current = true;
+    startXRef.current = e.clientX;
+    startWidthRef.current = sidebarWidth;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }
+
   // Track whether initial load has run to prevent re-fetching on searchParams reference changes
   const hasLoadedRef = React.useRef(false);
 
@@ -664,6 +731,10 @@ function ChatInner(): React.JSX.Element {
     return [...pageItems, ...wfItems].slice(0, 8);
   }, [mentionQuery, pages, workflows]);
 
+  React.useEffect(() => {
+    setMentionIndex(mentionItems.length - 1);
+  }, [mentionItems.length, mentionQuery]);
+
   function handleChatInput(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
     setDraft(value);
@@ -683,8 +754,9 @@ function ChatInner(): React.JSX.Element {
     const before = draft.slice(0, cursor);
     const match = before.match(/@([a-zA-Z0-9 _-]*)$/);
     if (match) {
-      const newBefore = before.slice(0, -match[0].length) + `@${item.name} `;
-      setDraft(newBefore + draft.slice(cursor));
+      const newBefore = before.slice(0, -match[0].length);
+      const newDraft = newBefore + draft.slice(cursor);
+      setDraft(newDraft);
     }
     setMentions((prev) => prev.some((m) => m.id === item.id) ? prev : [...prev, item]);
     setMentionQuery(null);
@@ -769,18 +841,23 @@ function ChatInner(): React.JSX.Element {
   async function onSend(overrideText?: string) {
     if (!selectedConversationId) return;
     const content = (overrideText ?? draft).trim();
-    if (!content) return;
-
     const sentMentions = overrideText ? [] : mentions;
+    if (!content && sentMentions.length === 0) return;
+
     setDraft("");
     setMentions([]);
     setMentionQuery(null);
     setError(null);
 
+    const mentionPrefix = sentMentions.length > 0
+      ? sentMentions.map((m) => `<@${m.name}>`).join(" ") + " "
+      : "";
+    const displayContent = (mentionPrefix + content).trim();
+
     const tempUser: MessagePublic = {
       id: `temp-user-${Date.now()}`,
       role: "user",
-      content,
+      content: displayContent,
       createdAt: new Date().toISOString(),
     };
 
@@ -802,7 +879,7 @@ function ChatInner(): React.JSX.Element {
     };
 
     try {
-      for await (const ev of runTurnStream({ conversationId: selectedConversationId, content, mentions: sentMentions })) {
+      for await (const ev of runTurnStream({ conversationId: selectedConversationId, content: displayContent, mentions: sentMentions })) {
         if (ev.type === "token") {
           streamAccRef.current += ev.value;
           scheduleFlush();
@@ -927,12 +1004,33 @@ function ChatInner(): React.JSX.Element {
       setMentionQuery(null);
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (mentionQuery !== null && mentionItems.length > 0) {
-        selectMention(mentionItems[0]);
+
+    if (mentionQuery !== null && mentionItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((prev) => (prev + 1) % mentionItems.length);
         return;
       }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex((prev) => (prev - 1 + mentionItems.length) % mentionItems.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        selectMention(mentionItems[mentionIndex]);
+        return;
+      }
+    }
+
+    if (e.key === "Backspace" && draft === "" && mentions.length > 0) {
+      e.preventDefault();
+      removeMention(mentions[mentions.length - 1].id);
+      return;
+    }
+
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
       void onSend();
     }
   }
@@ -940,7 +1038,7 @@ function ChatInner(): React.JSX.Element {
   return (
     <div className="flex h-full min-h-0">
       {/* Conversation sidebar */}
-      <aside className="flex w-72 min-h-0 flex-col overflow-hidden border-r border-border bg-card">
+      <aside className="flex min-h-0 flex-col overflow-hidden border-r border-border bg-card" style={{ width: sidebarWidth }}>
         <div className="flex items-center justify-between border-b border-border p-4">
           <h2 className="text-sm font-semibold">Playground</h2>
           <Button
@@ -1196,6 +1294,12 @@ function ChatInner(): React.JSX.Element {
         </div>
       </aside>
 
+      {/* Resize handle */}
+      <div
+        onMouseDown={startSidebarResize}
+        className="w-1 cursor-col-resize hover:bg-primary/30 active:bg-primary/50 transition-colors shrink-0"
+      />
+
       {/* Chat area + optional live browser panel */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
       <section className={`flex min-h-0 flex-col transition-all duration-300 ${browserViewerUrl ? "w-1/2" : "flex-1"}`}>
@@ -1367,23 +1471,6 @@ function ChatInner(): React.JSX.Element {
         {/* Input — hidden in reader mode */}
         {!groupReaderMode && <div className="border-t border-border p-4">
           <div className="mx-auto w-full max-w-3xl">
-            {/* Mention chips */}
-            {mentions.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {mentions.map((m) => (
-                  <span
-                    key={m.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs text-primary"
-                  >
-                    {m.type === "page" ? <FileText className="size-3" /> : <GitBranch className="size-3" />}
-                    {m.name}
-                    <button onClick={() => removeMention(m.id)} className="hover:text-destructive">
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
             <div className="relative flex items-end gap-2">
               <div className="relative flex-1">
                 {/* @ mention dropdown */}
@@ -1392,38 +1479,75 @@ function ChatInner(): React.JSX.Element {
                     <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground border-b border-border">
                       Pages &amp; Workflows
                     </div>
-                    {mentionItems.map((item) => (
-                      <button
-                        key={item.id}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground text-left"
-                        onMouseDown={(e) => { e.preventDefault(); selectMention(item); }}
-                      >
-                        {item.type === "page"
-                          ? <FileText className="size-4 shrink-0 text-blue-500" />
-                          : <GitBranch className="size-4 shrink-0 text-orange-500" />
-                        }
-                        <span className="truncate">{item.name}</span>
-                        <span className="ml-auto text-[10px] text-muted-foreground shrink-0">{item.type}</span>
-                      </button>
-                    ))}
+                    {mentionItems.map((item, i) => {
+                      const active = i === mentionIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          className={[
+                            "flex w-full items-center gap-2 px-3 py-2.5 text-sm text-left transition-colors border-l-2",
+                            active
+                              ? "bg-primary/15 border-l-primary text-foreground font-medium"
+                              : "border-l-transparent hover:bg-accent/60 text-muted-foreground",
+                          ].join(" ")}
+                          onMouseDown={(e) => { e.preventDefault(); selectMention(item); }}
+                          onMouseEnter={() => setMentionIndex(i)}
+                        >
+                          <div className={[
+                            "flex size-6 items-center justify-center rounded-md shrink-0",
+                            active
+                              ? item.type === "page" ? "bg-blue-500/20" : "bg-orange-500/20"
+                              : "bg-muted",
+                          ].join(" ")}>
+                            {item.type === "page"
+                              ? <FileText className={`size-3.5 ${active ? "text-blue-400" : "text-muted-foreground"}`} />
+                              : <GitBranch className={`size-3.5 ${active ? "text-orange-400" : "text-muted-foreground"}`} />
+                            }
+                          </div>
+                          <span className="truncate">{item.name}</span>
+                          <span className={`ml-auto text-[10px] shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`}>{item.type}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
-                <textarea
-                  ref={chatInputRef}
-                  value={draft}
-                  onChange={handleChatInput}
-                  onKeyDown={handleKeyDown}
-                  placeholder={`Send a message to ${selectedAgent?.name ?? "agent"}… (@ to mention a page or workflow)`}
-                  disabled={runningConversationId === selectedConversationId || !selectedConversationId}
-                  rows={1}
-                  className="flex w-full rounded-xl border border-input bg-card px-3 py-3 pr-20 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 resize-none min-h-[48px] max-h-40 overflow-y-auto"
-                  style={{ height: "48px", lineHeight: "1.5" }}
-                  onInput={(e) => {
-                    const t = e.currentTarget;
-                    t.style.height = "48px";
-                    t.style.height = Math.min(t.scrollHeight, 160) + "px";
-                  }}
-                />
+                <div
+                  className="flex w-full items-center gap-1.5 rounded-xl border border-input bg-card ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 min-h-[48px] max-h-40 overflow-y-auto px-3"
+                  onClick={() => chatInputRef.current?.focus()}
+                >
+                  {/* Mention pills inline with text */}
+                  {mentions.map((m) => (
+                    <span
+                      key={m.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-xs text-primary select-none whitespace-nowrap shrink-0"
+                    >
+                      {m.type === "page" ? <FileText className="size-3" /> : <GitBranch className="size-3" />}
+                      {m.name}
+                      <button
+                        onClick={(e) => { e.stopPropagation(); removeMention(m.id); }}
+                        className="hover:text-destructive"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <textarea
+                    ref={chatInputRef}
+                    value={draft}
+                    onChange={handleChatInput}
+                    onKeyDown={handleKeyDown}
+                    placeholder={mentions.length > 0 ? "Type your message…" : `Send a message to ${selectedAgent?.name ?? "agent"}… (@ to mention)`}
+                    disabled={runningConversationId === selectedConversationId || !selectedConversationId}
+                    rows={1}
+                    className="flex-1 min-w-0 bg-transparent py-3 pr-16 text-sm placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 resize-none border-0"
+                    style={{ height: "48px", lineHeight: "1.5" }}
+                    onInput={(e) => {
+                      const t = e.currentTarget;
+                      t.style.height = "48px";
+                      t.style.height = Math.min(t.scrollHeight, 160) + "px";
+                    }}
+                  />
+                </div>
                 <div className="absolute right-2 bottom-1.5 flex items-center gap-1">
                   <button className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
                     <Mic className="size-4" />
@@ -1432,7 +1556,7 @@ function ChatInner(): React.JSX.Element {
                     size="icon"
                     className="size-8 rounded-lg"
                     onClick={() => void onSend()}
-                    disabled={runningConversationId === selectedConversationId || !draft.trim()}
+                    disabled={runningConversationId === selectedConversationId || (!draft.trim() && mentions.length === 0)}
                   >
                     <Send className="size-4" />
                   </Button>

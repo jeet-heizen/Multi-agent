@@ -114,6 +114,62 @@ class WorkflowRunTool:
         }
 
 
+class WorkflowListRunsInput(BaseModel):
+    workflow_id: str = Field(description="The ID of the workflow to fetch runs for.")
+    limit: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        description="Maximum number of recent runs to return (default 5, max 20).",
+    )
+
+
+@dataclass(frozen=True)
+class WorkflowListRunsTool:
+    name: str = "workflow_list_runs"
+    description: str = (
+        "Retrieve recent runs and their outputs for a workflow. Use this when the user asks about "
+        "past executions, results, or output of a workflow. Returns run status, timestamps, and "
+        "the full output from each node."
+    )
+    input_model: type[BaseModel] = WorkflowListRunsInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        import json
+
+        p = cast(WorkflowListRunsInput, payload)
+        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        if wf is None or wf.userId != ctx.user_id:
+            return {"error": "Workflow not found"}
+
+        runs = await prisma.workflowrun.find_many(
+            where={"workflowId": p.workflow_id},
+            order={"startedAt": "desc"},
+            take=p.limit,
+        )
+        run_list = []
+        for r in runs:
+            output = r.output
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except (json.JSONDecodeError, TypeError):
+                    pass
+            run_list.append({
+                "run_id": r.id,
+                "status": r.status,
+                "started_at": r.startedAt.isoformat() if r.startedAt else None,
+                "finished_at": r.finishedAt.isoformat() if r.finishedAt else None,
+                "output": output,
+            })
+        return {
+            "workflow_id": p.workflow_id,
+            "workflow_name": wf.name,
+            "total_runs_returned": len(run_list),
+            "runs": run_list,
+        }
+
+
 class WorkflowUpdateInput(BaseModel):
     workflow_id: str = Field(description="The ID of the workflow to update.")
     name: str | None = Field(default=None, max_length=200, description="New name for the workflow.")
