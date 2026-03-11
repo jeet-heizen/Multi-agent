@@ -4,6 +4,7 @@ import Link from "next/link";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
+  BarChart3,
   Bot,
   Loader2,
   MessageSquare,
@@ -54,8 +55,15 @@ import type { AgentPublic } from "@/features/agents/types/agents-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import { listUserTools } from "@/features/user-tools/api/user-tools-api";
 import type { UserToolPublic } from "@/features/user-tools/types/user-tool-types";
-import { listSkills, installSkillZip } from "@/features/skills/api/skills-api";
+import {
+  listSkills,
+  installSkillZip,
+  enableSkill,
+  disableSkill,
+} from "@/features/skills/api/skills-api";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
+import { listConversations, listMessages } from "@/features/chat/api/chat-api";
+import type { ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -83,8 +91,8 @@ function StatusBadge({ agent }: { agent: AgentPublic }) {
       className={[
         "rounded-full px-2 py-0.5 text-[10px] font-medium",
         hasModel
-          ? "bg-emerald-500/15 text-emerald-500"
-          : "bg-muted text-muted-foreground",
+          ? "bg-emerald-500/15 text-emerald-400"
+          : "bg-amber-500/15 text-amber-400",
       ].join(" ")}
     >
       {hasModel ? "active" : "idle"}
@@ -117,8 +125,18 @@ export default function TeamPage(): React.JSX.Element {
   const [promptDirty, setPromptDirty] = React.useState(false);
   const [exitDialogOpen, setExitDialogOpen] = React.useState(false);
   const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
+  const [isUploadingSkill, setIsUploadingSkill] = React.useState(false);
+  const [togglingSkillName, setTogglingSkillName] = React.useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = React.useState("");
+  const [skillsSearchQuery, setSkillsSearchQuery] = React.useState("");
+
+  // Usage tab state
+  const [usageRuns, setUsageRuns] = React.useState<
+    (ConversationPublic & { messageCount: number })[]
+  >([]);
+  const [usageLoading, setUsageLoading] = React.useState(false);
+  const [usageLoaded, setUsageLoaded] = React.useState<string | null>(null);
 
   // Keep editAgent in sync with agents array
   const selected = React.useMemo(
@@ -131,6 +149,17 @@ export default function TeamPage(): React.JSX.Element {
     const q = searchQuery.toLowerCase();
     return agents.filter((a) => a.name.toLowerCase().includes(q));
   }, [agents, searchQuery]);
+
+  const filteredSkillsList = React.useMemo(() => {
+    if (!skillsSearchQuery) return skills;
+    const q = skillsSearchQuery.toLowerCase();
+    return skills.filter((s) => {
+      return (
+        s.name.toLowerCase().includes(q) ||
+        (s.description ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [skills, skillsSearchQuery]);
 
   const sortedFilteredAgents = React.useMemo(() => {
     return [...filteredAgents].sort((a, b) => {
@@ -195,6 +224,10 @@ export default function TeamPage(): React.JSX.Element {
     setPromptDirty(false);
     setModelError(null);
     setError(null);
+    if (usageLoaded !== agent.id) {
+      setUsageLoaded(null);
+      setUsageRuns([]);
+    }
     setSheetOpen(true);
   }
 
@@ -270,9 +303,27 @@ export default function TeamPage(): React.JSX.Element {
     }
   }
 
+  async function toggleGlobalSkill(skill: SkillPublic) {
+    if (!skill.eligible || togglingSkillName) return;
+    setTogglingSkillName(skill.name);
+    setError(null);
+    try {
+      if (skill.enabled) {
+        await disableSkill(skill.name);
+      } else {
+        await enableSkill(skill.name);
+      }
+      await reloadSkills();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update skill");
+    } finally {
+      setTogglingSkillName(null);
+    }
+  }
+
   async function handleSkillUpload(file: File | null) {
     if (!file) return;
-    setIsBusy(true);
+    setIsUploadingSkill(true);
     setError(null);
     try {
       await installSkillZip(file);
@@ -280,7 +331,7 @@ export default function TeamPage(): React.JSX.Element {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to install skill");
     } finally {
-      setIsBusy(false);
+      setIsUploadingSkill(false);
     }
   }
 
@@ -335,13 +386,43 @@ export default function TeamPage(): React.JSX.Element {
     setSheetOpen(false);
   }
 
+  async function loadUsage(agentId: string) {
+    if (usageLoaded === agentId) return;
+    setUsageLoading(true);
+    try {
+      const allConversations = await listConversations();
+      const agentConvos = allConversations.filter((c) => c.agentId === agentId);
+
+      const withCounts = await Promise.all(
+        agentConvos.slice(0, 50).map(async (c) => {
+          try {
+            const msgs = await listMessages(c.id);
+            return { ...c, messageCount: msgs.length };
+          } catch {
+            return { ...c, messageCount: 0 };
+          }
+        }),
+      );
+
+      withCounts.sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      );
+      setUsageRuns(withCounts);
+      setUsageLoaded(agentId);
+    } catch {
+      setUsageRuns([]);
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
   // ── Render ──────────────────────────────────────────────────────────
 
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
       <div className="border-b border-border px-6 py-4">
-        <h1 className="text-xl font-semibold">Team</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Team</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Manage your agents, skills, and tools.
         </p>
@@ -411,7 +492,7 @@ export default function TeamPage(): React.JSX.Element {
                       const card = (
                         <div
                           key={agent.id}
-                          className="group relative cursor-pointer rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                          className="group relative cursor-pointer rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                           onClick={() => openEditSheet(agent)}
                         >
                           <button
@@ -452,23 +533,6 @@ export default function TeamPage(): React.JSX.Element {
                               </div>
                             </div>
                           </div>
-
-                          {/* Action buttons */}
-                          <div className="mt-4 flex items-center justify-end">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleChat(agent);
-                              }}
-                            >
-                              <MessageSquare className="size-3.5" />
-                              Chat
-                              <ExternalLink className="size-3" />
-                            </Button>
-                          </div>
                         </div>
                       );
 
@@ -478,7 +542,7 @@ export default function TeamPage(): React.JSX.Element {
                           card,
                           <div
                             key="calendar-agent"
-                            className="group rounded-xl border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                            className="group rounded-xl border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                             onClick={() => router.push("/calendar")}
                           >
                             <div className="flex items-start gap-3">
@@ -490,7 +554,7 @@ export default function TeamPage(): React.JSX.Element {
                                   <span className="truncate text-sm font-semibold">
                                     Calendar Agent
                                   </span>
-                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-500">
+                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-400">
                                     active
                                   </span>
                                 </div>
@@ -557,11 +621,11 @@ export default function TeamPage(): React.JSX.Element {
                     <Input
                       type="file"
                       accept=".zip,application/zip"
-                      disabled={isBusy}
+                      disabled={isUploadingSkill}
                       onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
                       className="max-w-sm"
                     />
-                    {isBusy && (
+                    {isUploadingSkill && (
                       <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
                     )}
                   </div>
@@ -569,18 +633,29 @@ export default function TeamPage(): React.JSX.Element {
                   <Separator className="my-6" />
 
                   {/* Skills List */}
-                  <div className="mb-4">
-                    <h3 className="text-lg font-semibold">Available Skills</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Enable skills for your agents to extend their capabilities.
-                    </p>
+                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="text-lg font-semibold">Available Skills</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Enable skills for your agents to extend their capabilities.
+                      </p>
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        placeholder="Search skills..."
+                        value={skillsSearchQuery}
+                        onChange={(e) => setSkillsSearchQuery(e.target.value)}
+                        className="h-9 pl-9"
+                      />
+                    </div>
                   </div>
 
                   <div className="space-y-3">
-                    {skills.map((s) => (
+                    {filteredSkillsList.map((s) => (
                       <div
                         key={s.name}
-                        className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                        className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
                       >
                         <div className="flex items-start gap-3">
                           <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
@@ -612,18 +687,32 @@ export default function TeamPage(): React.JSX.Element {
                             </div>
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                        <button
+                          type="button"
+                          disabled={togglingSkillName === s.name || !s.eligible}
+                          onClick={() => void toggleGlobalSkill(s)}
+                          className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                             s.enabled
-                              ? "bg-emerald-500/15 text-emerald-500"
-                              : "bg-muted text-muted-foreground"
-                          }`}
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                              : "border-muted-foreground/20 bg-muted/10 text-muted-foreground hover:bg-muted/20"
+                          } ${!s.eligible ? "opacity-50 cursor-not-allowed" : ""}`}
                         >
-                          {s.enabled ? "Enabled" : "Disabled"}
-                        </span>
+                          <span
+                            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                              s.enabled ? "bg-emerald-500/80" : "bg-muted-foreground/40"
+                            }`}
+                          >
+                            <span
+                              className={`absolute left-0.5 h-3 w-3 rounded-full bg-background shadow-sm transition-transform ${
+                                s.enabled ? "translate-x-3" : "translate-x-0"
+                              }`}
+                            />
+                          </span>
+                          <span>{s.enabled ? "Enabled" : "Disabled"}</span>
+                        </button>
                       </div>
                     ))}
-                    {skills.length === 0 && (
+                    {filteredSkillsList.length === 0 && (
                       <p className="py-12 text-center text-sm text-muted-foreground">
                         No skills installed.
                       </p>
@@ -837,6 +926,15 @@ export default function TeamPage(): React.JSX.Element {
                     <TabsTrigger value="agent-skills" className="flex-1">
                       Skills
                     </TabsTrigger>
+                    <TabsTrigger
+                      value="agent-usage"
+                      className="flex-1"
+                      onClick={() => {
+                        if (selected) void loadUsage(selected.id);
+                      }}
+                    >
+                      Usage
+                    </TabsTrigger>
                   </TabsList>
 
                   {/* ── Settings Tab ── */}
@@ -1025,6 +1123,104 @@ export default function TeamPage(): React.JSX.Element {
                       </Link>
                       .
                     </p>
+                  </TabsContent>
+
+                  {/* ── Usage Tab ── */}
+                  <TabsContent value="agent-usage" className="mt-4">
+                    {usageLoading ? (
+                      <div className="flex flex-col items-center justify-center py-12">
+                        <Loader2 className="size-6 animate-spin text-muted-foreground" />
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          Loading usage data...
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Summary cards */}
+                        <div className="grid grid-cols-3 gap-3 mb-5">
+                          <div className="rounded-lg border border-border p-3 text-center">
+                            <p className="text-xs text-muted-foreground">Total Runs</p>
+                            <p className="mt-1 text-lg font-semibold">
+                              {usageRuns.length}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-border p-3 text-center">
+                            <p className="text-xs text-muted-foreground">Messages</p>
+                            <p className="mt-1 text-lg font-semibold">
+                              {usageRuns.reduce((sum, r) => sum + r.messageCount, 0)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-border p-3 text-center">
+                            <p className="text-xs text-muted-foreground">Est. Cost</p>
+                            <p className="mt-1 text-lg font-semibold text-muted-foreground">
+                              --
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Cost notice */}
+                        <div className="mb-5 rounded-lg border border-dashed border-border bg-muted/30 p-3">
+                          <div className="flex items-start gap-2">
+                            <BarChart3 className="mt-0.5 size-4 text-muted-foreground shrink-0" />
+                            <div>
+                              <p className="text-xs font-medium text-muted-foreground">
+                                Per-run cost & token tracking coming soon
+                              </p>
+                              <p className="mt-0.5 text-xs text-muted-foreground/70">
+                                Detailed token usage, latency, and cost breakdowns will
+                                appear here once enabled.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Run history list */}
+                        <div className="mb-2 text-sm font-semibold">Run History</div>
+                        {usageRuns.length === 0 ? (
+                          <div className="py-10 text-center">
+                            <MessageSquare className="mx-auto size-8 text-muted-foreground/40" />
+                            <p className="mt-2 text-sm text-muted-foreground">
+                              No runs yet for this agent.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {usageRuns.map((run) => (
+                              <div
+                                key={run.id}
+                                className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-accent/30 cursor-pointer"
+                                onClick={() =>
+                                  window.open(`/chat?id=${run.id}`, "_blank")
+                                }
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-sm font-medium">
+                                    {run.title ?? "Untitled conversation"}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                                    <span>
+                                      {run.messageCount} message
+                                      {run.messageCount !== 1 ? "s" : ""}
+                                    </span>
+                                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px]">
+                                      {run.channel}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-xs text-muted-foreground">
+                                  {new Date(run.updatedAt).toLocaleDateString(undefined, {
+                                    month: "short",
+                                    day: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </TabsContent>
 
                   {/* ── Skills Tab ── */}

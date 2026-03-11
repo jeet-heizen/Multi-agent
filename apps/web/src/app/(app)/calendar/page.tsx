@@ -191,7 +191,7 @@ export default function CalendarDashboardPage() {
             <div className="mt-3 grid grid-cols-3 gap-4">
               <Link
                 href="/calendar/event-types"
-                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
+                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -210,7 +210,7 @@ export default function CalendarDashboardPage() {
 
               <Link
                 href="/calendar/bookings"
-                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
+                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -229,7 +229,7 @@ export default function CalendarDashboardPage() {
 
               <Link
                 href="/calendar/availability"
-                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
+                className="group rounded-lg border border-border p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">

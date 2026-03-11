@@ -128,7 +128,7 @@ export default function AvailabilityListPage() {
                 tabIndex={0}
                 onClick={() => router.push(`/calendar/availability/${avail.id}`)}
                 onKeyDown={(e) => { if (e.key === "Enter") router.push(`/calendar/availability/${avail.id}`); }}
-                className="group flex items-center justify-between rounded-lg border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
+                className="group flex items-center justify-between rounded-lg border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/50"
               >
                 <div className="flex items-center gap-3">
                   <Clock className="size-5 text-muted-foreground" />
