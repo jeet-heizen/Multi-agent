@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor } from "lucide-react";
+import { Plus, Send, ChevronDown, ChevronRight, ArrowLeft, ArrowUp, ArrowDown, Search, Loader2, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import ReactMarkdown from "react-markdown";
@@ -323,6 +323,72 @@ function groupConversationsByDate(conversations: ConversationPublic[]) {
   return groups.filter((g) => g.items.length > 0);
 }
 
+function extractConversationGroupKey(c: ConversationPublic): string | null {
+  const channel = c.channel ?? "web";
+  if (channel !== "cron" && channel !== "workflow") return null;
+  const title = c.title ?? "";
+  if (channel === "cron") {
+    const base = title.replace(/^\[Cron\]\s*/i, "").replace(/\s*-\s*\d{4}-\d{2}-\d{2}.*$/, "").trim();
+    return `cron:${base || "Unnamed Cron Job"}`;
+  }
+  const base = title.replace(/^\[Workflow\]\s*/i, "").replace(/\s*-\s*\d{4}-\d{2}-\d{2}.*$/, "").trim();
+  return `workflow:${base || "Unnamed Workflow"}`;
+}
+
+type ConversationGroup = {
+  groupKey: string;
+  label: string;
+  channel: ConversationChannel;
+  conversations: ConversationPublic[];
+};
+
+function buildConversationGroups(conversations: ConversationPublic[]): {
+  groups: ConversationGroup[];
+  ungrouped: ConversationPublic[];
+} {
+  const groupMap = new Map<string, ConversationGroup>();
+  const ungrouped: ConversationPublic[] = [];
+  for (const c of conversations) {
+    const key = extractConversationGroupKey(c);
+    if (!key) {
+      ungrouped.push(c);
+      continue;
+    }
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        groupKey: key,
+        label: key.replace(/^(cron|workflow):/, ""),
+        channel: (c.channel ?? "web") as ConversationChannel,
+        conversations: [],
+      });
+    }
+    groupMap.get(key)!.conversations.push(c);
+  }
+  for (const group of groupMap.values()) {
+    group.conversations.sort(
+      (a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime(),
+    );
+  }
+  const groups = Array.from(groupMap.values()).sort((a, b) => {
+    const aT = new Date(a.conversations[0]?.createdAt ?? 0).getTime();
+    const bT = new Date(b.conversations[0]?.createdAt ?? 0).getTime();
+    return bT - aT;
+  });
+  return { groups, ungrouped };
+}
+
+function formatRunTimestamp(dateStr: string): string {
+  const d = new Date(dateStr);
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `Today, ${time}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+  const dateFormatted = d.toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" }).toUpperCase();
+  return `${dateFormatted}, ${time}`;
+}
+
 // Memoized message bubble — prevents re-rendering every message when one is streaming
 const MessageBubble = React.memo(function MessageBubble({
   message,
@@ -448,6 +514,12 @@ function ChatInner(): React.JSX.Element {
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
 
   const [browserViewerUrl, setBrowserViewerUrl] = React.useState<string | null>(null);
+  const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
+  const [groupSearchQuery, setGroupSearchQuery] = React.useState("");
+  const [groupReaderMode, setGroupReaderMode] = React.useState(false);
+  const [groupReaderData, setGroupReaderData] = React.useState<{ conversation: ConversationPublic; messages: MessagePublic[] }[]>([]);
+  const [groupReaderLoading, setGroupReaderLoading] = React.useState(false);
+  const [groupReaderCount, setGroupReaderCount] = React.useState(5);
 
   // Streaming state — kept in refs to avoid re-rendering all messages on every token
   const [streamContent, setStreamContent] = React.useState("");
@@ -459,6 +531,9 @@ function ChatInner(): React.JSX.Element {
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
   const chatInputRef = React.useRef<HTMLTextAreaElement>(null);
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+  const [showScrollToTop, setShowScrollToTop] = React.useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = React.useState(false);
   // Track whether initial load has run to prevent re-fetching on searchParams reference changes
   const hasLoadedRef = React.useRef(false);
 
@@ -541,6 +616,35 @@ function ChatInner(): React.JSX.Element {
     scrollToBottom();
   }, [messages.length, scrollToBottom]);
 
+  const updateScrollIndicators = React.useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    const threshold = 200;
+    setShowScrollToTop(scrollTop > threshold);
+    setShowScrollToBottom(scrollTop + clientHeight < scrollHeight - threshold);
+  }, []);
+
+  React.useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.addEventListener("scroll", updateScrollIndicators, { passive: true });
+    return () => el.removeEventListener("scroll", updateScrollIndicators);
+  }, [updateScrollIndicators]);
+
+  React.useEffect(() => {
+    requestAnimationFrame(updateScrollIndicators);
+  }, [messages.length, updateScrollIndicators]);
+
+  const scrollToTopOfChat = React.useCallback(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const scrollToEndOfChat = React.useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, []);
+
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
     Promise.all([listPages(), listWorkflows()]).then(([p, w]) => {
@@ -596,10 +700,46 @@ function ChatInner(): React.JSX.Element {
     return conversations.filter((c) => (c.channel ?? "web") === selectedChannel);
   }, [conversations, selectedChannel]);
 
-  const groupedConversations = React.useMemo(
-    () => groupConversationsByDate(visibleConversations),
+  const { groups: conversationGroups, ungrouped: ungroupedConversations } = React.useMemo(
+    () => buildConversationGroups(visibleConversations),
     [visibleConversations],
   );
+
+  const groupedConversations = React.useMemo(
+    () => groupConversationsByDate(ungroupedConversations),
+    [ungroupedConversations],
+  );
+
+  const activeReaderGroup = React.useMemo(
+    () => (groupReaderMode && expandedGroup ? conversationGroups.find((g) => g.groupKey === expandedGroup) ?? null : null),
+    [groupReaderMode, expandedGroup, conversationGroups],
+  );
+
+  React.useEffect(() => {
+    if (!activeReaderGroup) {
+      setGroupReaderData([]);
+      return;
+    }
+    let cancelled = false;
+    const runsToLoad = activeReaderGroup.conversations.slice(0, groupReaderCount);
+    setGroupReaderLoading(true);
+    Promise.all(
+      runsToLoad.map(async (c) => {
+        const msgs = await listMessages(c.id);
+        return { conversation: c, messages: msgs };
+      }),
+    )
+      .then((results) => {
+        if (!cancelled) {
+          setGroupReaderData(results);
+          setGroupReaderLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setGroupReaderLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeReaderGroup, groupReaderCount]);
 
   async function onSelectConversation(conversationId: string) {
     setSelectedConversationId(conversationId);
@@ -614,6 +754,13 @@ function ChatInner(): React.JSX.Element {
         setSelectedAgentId(convo.agentId);
         router.replace(`/chat?agent=${convo.agentId}&conversation=${convo.id}`);
       }
+      setTimeout(() => {
+        const el = scrollContainerRef.current;
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+          updateScrollIndicators();
+        }
+      }, 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load messages");
     }
@@ -825,7 +972,7 @@ function ChatInner(): React.JSX.Element {
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground",
               ].join(" ")}
-              onClick={() => setSelectedChannel(key)}
+              onClick={() => { setSelectedChannel(key); setExpandedGroup(null); setGroupSearchQuery(""); setGroupReaderMode(false); setGroupReaderData([]); }}
             >
               {Icon && <Icon className="size-3" />}
               {label}
@@ -835,88 +982,217 @@ function ChatInner(): React.JSX.Element {
 
         {/* Conversation list */}
         <div className="flex-1 overflow-y-auto">
-          <div className="p-2">
-            {groupedConversations.map((group) => (
-              <div key={group.label} className="mb-3">
-                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  {group.label}
-                </div>
-                {group.items.map((c) => (
-                  <div
-                    key={c.id}
-                    className={[
-                      "group relative flex items-center rounded-lg text-sm transition-colors",
-                      selectedConversationId === c.id
-                        ? "bg-accent text-accent-foreground"
-                        : "text-foreground/80 hover:bg-accent/50",
-                    ].join(" ")}
-                  >
-                    {renamingId === c.id ? (
-                      <input
-                        ref={renameInputRef}
-                        className="flex-1 min-w-0 rounded-lg bg-background border border-border px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={() => void commitRename(c.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") { e.preventDefault(); void commitRename(c.id); }
-                          if (e.key === "Escape") { setRenamingId(null); }
-                        }}
-                        autoFocus
-                      />
-                    ) : (
-                      <>
-                        <button
-                          className="flex-1 min-w-0 px-3 py-2 text-left"
-                          onClick={() => void onSelectConversation(c.id)}
-                        >
-                          <span className="truncate block">{c.title ?? "Untitled"}</span>
-                        </button>
-
-                        {/* actions — visible on hover or when menu is open */}
-                        <div className={[
-                          "flex items-center pr-1 shrink-0",
-                          openMenuId === c.id ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-                        ].join(" ")}>
-                          <div className="relative">
-                            <button
-                              className="flex size-6 items-center justify-center rounded hover:bg-background/60"
-                              onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === c.id ? null : c.id); }}
-                            >
-                              <MoreHorizontal className="size-3.5" />
-                            </button>
-
-                            {openMenuId === c.id && (
-                              <>
-                                {/* backdrop to close on outside click */}
-                                <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
-                                <div className="absolute right-0 top-7 z-20 w-36 rounded-lg border border-border bg-popover py-1 shadow-md">
-                                  <button
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
-                                    onClick={() => startRename(c)}
-                                  >
-                                    <Pencil className="size-3" />
-                                    Rename
-                                  </button>
-                                  <button
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-destructive hover:bg-accent"
-                                    onClick={() => void onDeleteConversation(c.id)}
-                                  >
-                                    <Trash2 className="size-3" />
-                                    Delete
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
+          {expandedGroup && conversationGroups.find((g) => g.groupKey === expandedGroup) ? (
+            (() => {
+              const group = conversationGroups.find((g) => g.groupKey === expandedGroup)!;
+              const q = groupSearchQuery.toLowerCase().trim();
+              const filteredRuns = q
+                ? group.conversations.filter(
+                    (c) =>
+                      (c.title ?? "").toLowerCase().includes(q) ||
+                      formatRunTimestamp(c.createdAt).toLowerCase().includes(q),
+                  )
+                : group.conversations;
+              return (
+                <div className="flex flex-col h-full">
+                  <div className="border-b border-border p-3">
+                    <button
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-2"
+                      onClick={() => { setExpandedGroup(null); setGroupSearchQuery(""); setGroupReaderMode(false); setGroupReaderData([]); }}
+                    >
+                      <ArrowLeft className="size-3" />
+                      Back
+                    </button>
+                    <div className="flex items-center gap-2.5">
+                      {group.channel === "cron" ? (
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-blue-500/20">
+                          <Clock className="size-4 text-blue-400" />
                         </div>
-                      </>
+                      ) : (
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-orange-500/20">
+                          <Workflow className="size-4 text-orange-400" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{group.label}</div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {group.conversations.length} run{group.conversations.length !== 1 ? "s" : ""}
+                          {" · "}
+                          {group.channel === "cron" ? "Cron Job" : "Workflow"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-2 border-b border-border">
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground" />
+                      <input
+                        type="text"
+                        placeholder="Search across all runs..."
+                        value={groupSearchQuery}
+                        onChange={(e) => setGroupSearchQuery(e.target.value)}
+                        className="w-full rounded-md border border-border bg-background pl-8 pr-3 py-1.5 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-2 flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Run History
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">All Time</span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-2 pb-2">
+                    <button
+                      className={[
+                        "w-full rounded-lg px-3 py-2 mb-2 text-left text-xs font-medium transition-colors border",
+                        groupReaderMode
+                          ? "bg-primary/10 border-primary/30 text-primary"
+                          : "bg-card border-border hover:bg-accent/50 text-muted-foreground",
+                      ].join(" ")}
+                      onClick={() => { setGroupReaderMode(true); setGroupReaderCount(5); setSelectedConversationId(null); setMessages([]); }}
+                    >
+                      Recent Runs Overview
+                    </button>
+                    {filteredRuns.map((c) => (
+                      <button
+                        key={c.id}
+                        className={[
+                          "w-full rounded-lg p-3 mb-1.5 text-left transition-colors border",
+                          !groupReaderMode && selectedConversationId === c.id
+                            ? "bg-accent border-primary/30"
+                            : "bg-card border-border hover:bg-accent/50 hover:border-border",
+                        ].join(" ")}
+                        onClick={() => { setGroupReaderMode(false); void onSelectConversation(c.id); }}
+                      >
+                        <div className="text-[11px] font-semibold text-foreground/90 mb-1">
+                          {formatRunTimestamp(c.createdAt)}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {c.title ?? "Untitled"}
+                        </div>
+                      </button>
+                    ))}
+                    {filteredRuns.length === 0 && (
+                      <div className="text-center text-xs text-muted-foreground py-6">
+                        No runs found
+                      </div>
                     )}
                   </div>
-                ))}
-              </div>
-            ))}
-          </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="p-2">
+              {conversationGroups.length > 0 && (
+                <div className="mb-3">
+                  <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Grouped Activities
+                  </div>
+                  {conversationGroups.map((group) => (
+                    <button
+                      key={group.groupKey}
+                      className="group flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-accent/50"
+                      onClick={() => { setExpandedGroup(group.groupKey); setGroupSearchQuery(""); setGroupReaderMode(true); setGroupReaderCount(5); setSelectedConversationId(null); setMessages([]); }}
+                    >
+                      {group.channel === "cron" ? (
+                        <Clock className="size-3.5 shrink-0 text-blue-400" />
+                      ) : (
+                        <Workflow className="size-3.5 shrink-0 text-orange-400" />
+                      )}
+                      <div className="flex-1 min-w-0 text-left">
+                        <span className="block truncate text-xs font-medium text-foreground/90">
+                          [{group.channel === "cron" ? "Cron" : "Workflow"}] {group.label} ({group.conversations.length} run{group.conversations.length !== 1 ? "s" : ""})
+                        </span>
+                      </div>
+                      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {groupedConversations.map((group) => (
+                <div key={group.label} className="mb-3">
+                  <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {group.label}
+                  </div>
+                  {group.items.map((c) => (
+                    <div
+                      key={c.id}
+                      className={[
+                        "group relative flex items-center rounded-lg text-sm transition-colors",
+                        selectedConversationId === c.id
+                          ? "bg-accent text-accent-foreground"
+                          : "text-foreground/80 hover:bg-accent/50",
+                      ].join(" ")}
+                    >
+                      {renamingId === c.id ? (
+                        <input
+                          ref={renameInputRef}
+                          className="flex-1 min-w-0 rounded-lg bg-background border border-border px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onBlur={() => void commitRename(c.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") { e.preventDefault(); void commitRename(c.id); }
+                            if (e.key === "Escape") { setRenamingId(null); }
+                          }}
+                          autoFocus
+                        />
+                      ) : (
+                        <>
+                          <button
+                            className="flex-1 min-w-0 px-3 py-2 text-left"
+                            onClick={() => void onSelectConversation(c.id)}
+                          >
+                            <span className="truncate block">{c.title ?? "Untitled"}</span>
+                          </button>
+
+                          <div className={[
+                            "flex items-center pr-1 shrink-0",
+                            openMenuId === c.id ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                          ].join(" ")}>
+                            <div className="relative">
+                              <button
+                                className="flex size-6 items-center justify-center rounded hover:bg-background/60"
+                                onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === c.id ? null : c.id); }}
+                              >
+                                <MoreHorizontal className="size-3.5" />
+                              </button>
+
+                              {openMenuId === c.id && (
+                                <>
+                                  <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
+                                  <div className="absolute right-0 top-7 z-20 w-36 rounded-lg border border-border bg-popover py-1 shadow-md">
+                                    <button
+                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
+                                      onClick={() => startRename(c)}
+                                    >
+                                      <Pencil className="size-3" />
+                                      Rename
+                                    </button>
+                                    <button
+                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-destructive hover:bg-accent"
+                                      onClick={() => void onDeleteConversation(c.id)}
+                                    >
+                                      <Trash2 className="size-3" />
+                                      Delete
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -925,52 +1201,171 @@ function ChatInner(): React.JSX.Element {
       <section className={`flex min-h-0 flex-col transition-all duration-300 ${browserViewerUrl ? "w-1/2" : "flex-1"}`}>
         {/* Header */}
         <header className="flex items-center justify-between border-b border-border px-6 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/20">
-              <span className="text-sm font-semibold text-primary">
-                {selectedAgent?.name?.[0]?.toUpperCase() ?? "A"}
-              </span>
-            </div>
-            <div>
-              <div className="text-sm font-semibold">{selectedAgent?.name ?? "Select an agent"}</div>
-              <div className="text-xs text-muted-foreground">
-                {selectedAgent ? `${selectedAgent.kind} agent` : ""}
+          {groupReaderMode && activeReaderGroup ? (
+            <div className="flex items-center gap-3">
+              {activeReaderGroup.channel === "cron" ? (
+                <div className="flex size-8 items-center justify-center rounded-lg bg-blue-500/20">
+                  <Clock className="size-4 text-blue-400" />
+                </div>
+              ) : (
+                <div className="flex size-8 items-center justify-center rounded-lg bg-orange-500/20">
+                  <Workflow className="size-4 text-orange-400" />
+                </div>
+              )}
+              <div>
+                <div className="text-sm font-semibold">{activeReaderGroup.label}</div>
+                <div className="text-xs text-muted-foreground">
+                  {activeReaderGroup.conversations.length} run{activeReaderGroup.conversations.length !== 1 ? "s" : ""}
+                  {" · "}
+                  {activeReaderGroup.channel === "cron" ? "Cron Job" : "Workflow"}
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <div className="flex size-8 items-center justify-center rounded-lg bg-primary/20">
+                <span className="text-sm font-semibold text-primary">
+                  {selectedAgent?.name?.[0]?.toUpperCase() ?? "A"}
+                </span>
+              </div>
+              <div>
+                <div className="text-sm font-semibold">{selectedAgent?.name ?? "Select an agent"}</div>
+                <div className="text-xs text-muted-foreground">
+                  {selectedAgent ? `${selectedAgent.kind} agent` : ""}
+                </div>
+              </div>
+            </div>
+          )}
         </header>
 
-        {/* Messages (always visible; wizard appends inline when active) */}
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-            {messages.map((m, idx) => {
-              // Find if this is the last assistant message (MCQ buttons only active on it)
-              const isLastAssistant =
-                m.role === "assistant" &&
-                !messages.slice(idx + 1).some((n) => n.role === "assistant");
-              return (
-                <MessageBubble
-                  key={m.id}
-                  message={m}
-                  activities={activitiesMap[m.id]}
-                  artifacts={artifactsMap[m.id]}
-                  onSendMessage={(text) => void onSend(text)}
-                  isLastAssistant={isLastAssistant}
-                />
-              );
-            })}
-            {/* Streaming message — rendered separately so only this updates during streaming */}
-            {runningConversationId === selectedConversationId && runningConversationId !== null && (
-              <StreamingMessage content={streamContent} activities={streamActivities} artifacts={streamArtifacts} />
-            )}
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-
-            <div ref={messagesEndRef} />
+        {groupReaderMode && activeReaderGroup ? (
+          /* Reader mode: consolidated view of recent runs */
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="mx-auto w-full max-w-3xl p-6 space-y-5">
+              {groupReaderLoading && groupReaderData.length === 0 && (
+                <div className="flex items-center justify-center py-16">
+                  <Loader2 className="size-5 animate-spin text-muted-foreground" />
+                  <span className="ml-2 text-sm text-muted-foreground">Loading recent runs…</span>
+                </div>
+              )}
+              {groupReaderData.map(({ conversation, messages: runMessages }) => {
+                const assistantMessages = runMessages.filter((m) => m.role === "assistant");
+                return (
+                  <div key={conversation.id} className="rounded-xl border border-primary/25 bg-card overflow-hidden shadow-sm shadow-primary/5">
+                    <div className="flex items-center gap-2 border-b border-primary/20 bg-primary/5 px-4 py-3">
+                      <div className="flex size-6 items-center justify-center rounded-md bg-primary/10">
+                        <Clock className="size-3 text-primary" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-semibold text-foreground">
+                          {formatRunTimestamp(conversation.createdAt)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground truncate">
+                          {conversation.title ?? "Untitled"}
+                        </div>
+                      </div>
+                      <button
+                        className="shrink-0 rounded-md border border-primary/20 bg-primary/10 px-2.5 py-1 text-[10px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                        onClick={() => { setGroupReaderMode(false); void onSelectConversation(conversation.id); }}
+                      >
+                        View full
+                      </button>
+                    </div>
+                    <div className="px-4 py-3">
+                      {assistantMessages.length > 0 ? (
+                        assistantMessages.map((m) => (
+                          <div key={m.id} className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+                              {m.content}
+                            </ReactMarkdown>
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-xs text-muted-foreground italic">No output for this run.</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {activeReaderGroup && groupReaderCount < activeReaderGroup.conversations.length && (
+                <div className="flex justify-center pt-2 pb-4">
+                  <button
+                    className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                    onClick={() => setGroupReaderCount((prev) => prev + 10)}
+                    disabled={groupReaderLoading}
+                  >
+                    {groupReaderLoading ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <ChevronDown className="size-3" />
+                    )}
+                    See more ({activeReaderGroup.conversations.length - groupReaderCount} remaining)
+                  </button>
+                </div>
+              )}
+              {!groupReaderLoading && groupReaderData.length > 0 && groupReaderCount >= (activeReaderGroup?.conversations.length ?? 0) && (
+                <p className="text-center text-[10px] text-muted-foreground py-2">All runs loaded.</p>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+          {/* Messages (always visible; wizard appends inline when active) */}
+          <div className="relative flex-1 min-h-0">
+            <div ref={scrollContainerRef} className="absolute inset-0 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
+              {messages.map((m, idx) => {
+                const isLastAssistant =
+                  m.role === "assistant" &&
+                  !messages.slice(idx + 1).some((n) => n.role === "assistant");
+                return (
+                  <MessageBubble
+                    key={m.id}
+                    message={m}
+                    activities={activitiesMap[m.id]}
+                    artifacts={artifactsMap[m.id]}
+                    onSendMessage={(text) => void onSend(text)}
+                    isLastAssistant={isLastAssistant}
+                  />
+                );
+              })}
+              {runningConversationId === selectedConversationId && runningConversationId !== null && (
+                <StreamingMessage content={streamContent} activities={streamActivities} artifacts={streamArtifacts} />
+              )}
+              {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-        {/* Input */}
-        <div className="border-t border-border p-4">
+              <div ref={messagesEndRef} />
+            </div>
+            </div>
+
+            {(showScrollToTop || showScrollToBottom) && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5">
+                {showScrollToTop && (
+                  <button
+                    onClick={scrollToTopOfChat}
+                    className="flex size-8 items-center justify-center rounded-full border border-border bg-card/90 backdrop-blur-sm shadow-md hover:bg-accent transition-colors"
+                    aria-label="Scroll to top"
+                  >
+                    <ArrowUp className="size-4 text-muted-foreground" />
+                  </button>
+                )}
+                {showScrollToBottom && (
+                  <button
+                    onClick={scrollToEndOfChat}
+                    className="flex size-8 items-center justify-center rounded-full border border-border bg-card/90 backdrop-blur-sm shadow-md hover:bg-accent transition-colors"
+                    aria-label="Scroll to bottom"
+                  >
+                    <ArrowDown className="size-4 text-muted-foreground" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          </>
+        )}
+
+        {/* Input — hidden in reader mode */}
+        {!groupReaderMode && <div className="border-t border-border p-4">
           <div className="mx-auto w-full max-w-3xl">
             {/* Mention chips */}
             {mentions.length > 0 && (
@@ -1048,7 +1443,7 @@ function ChatInner(): React.JSX.Element {
           <p className="mx-auto mt-2 max-w-3xl text-center text-[10px] text-muted-foreground">
             AI can make mistakes. Please verify important information.
           </p>
-        </div>
+        </div>}
       </section>
 
       {/* Live browser panel — shown when a browser tool is active */}
