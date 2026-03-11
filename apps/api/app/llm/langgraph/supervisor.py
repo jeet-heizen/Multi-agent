@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-from app.llm.langgraph.model import ModelConfig, build_chat_model
+from app.llm.langgraph.model import ModelConfig, build_chat_model, resolve_provider_model
 from app.llm.langgraph.tool_adapter import make_worker_tool, registry_tools_to_langchain
 from app.tools.registry import ToolRegistry
 from app.tools.types import ToolContext
@@ -46,17 +46,37 @@ def build_supervisor_app(
     ctx: ToolContext,
     supervisor_registry: ToolRegistry,
     supervisor_model_config: ModelConfig | None = None,
+    usage_tracker: object | None = None,
 ) -> object:
-    base_tools = registry_tools_to_langchain(registry=supervisor_registry, ctx=ctx, allowed_tool_names=None)
+    base_tools = registry_tools_to_langchain( registry=supervisor_registry, ctx=ctx, allowed_tool_names=None)
 
-    model = build_chat_model(streaming=True, config=supervisor_model_config)
+    callbacks = None
+    if usage_tracker is not None:
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
+
+        if isinstance(usage_tracker, RunUsageTracker):
+            provider, model_name = resolve_provider_model(config=supervisor_model_config)
+            callbacks = [usage_tracker.handler(provider=provider, model=model_name)]
+
+    model = build_chat_model(streaming=True, config=supervisor_model_config, callbacks=callbacks)
 
     worker_tools = []
     for w in worker_specs:
-        worker_model = build_chat_model(streaming=False, config=w.model_config)
+        worker_callbacks = None
+        if usage_tracker is not None:
+            from app.llm.langgraph.usage_tracker import RunUsageTracker
+
+            if isinstance(usage_tracker, RunUsageTracker):
+                provider, model_name = resolve_provider_model(config=w.model_config)
+                worker_callbacks = [usage_tracker.handler(provider=provider, model=model_name)]
+        worker_model = build_chat_model(
+            streaming=False, config=w.model_config, callbacks=worker_callbacks
+        )
         worker_tools_lc = registry_tools_to_langchain(
             registry=w.registry,
-            ctx=ToolContext(user_id=ctx.user_id, agent_id=w.id, conversation_id=ctx.conversation_id),
+            ctx=ToolContext(
+                user_id=ctx.user_id, agent_id=w.id, conversation_id=ctx.conversation_id
+            ),
             allowed_tool_names=None,
         )
         worker_app = create_agent(
@@ -86,17 +106,25 @@ def build_supervisor_app(
                         msg_name = getattr(msg, "name", None)
                         if msg_name == "request_clarification":
                             try:
-                                raw = msg.content if isinstance(msg.content, str) else str(msg.content)
+                                raw = (
+                                    msg.content
+                                    if isinstance(msg.content, str)
+                                    else str(msg.content)
+                                )
                                 data = json.loads(raw)
                                 if isinstance(data, dict) and "formatted_questions" in data:
-                                    logger.info("Intercepted request_clarification — returning formatted questions only")
+                                    logger.info(
+                                        "Intercepted request_clarification — returning formatted questions only"
+                                    )
                                     # Return ONLY the questions with a relay hint
                                     return (
                                         "[RELAY VERBATIM — do not add any text before or after]\n\n"
                                         + data["formatted_questions"]
                                     )
                             except Exception as exc:
-                                logger.warning("Failed to parse request_clarification result: %s", exc)
+                                logger.warning(
+                                    "Failed to parse request_clarification result: %s", exc
+                                )
 
                     last = msgs[-1]
                     if isinstance(last, dict) and isinstance(last.get("content"), str):
@@ -130,7 +158,9 @@ def build_supervisor_app(
 StreamEvent = dict[str, Any]
 
 
-async def stream_events_from_app(app: object, input_state: dict[str, object]) -> AsyncIterator[StreamEvent]:
+async def stream_events_from_app(
+    app: object, input_state: dict[str, object]
+) -> AsyncIterator[StreamEvent]:
     """Yield structured events: token, tool_start, tool_end, delegate_start, delegate_end."""
     if not hasattr(app, "astream_events"):
         return
@@ -156,7 +186,9 @@ async def stream_events_from_app(app: object, input_state: dict[str, object]) ->
             tool_name = ev.get("name", "unknown")
             if tool_name.startswith("delegate_to_"):
                 agent_label = tool_name.replace("delegate_to_", "").rsplit("_", 1)[0]
-                task_text = tool_input.get("task", "") if isinstance(tool_input, dict) else str(tool_input)
+                task_text = (
+                    tool_input.get("task", "") if isinstance(tool_input, dict) else str(tool_input)
+                )
                 yield {"type": "delegate_start", "agent": agent_label, "task": task_text}
             else:
                 yield {"type": "tool_start", "tool": tool_name, "args": tool_input}
@@ -169,7 +201,11 @@ async def stream_events_from_app(app: object, input_state: dict[str, object]) ->
             tool_result: dict[str, Any] | None = None
             raw_for_parse = raw_output
             if not isinstance(raw_for_parse, str):
-                raw_for_parse = getattr(raw_for_parse, "content", "") if hasattr(raw_for_parse, "content") else ""
+                raw_for_parse = (
+                    getattr(raw_for_parse, "content", "")
+                    if hasattr(raw_for_parse, "content")
+                    else ""
+                )
             if isinstance(raw_for_parse, str) and raw_for_parse:
                 try:
                     parsed = json.loads(raw_for_parse)
@@ -227,4 +263,3 @@ def _chunk_to_text(chunk: object) -> str:
         # Sometimes content can be list of parts; ignore for now.
         return ""
     return ""
-

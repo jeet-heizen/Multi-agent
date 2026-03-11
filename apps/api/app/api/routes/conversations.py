@@ -1,24 +1,46 @@
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from prisma.models import User
 
 from app.api.deps import get_current_user
-from app.schemas.conversations import ConversationCreateRequest, ConversationPublic, ConversationUpdateRequest
-from app.schemas.messages import MentionItem, MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
+from app.schemas.conversations import (
+    ConversationCreateRequest,
+    ConversationPublic,
+    ConversationUpdateRequest,
+)
+from app.schemas.messages import (
+    MentionItem,
+    MessageCreateRequest,
+    MessagePublic,
+    coerce_message_role,
+    parse_metadata,
+)
 from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
-from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
+from app.services.conversation_service import (
+    ConversationError,
+    create_conversation,
+    delete_conversation,
+    get_conversation,
+    list_conversations,
+    rename_conversation,
+)
 from app.services.message_service import MessageError, add_user_message, list_messages
 from app.services.credit_service import check_and_reset_monthly, deduct_credit
 from app.core.settings import settings
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
 from app.services.browser_session_service import get_or_create_session
+from app.llm.langgraph.usage_tracker import RunUsageTracker
+from app.services.usage_service import log_usage
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 _ARTIFACT_TOOLS: dict[str, str] = {
     "gcal_create_event": "calendar_event_created",
@@ -79,18 +101,18 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> s
             if page and page.userId == user_id:
                 html_preview = (page.htmlContent or "")[:3000]
                 parts.append(
-                    f"--- PAGE: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f'--- PAGE: "{mention.name}" (id: {mention.id}) ---\n'
                     f"Current HTML content (truncated to 3000 chars):\n{html_preview}\n"
-                    f"To edit this page use the `page_edit` tool with page_id=\"{mention.id}\".\n"
+                    f'To edit this page use the `page_edit` tool with page_id="{mention.id}".\n'
                 )
         elif mention.type == "workflow":
             wf = await prisma.workflow.find_unique(where={"id": mention.id})
             if wf and wf.userId == user_id:
                 parts.append(
-                    f"--- WORKFLOW: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f'--- WORKFLOW: "{mention.name}" (id: {mention.id}) ---\n'
                     f"Trigger: {wf.triggerType}, Enabled: {wf.enabled}\n"
-                    f"To run this workflow use the `workflow_run` tool with workflow_id=\"{mention.id}\".\n"
-                    f"To update this workflow use the `workflow_update` tool with workflow_id=\"{mention.id}\".\n"
+                    f'To run this workflow use the `workflow_run` tool with workflow_id="{mention.id}".\n'
+                    f'To update this workflow use the `workflow_update` tool with workflow_id="{mention.id}".\n'
                 )
     return "\n".join(parts) if len(parts) > 1 else None
 
@@ -248,17 +270,21 @@ async def run_chat_turn(
 
     mention_context = await _build_mention_context(payload.mentions, user_id=current_user.id)
 
+    chat_usage = RunUsageTracker()
+
     try:
         app, input_state = await build_conversation_turn_app(
             user_id=current_user.id,
             conversation_id=conversation_id,
             extra_context=mention_context,
+            usage_tracker=chat_usage,
         )
     except ChatRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     conversation = await get_conversation(user_id=current_user.id, conversation_id=conversation_id)
     needs_title = conversation is not None and not conversation.title
+    agent_id = getattr(conversation, "agentId", None) if conversation is not None else None
 
     async def stream():
         acc: list[str] = []
@@ -266,6 +292,8 @@ async def run_chat_turn(
         artifacts: list[dict[str, object]] = []
         tool_args_cache: dict[str, dict] = {}
         mcq_override: str | None = None  # Set if a delegate returns MCQ questions
+        reviewer_usage = RunUsageTracker()
+        title_usage = RunUsageTracker()
         async for ev in stream_events_from_app(app, input_state):
             ev_type = ev.get("type")
             if ev_type == "token":
@@ -321,6 +349,7 @@ async def run_chat_turn(
             reviewed_text = await review_response(
                 user_query=payload.content,
                 assistant_response=assistant_text,
+                usage_tracker=reviewer_usage,
             )
             if reviewed_text != assistant_text:
                 assistant_text = reviewed_text
@@ -340,14 +369,55 @@ async def run_chat_turn(
                 }
             )
             await deduct_credit(user_id=current_user.id, amount=1, conversation_id=conversation_id)
+
+            try:
+                for totals in chat_usage.grouped().values():
+                    await log_usage(
+                        user_id=current_user.id,
+                        provider=totals.provider,
+                        model=totals.model,
+                        input_tokens=totals.input_tokens,
+                        output_tokens=totals.output_tokens,
+                        conversation_id=conversation_id,
+                        agent_id=agent_id,
+                        reason="chat",
+                    )
+                for totals in reviewer_usage.grouped().values():
+                    await log_usage(
+                        user_id=current_user.id,
+                        provider=totals.provider,
+                        model=totals.model,
+                        input_tokens=totals.input_tokens,
+                        output_tokens=totals.output_tokens,
+                        conversation_id=conversation_id,
+                        agent_id=agent_id,
+                        reason="reviewer",
+                    )
+            except Exception:
+                logger.exception("Failed to log token usage for chat")
         if needs_title:
             title = await generate_title(
                 conversation_id=conversation_id,
                 user_message=payload.content,
+                usage_tracker=title_usage,
             )
             if title:
                 yield f"data: [TITLE]{title}\n\n"
+
+            try:
+                for totals in title_usage.grouped().values():
+                    await log_usage(
+                        user_id=current_user.id,
+                        provider=totals.provider,
+                        model=totals.model,
+                        input_tokens=totals.input_tokens,
+                        output_tokens=totals.output_tokens,
+                        conversation_id=conversation_id,
+                        agent_id=agent_id,
+                        reason="title",
+                    )
+            except Exception:
+                logger.exception("Failed to log token usage for title")
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
-

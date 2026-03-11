@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from prisma.models import User
@@ -10,6 +10,12 @@ from app.schemas.agent_library import (
     AgentTemplatePublic,
     AgentTemplateUpdateRequest,
     coerce_template_visibility,
+)
+from app.schemas.usage import (
+    AdminUsageConversationSummary,
+    AdminUsageUserDetail,
+    AdminUsageUserSummary,
+    TokenUsageLogPublic,
 )
 from app.schemas.user import AdminUserPublic, AdminUserUpdateRequest
 from app.services.agent_library.service import (
@@ -116,7 +122,7 @@ def _user_to_public(u: User) -> AdminUserPublic:
         email=u.email,
         plan=getattr(u, "plan", None) or "free",
         credits=getattr(u, "credits", None) if getattr(u, "credits", None) is not None else 100,
-        creditsResetAt=getattr(u, "creditsResetAt", None) or datetime.now(timezone.utc),
+        creditsResetAt=getattr(u, "creditsResetAt", None) or datetime.now(UTC),
         createdAt=u.createdAt,
     )
 
@@ -145,3 +151,186 @@ async def admin_update_user(
     if payload.credits is not None:
         user = await admin_set_credits(user_id=user_id, credits=payload.credits)
     return _user_to_public(user)
+
+
+@router.get("/usage", response_model=list[AdminUsageUserSummary])
+async def admin_usage_all_users(
+    days: int = 30,
+    _admin: User = Depends(get_admin_user),
+) -> list[AdminUsageUserSummary]:
+    since = datetime.now(UTC) - timedelta(days=max(1, days))
+
+    grouped = await prisma.tokenusagelog.group_by(
+        by=["userId"],
+        where={"createdAt": {"gte": since}},
+        sum={
+            "inputTokens": True,
+            "outputTokens": True,
+            "totalTokens": True,
+            "costCents": True,
+        },
+        count={"_all": True},
+        min={"createdAt": True},
+        max={"createdAt": True},
+    )
+
+    user_ids = [g.get("userId") for g in grouped if g.get("userId")]
+
+    users = await prisma.user.find_many(where={"id": {"in": user_ids}}) if user_ids else []
+    email_by_id = {u.id: u.email for u in users}
+
+    out = []
+
+    for g in grouped:
+        uid = g.get("userId")
+        if not uid:
+            continue
+
+        sums = g.get("_sum", {})
+        counts = g.get("_count", {})
+        mins = g.get("_min", {})
+        maxs = g.get("_max", {})
+
+        out.append(
+            AdminUsageUserSummary(
+                userId=uid,
+                email=email_by_id.get(uid, "unknown"),
+                totalInputTokens=sums.get("inputTokens") or 0,
+                totalOutputTokens=sums.get("outputTokens") or 0,
+                totalTokens=sums.get("totalTokens") or 0,
+                totalCostCents=round(sums.get("costCents") or 0.0, 4),
+                logCount=counts.get("_all") or 0,
+                firstAt=mins.get("createdAt"),
+                lastAt=maxs.get("createdAt"),
+            )
+        )
+
+    return out
+
+
+@router.get("/usage/{user_id}", response_model=AdminUsageUserDetail)
+async def admin_usage_user_detail(
+    user_id: str,
+    days: int = 30,
+    logs_limit: int = 500,
+    _admin: User = Depends(get_admin_user),
+) -> AdminUsageUserDetail:
+    since = datetime.now(UTC) - timedelta(days=max(1, days))
+
+    user = await prisma.user.find_unique(where={"id": user_id})
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    take = max(1, min(2000, logs_limit))
+
+    logs = await prisma.tokenusagelog.find_many(
+        where={"userId": user_id, "createdAt": {"gte": since}},
+        order={"createdAt": "desc"},
+        take=take,
+    )
+
+    totals = await prisma.tokenusagelog.group_by(
+        by=["userId"],
+        where={"userId": user_id, "createdAt": {"gte": since}},
+        sum={
+            "inputTokens": True,
+            "outputTokens": True,
+            "totalTokens": True,
+            "costCents": True,
+        },
+        count={"_all": True},
+    )
+
+    total_row = totals[0] if totals else {}
+
+    sums = total_row.get("_sum", {})
+    counts = total_row.get("_count", {})
+
+    conv_groups = await prisma.tokenusagelog.group_by(
+        by=["conversationId"],
+        where={
+            "userId": user_id,
+            "createdAt": {"gte": since},
+            "conversationId": {"not": None},
+        },
+        sum={
+            "inputTokens": True,
+            "outputTokens": True,
+            "totalTokens": True,
+            "costCents": True,
+        },
+        count={"_all": True},
+        min={"createdAt": True},
+        max={"createdAt": True},
+    )
+
+    conv_ids = [g.get("conversationId") for g in conv_groups if g.get("conversationId")]
+
+    conversations = (
+        await prisma.conversation.find_many(where={"id": {"in": conv_ids}, "userId": user_id})
+        if conv_ids
+        else []
+    )
+
+    conv_meta = {c.id: c for c in conversations}
+
+    conv_summaries: list[AdminUsageConversationSummary] = []
+
+    for g in conv_groups:
+        cid = g.get("conversationId")
+        if not cid:
+            continue
+
+        sums = g.get("_sum", {})
+        counts = g.get("_count", {})
+        mins = g.get("_min", {})
+        maxs = g.get("_max", {})
+
+        c = conv_meta.get(cid)
+
+        conv_summaries.append(
+            AdminUsageConversationSummary(
+                conversationId=cid,
+                title=getattr(c, "title", None) if c else None,
+                channel=getattr(c, "channel", None) if c else None,
+                totalInputTokens=sums.get("inputTokens") or 0,
+                totalOutputTokens=sums.get("outputTokens") or 0,
+                totalTokens=sums.get("totalTokens") or 0,
+                totalCostCents=round(sums.get("costCents") or 0.0, 4),
+                logCount=counts.get("_all") or 0,
+                firstAt=mins.get("createdAt"),
+                lastAt=maxs.get("createdAt"),
+            )
+        )
+
+    conv_summaries.sort(key=lambda r: r.totalCostCents, reverse=True)
+
+    public_logs: list[TokenUsageLogPublic] = [
+        TokenUsageLogPublic(
+            id=l.id,
+            userId=l.userId,
+            conversationId=getattr(l, "conversationId", None),
+            agentId=getattr(l, "agentId", None),
+            provider=l.provider,
+            model=l.model,
+            inputTokens=int(getattr(l, "inputTokens", 0) or 0),
+            outputTokens=int(getattr(l, "outputTokens", 0) or 0),
+            totalTokens=int(getattr(l, "totalTokens", 0) or 0),
+            costCents=float(getattr(l, "costCents", 0.0) or 0.0),
+            reason=l.reason,
+            createdAt=l.createdAt,
+        )
+        for l in logs
+    ]
+
+    return AdminUsageUserDetail(
+        userId=user.id,
+        email=user.email,
+        totalInputTokens=sums.get("inputTokens") or 0,
+        totalOutputTokens=sums.get("outputTokens") or 0,
+        totalTokens=sums.get("totalTokens") or 0,
+        totalCostCents=round(sums.get("costCents") or 0.0, 4),
+        logCount=counts.get("_all") or 0,
+        conversations=conv_summaries,
+        logs=public_logs,
+    )

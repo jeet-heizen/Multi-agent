@@ -16,6 +16,7 @@ import {
   Moon,
   Settings,
   Shield,
+  PieChart,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { useTheme } from "@/components/theme-provider";
@@ -31,6 +32,7 @@ const navItems: NavItem[] = [
   { href: "/chat", icon: MessageSquare, label: "Chat" },
   { href: "/team", icon: Bot, label: "Team" },
   { href: "/pages", icon: LayoutDashboard, label: "Hub" },
+  { href: "/usage", icon: PieChart, label: "Usage" },
   { href: "/cron", icon: ListTodo, label: "Tasks" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
   { href: "/library", icon: Library, label: "Library" },

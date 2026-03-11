@@ -22,6 +22,65 @@ class Settings(BaseSettings):
     FIRECRAWL_API_KEY: str | None = None
     ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
     PLAN_CREDITS: dict[str, int] = {"free": 100, "plus": 1000, "pro": 5000}
+
+    # Cost in USD per 1M tokens
+    # Used for separate billing/usage analytics (not the credits system).
+    MODEL_PRICING: dict[str, dict[str, tuple[float, float]]] = {
+        "openai": {
+            "gpt-5.4-272k": (2.50, 15.00),
+            "gpt-5.4-272k-plus": (5.00, 22.50),
+
+            "gpt-5.4-pro-272k": (30.00, 180.00),
+            "gpt-5.4-pro-272k-plus": (60.00, 270.00),
+
+            "gpt-5.2": (1.75, 14.00),
+            "gpt-5.1": (1.25, 10.00),
+            "gpt-5": (1.25, 10.00),
+
+            "gpt-5-mini": (0.25, 2.00),
+            "gpt-5-nano": (0.05, 0.40),
+
+            "gpt-5.3-chat-latest": (1.75, 14.00),
+            "gpt-5.2-chat-latest": (1.75, 14.00),
+            "gpt-5.1-chat-latest": (1.25, 10.00),
+            "gpt-5-chat-latest": (1.25, 10.00),
+
+            "gpt-5.3-codex": (1.75, 14.00),
+            "gpt-5.2-codex": (1.75, 14.00),
+            "gpt-5.1-codex-max": (1.25, 10.00),
+            "gpt-5.1-codex": (1.25, 10.00),
+            "gpt-5-codex": (1.25, 10.00),
+
+            "gpt-5.2-pro": (21.00, 168.00),
+            "gpt-5-pro": (15.00, 120.00),
+
+            "gpt-4.1": (2.00, 8.00),
+            "gpt-4.1-mini": (0.40, 1.60),
+            "gpt-4.1-nano": (0.10, 0.40),
+
+            "gpt-4o": (2.50, 10.00),
+            "gpt-4o-2024-05-13": (5.00, 15.00),
+            "gpt-4o-mini": (0.15, 0.60),
+        },
+        "anthropic": {
+            "claude-opus-4-6": (15.00, 75.00),
+            "claude-sonnet-4-6": (3.00, 15.00),
+            "claude-haiku-4-5-20251001": (0.25, 1.25),
+        },
+        "google": {
+            "gemini-2.0-flash": (0.10, 0.40),
+            "gemini-1.5-pro": (1.25, 5.00),
+            "gemini-1.5-flash": (0.075, 0.30),
+        },
+        "moonshot": {
+            "moonshot-v1-8k": (0.60, 1.80),
+            "moonshot-v1-32k": (1.80, 5.40),
+            "moonshot-v1-128k": (6.00, 18.00),
+        },
+    }
+
+    # Fallback used when provider/model pricing is missing.
+    DEFAULT_MODEL_PRICING: tuple[float, float] = (1.0, 5.0)
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
@@ -58,4 +117,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]
-
