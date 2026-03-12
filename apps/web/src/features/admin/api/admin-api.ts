@@ -11,6 +11,58 @@ export type AdminUserPublic = {
   createdAt: string;
 };
 
+export type AdminUsageUserSummary = {
+  userId: string;
+  email: string;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalTokens: number;
+  totalCostCents: number;
+  logCount: number;
+  firstAt: string | null;
+  lastAt: string | null;
+};
+
+export type AdminUsageConversationSummary = {
+  conversationId: string;
+  title: string | null;
+  channel: string | null;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalTokens: number;
+  totalCostCents: number;
+  logCount: number;
+  firstAt: string | null;
+  lastAt: string | null;
+};
+
+export type TokenUsageLogPublic = {
+  id: string;
+  userId: string;
+  conversationId: string | null;
+  agentId: string | null;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costCents: number;
+  reason: string;
+  createdAt: string;
+};
+
+export type AdminUsageUserDetail = {
+  userId: string;
+  email: string;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalTokens: number;
+  totalCostCents: number;
+  logCount: number;
+  conversations: AdminUsageConversationSummary[];
+  logs: TokenUsageLogPublic[];
+};
+
 export async function adminListUsers(skip = 0, limit = 50): Promise<AdminUserPublic[]> {
   return apiFetch<AdminUserPublic[]>(`/admin/users?skip=${skip}&limit=${limit}`, { method: "GET" });
 }
@@ -67,4 +119,19 @@ export async function adminDeleteTemplate(templateId: string): Promise<void> {
   return apiFetch<void>(`/admin/agent-library/${encodeURIComponent(templateId)}`, {
     method: "DELETE",
   });
+}
+
+export async function adminListUsage(days = 30): Promise<AdminUsageUserSummary[]> {
+  return apiFetch<AdminUsageUserSummary[]>(`/admin/usage?days=${days}`, { method: "GET" });
+}
+
+export async function adminGetUserUsage(
+  userId: string,
+  days = 30,
+  logsLimit = 500,
+): Promise<AdminUsageUserDetail> {
+  return apiFetch<AdminUsageUserDetail>(
+    `/admin/usage/${encodeURIComponent(userId)}?days=${days}&logs_limit=${logsLimit}`,
+    { method: "GET" },
+  );
 }

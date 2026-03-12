@@ -21,6 +21,9 @@ class PageError(Exception):
 
 async def generate_page_clarifications(*, user_id: str, description: str) -> list[dict]:
     """Use an LLM to generate targeted clarifying MCQ questions for a page/dashboard request."""
+    from app.llm.langgraph.model import resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
     from langchain_core.messages import HumanMessage, SystemMessage
 
     system_prompt = """You are a design assistant helping a user build an AI-generated HTML dashboard or page.
@@ -38,14 +41,39 @@ Rules:
 
     user_msg = f"User's page request: {description}"
 
-    model = build_chat_model(streaming=False)
-    response = await model.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_msg)])
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+    response = await model.ainvoke(
+        [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+    )
+
+    try:
+        try:
+            for totals in usage.grouped().values():
+                await log_usage(
+                    user_id=user_id,
+                    provider=totals.provider,
+                    model=totals.model,
+                    input_tokens=totals.input_tokens,
+                    output_tokens=totals.output_tokens,
+                    conversation_id=None,
+                    agent_id=None,
+                    reason="page",
+                )
+        except Exception:
+            logger.exception("Failed to log token usage for page generation")
+    except Exception:
+        logger.exception("Failed to log token usage for page clarification")
     raw = response.content if hasattr(response, "content") else str(response)
 
     raw = raw.strip()
     for fence in ("```json", "```"):
         if raw.startswith(fence):
-            raw = raw[len(fence):]
+            raw = raw[len(fence) :]
     if raw.endswith("```"):
         raw = raw[:-3]
     raw = raw.strip()
@@ -55,7 +83,12 @@ Rules:
         questions = parsed.get("questions", [])
         result = []
         for q in questions:
-            if isinstance(q, dict) and "text" in q and "options" in q and isinstance(q["options"], list):
+            if (
+                isinstance(q, dict)
+                and "text" in q
+                and "options" in q
+                and isinstance(q["options"], list)
+            ):
                 opts = [o for o in q["options"] if o != "Other"]
                 opts.append("Other")
                 result.append({"text": q["text"], "options": opts})
@@ -68,11 +101,22 @@ def _page_fallback_questions() -> list[dict]:
     return [
         {
             "text": "What style should the page have?",
-            "options": ["Dark / glassmorphism", "Light / clean minimal", "Colorful / vibrant", "Other"],
+            "options": [
+                "Dark / glassmorphism",
+                "Light / clean minimal",
+                "Colorful / vibrant",
+                "Other",
+            ],
         },
         {
             "text": "What should the page primarily display?",
-            "options": ["Charts & analytics", "Cards & lists", "Kanban board", "Table / data grid", "Other"],
+            "options": [
+                "Charts & analytics",
+                "Cards & lists",
+                "Kanban board",
+                "Table / data grid",
+                "Other",
+            ],
         },
     ]
 
@@ -82,7 +126,7 @@ def _strip_code_fences(text: str) -> str:
     text = text.strip()
     for prefix in ("```html", "```HTML", "```"):
         if text.startswith(prefix):
-            text = text[len(prefix):]
+            text = text[len(prefix) :]
             break
     if text.endswith("```"):
         text = text[:-3]
@@ -185,6 +229,10 @@ Output ONLY the complete HTML document starting with <!DOCTYPE html> or <html>."
 
 async def generate_page(user_id: str, title: str, description: str | None) -> PageDetailPublic:
     """Call AI to generate a self-contained HTML page and persist it."""
+    from app.llm.langgraph.model import resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
+
     ctx = await _fetch_user_context(user_id)
     system_prompt = _build_system_prompt(ctx)
 
@@ -192,7 +240,12 @@ async def generate_page(user_id: str, title: str, description: str | None) -> Pa
     if description:
         user_message += f"\n\nDescription / requirements:\n{description}"
 
-    model = build_chat_model(streaming=False)
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_message),
@@ -201,6 +254,18 @@ async def generate_page(user_id: str, title: str, description: str | None) -> Pa
     try:
         response = await model.ainvoke(messages)
         html = _strip_code_fences(str(response.content))
+
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="page",
+            )
     except Exception as exc:
         logger.exception("Page generation failed")
         raise PageError(f"AI generation failed: {exc}") from exc
@@ -224,10 +289,12 @@ async def generate_page(user_id: str, title: str, description: str | None) -> Pa
     )
 
 
-async def stream_page_edit(
-    page_id: str, user_id: str, instruction: str
-) -> AsyncIterator[str]:
+async def stream_page_edit(page_id: str, user_id: str, instruction: str) -> AsyncIterator[str]:
     """Stream an AI-rewritten version of the page based on the edit instruction."""
+    from app.llm.langgraph.model import resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
+
     page = await prisma.page.find_unique(where={"id": page_id})
     if page is None or page.userId != user_id:
         raise PageError("Page not found")
@@ -240,7 +307,12 @@ async def stream_page_edit(
         f"Apply this edit instruction and output the COMPLETE updated HTML:\n{instruction}"
     )
 
-    model = build_chat_model(streaming=True)
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=True,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_message),
@@ -263,6 +335,21 @@ async def stream_page_edit(
         where={"id": page_id},
         data={"htmlContent": updated_html},
     )
+
+    try:
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="page",
+            )
+    except Exception:
+        logger.exception("Failed to log token usage for page edit")
 
 
 async def list_pages(user_id: str) -> list[PagePublic]:

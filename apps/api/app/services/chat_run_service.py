@@ -4,7 +4,12 @@ from langchain.agents import create_agent
 
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
-from app.llm.langgraph.model import KEY_NAME_FOR_PROVIDER, ModelConfig, build_chat_model
+from app.llm.langgraph.model import (
+    KEY_NAME_FOR_PROVIDER,
+    ModelConfig,
+    build_chat_model,
+    resolve_provider_model,
+)
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
 from app.prompts import build_supervisor_prompt, _agent_one_liner
@@ -75,8 +80,11 @@ async def _model_config_for_agent(agent: object, user_id: str) -> ModelConfig | 
 
 
 async def build_conversation_turn_app(
-    *, user_id: str, conversation_id: str, extra_context: str | None = None,
-    mention_names: list[str] | None = None,
+    *,
+    user_id: str,
+    conversation_id: str,
+    extra_context: str | None = None,
+    usage_tracker: object | None = None,
 ) -> tuple[object, dict[str, object]]:
     conversation = await prisma.conversation.find_unique(where={"id": conversation_id})
     if conversation is None or conversation.userId != user_id:
@@ -99,6 +107,7 @@ async def build_conversation_turn_app(
     # confuse them with keywords in the actual request.
     if extra_context and messages:
         from langchain_core.messages import HumanMessage
+
         last = messages[-1]
 
         # Extract content from either a dict message or a LangChain message object.
@@ -154,7 +163,9 @@ async def build_conversation_turn_app(
                     description=_agent_one_liner(a),
                     registry=await build_registry_for_agent(
                         agent=a,
-                        ctx=ToolContext(user_id=user_id, agent_id=a.id, conversation_id=conversation.id),
+                        ctx=ToolContext(
+                            user_id=user_id, agent_id=a.id, conversation_id=conversation.id
+                        ),
                     ),
                     context_messages=context_messages,
                     model_config=worker_config,
@@ -174,12 +185,20 @@ async def build_conversation_turn_app(
             ctx=ctx,
             supervisor_registry=supervisor_registry,
             supervisor_model_config=main_model_config,
+            usage_tracker=usage_tracker,
         )
         return app, input_state
 
     registry = await build_registry_for_agent(agent=agent, ctx=ctx)
     tools = registry_tools_to_langchain(registry=registry, ctx=ctx, allowed_tool_names=None)
-    model = build_chat_model(streaming=True, config=main_model_config)
+    callbacks = None
+    if usage_tracker is not None:
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
+
+        if isinstance(usage_tracker, RunUsageTracker):
+            provider, model_name = resolve_provider_model(config=main_model_config)
+            callbacks = [usage_tracker.handler(provider=provider, model=model_name)]
+    model = build_chat_model(streaming=True, config=main_model_config, callbacks=callbacks)
     base_prompt = agent.systemPrompt or "You are a helpful assistant."
     app = create_agent(
         model=model,

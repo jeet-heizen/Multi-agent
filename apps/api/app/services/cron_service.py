@@ -84,7 +84,9 @@ def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object) -> N
         trigger = CronTrigger.from_crontab(expr)
     except ValueError:
         logger.warning(
-            "Invalid cron expression for workflow %s: %s", wf.id, expr  # type: ignore[union-attr]
+            "Invalid cron expression for workflow %s: %s",
+            wf.id,
+            expr,  # type: ignore[union-attr]
         )
         return
     scheduler.add_job(
@@ -158,9 +160,14 @@ async def _execute_cron_job(cron_job_id: str) -> None:
         # Build and run the agent
         from app.services.chat_run_service import build_conversation_turn_app
         from app.llm.langgraph.supervisor import stream_events_from_app
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
+        from app.services.usage_service import log_usage
 
+        usage = RunUsageTracker()
         app, input_state = await build_conversation_turn_app(
-            user_id=job.userId, conversation_id=conversation.id
+            user_id=job.userId,
+            conversation_id=conversation.id,
+            usage_tracker=usage,
         )
 
         acc: list[str] = []
@@ -177,6 +184,21 @@ async def _execute_cron_job(cron_job_id: str) -> None:
                     "content": assistant_text,
                 }
             )
+
+        try:
+            for totals in usage.grouped().values():
+                await log_usage(
+                    user_id=job.userId,
+                    provider=totals.provider,
+                    model=totals.model,
+                    input_tokens=totals.input_tokens,
+                    output_tokens=totals.output_tokens,
+                    conversation_id=conversation.id,
+                    agent_id=job.agentId,
+                    reason="cron",
+                )
+        except Exception:
+            logger.exception("Failed to log token usage for cron job %s", job.id)
 
         await prisma.cronjob.update(
             where={"id": cron_job_id},

@@ -36,6 +36,7 @@ model User {
   googleOAuthToken GoogleOAuthToken?
   chatChannels     ChatChannel[]
   creditLogs       CreditLog[]
+  tokenUsageLogs   TokenUsageLog[]
   pages            Page[]
   notifications    Notification[]
   todos            Todo[]
@@ -56,6 +57,26 @@ model CreditLog {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model TokenUsageLog {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  conversationId String?
+  agentId        String?
+  provider       String
+  model          String
+  inputTokens    Int
+  outputTokens   Int
+  totalTokens    Int
+  costCents      Float
+  reason         String
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([conversationId])
 }
 
 model DataStore {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 
 from app.core.settings import settings
@@ -33,6 +34,7 @@ KEY_NAME_FOR_PROVIDER: dict[str, str] = {
 @dataclass(frozen=True)
 class ModelConfig:
     """Carries per-agent provider/model selection from the DB record to the builder."""
+
     provider: str
     model: str
     api_key: str  # pre-decrypted by the caller
@@ -42,6 +44,7 @@ def build_chat_model(
     *,
     streaming: bool,
     config: ModelConfig | None = None,
+    callbacks: list[BaseCallbackHandler] | None = None,
 ) -> BaseChatModel:
     """
     Build a LangChain chat model.
@@ -56,12 +59,21 @@ def build_chat_model(
         if settings.OPENAI_API_KEY is None or settings.OPENAI_MODEL is None:
             raise LangGraphModelError("OPENAI_API_KEY and OPENAI_MODEL must be set")
         from langchain_openai import ChatOpenAI
+
+        model_kwargs: dict[str, object] = {}
+        if streaming:
+            # OpenAI usage metadata is not included in streaming by default.
+            # Enable it so callbacks can extract token usage and we can log costs.
+            model_kwargs["stream_options"] = {"include_usage": True}
+
         return ChatOpenAI(
             api_key=settings.OPENAI_API_KEY,
             model=settings.OPENAI_MODEL,
             base_url=settings.OPENAI_BASE_URL,
             streaming=streaming,
             temperature=0.1,
+            callbacks=callbacks,
+            model_kwargs=model_kwargs,
         )
 
     provider = config.provider
@@ -70,52 +82,80 @@ def build_chat_model(
 
     if provider == "openai":
         from langchain_openai import ChatOpenAI
+
+        model_kwargs: dict[str, object] = {}
+        if streaming:
+            model_kwargs["stream_options"] = {"include_usage": True}
+
         return ChatOpenAI(
             api_key=api_key,
             model=model,
             streaming=streaming,
             temperature=0.1,
+            callbacks=callbacks,
+            model_kwargs=model_kwargs,
         )
 
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic(
             api_key=api_key,
             model_name=model,
             streaming=streaming,
             temperature=0.1,
+            callbacks=callbacks,
         )
 
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
+
         return ChatGoogleGenerativeAI(
             google_api_key=api_key,
             model=model,
             streaming=streaming,
             temperature=0.1,
+            callbacks=callbacks,
         )
 
     if provider == "moonshot":
         # Moonshot uses the OpenAI-compatible API
         from langchain_openai import ChatOpenAI
+
+        model_kwargs: dict[str, object] = {}
+        if streaming:
+            # Best-effort: Moonshot is OpenAI-compatible; usage-in-stream support may vary.
+            model_kwargs["stream_options"] = {"include_usage": True}
+
         return ChatOpenAI(
             api_key=api_key,
             model=model,
             base_url="https://api.moonshot.cn/v1",
             streaming=streaming,
             temperature=0.1,
+            callbacks=callbacks,
+            model_kwargs=model_kwargs,
         )
 
     raise LangGraphModelError(f"Unknown provider: {provider!r}")
 
 
-def build_reviewer_model() -> BaseChatModel:
+def build_reviewer_model(*, callbacks: list[BaseCallbackHandler] | None = None) -> BaseChatModel:
     if settings.OPENAI_API_KEY is None:
         raise LangGraphModelError("OPENAI_API_KEY must be set")
     from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         api_key=settings.OPENAI_API_KEY,
         model=settings.REVIEWER_MODEL,
         base_url=settings.OPENAI_BASE_URL,
         streaming=False,
+        callbacks=callbacks,
     )
+
+
+def resolve_provider_model(*, config: ModelConfig | None) -> tuple[str, str]:
+    """Return the effective provider+model for a given ModelConfig (or env defaults)."""
+    if config is None:
+        return "openai", settings.OPENAI_MODEL or "unknown"
+    return config.provider, config.model

@@ -4,7 +4,6 @@ import Link from "next/link";
 import * as React from "react";
 
 import { useRouter } from "next/navigation";
-
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,16 +19,19 @@ import {
   adminCreateTemplate,
   adminDeleteTemplate,
   adminListTemplates,
+  adminListUsage,
+  adminGetUserUsage,
   adminListUsers,
   adminUpdateTemplate,
   adminUpdateUser,
 } from "@/features/admin/api/admin-api";
-import type { AdminUserPublic } from "@/features/admin/api/admin-api";
+import type { AdminUserPublic, AdminUsageUserSummary, AdminUsageUserDetail } from "@/features/admin/api/admin-api";
 import { listBuiltinTools } from "@/features/agents/api/tools-api";
 import { listSkills } from "@/features/skills/api/skills-api";
 import type { AgentTemplatePublic } from "@/features/library/types/library-types";
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
+import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
 
 const PLANS = ["free", "plus", "pro"] as const;
 const PLAN_CREDITS: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
@@ -198,6 +200,201 @@ function UsersPanel(): React.JSX.Element {
   );
 }
 
+// ─── Usage panel ────────────────────────────────────────────────────────────
+
+function UsagePanel(): React.JSX.Element {
+  const [days, setDays] = React.useState(30);
+  const [rows, setRows] = React.useState<AdminUsageUserSummary[]>([]);
+  const [details, setDetails] = React.useState<Record<string, AdminUsageUserDetail>>({});
+  const [loadingUser, setLoadingUser] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+
+  async function reload() {
+    const data = await adminListUsage(days);
+    setRows(data);
+  }
+
+  React.useEffect(() => {
+    reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to load usage"));
+  }, [days]);
+
+  async function loadUser(userId: string) {
+    if (details[userId]) return;
+
+    setLoadingUser(userId);
+    try {
+      const detail = await adminGetUserUsage(userId, days, 500);
+      setDetails((d) => ({ ...d, [userId]: detail }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load user usage");
+    } finally {
+      setLoadingUser(null);
+    }
+  }
+
+  const fmtDollars = (cents: number) => `$${(cents / 100).toFixed(4)}`;
+
+  return (
+    <div className="p-6">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Label className="text-xs text-muted-foreground">Window</Label>
+
+          <select
+            className="h-8 rounded border border-border bg-background px-2 text-xs"
+            value={String(days)}
+            onChange={(e) => setDays(parseInt(e.target.value, 10))}
+          >
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+          </select>
+        </div>
+
+        <Button size="sm" variant="outline" onClick={() => void reload()}>
+          Refresh
+        </Button>
+      </div>
+
+      {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
+
+      <div className="rounded-xl border border-border overflow-hidden">
+        <div className="grid grid-cols-[1fr_160px_140px_120px_160px] gap-4 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div>User</div>
+          <div>Tokens</div>
+          <div>Cost</div>
+          <div>Logs</div>
+          <div>Last Seen</div>
+        </div>
+
+        <ScrollArea className="max-h-[calc(100vh-260px)]">
+          <Accordion type="single" collapsible className="w-full">
+            {rows.map((r) => {
+              const detail = details[r.userId];
+
+              return (
+                <AccordionItem key={r.userId} value={r.userId} className="border-b border-border">
+                  <AccordionTrigger
+                    className="grid w-full grid-cols-[1fr_160px_140px_120px_160px] items-center gap-4 px-4 py-3 text-left hover:bg-accent/30"
+                    onClick={() => void loadUser(r.userId)}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{r.email}</p>
+                      <p className="truncate text-xs text-muted-foreground">{r.userId}</p>
+                    </div>
+
+                    <div className="text-sm tabular-nums">{r.totalTokens.toLocaleString()}</div>
+                    <div className="text-sm tabular-nums">{fmtDollars(r.totalCostCents)}</div>
+                    <div className="text-sm tabular-nums">{r.logCount.toLocaleString()}</div>
+
+                    <div className="text-xs text-muted-foreground">
+                      {r.lastAt ? new Date(r.lastAt).toLocaleString() : "-"}
+                    </div>
+                  </AccordionTrigger>
+
+                  <AccordionContent className="px-4 pb-4">
+                    {!detail && loadingUser === r.userId ? (
+                      <p className="text-sm text-muted-foreground">Loading usage…</p>
+                    ) : !detail ? (
+                      <p className="text-sm text-muted-foreground">No data.</p>
+                    ) : (
+                      <div className="grid gap-4">
+                        <Tabs defaultValue="logs">
+                          <TabsList>
+                            <TabsTrigger value="logs">Logs</TabsTrigger>
+                                <TabsTrigger value="conversations">Conversations</TabsTrigger>
+                          </TabsList>
+
+                          <TabsContent value="logs" className="m-0">
+                            <div className="rounded-xl border border-border overflow-hidden">
+
+                              <div className="grid grid-cols-[160px_120px_1fr_120px_120px_120px] gap-4 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                <div>When</div>
+                                <div>Reason</div>
+                                <div>Model</div>
+                                <div>In</div>
+                                <div>Out</div>
+                                <div>Cost</div>
+                              </div>
+
+                              {detail.logs.map((l) => (
+                                <div
+                                  key={l.id}
+                                  className="grid grid-cols-[160px_120px_1fr_120px_120px_120px] items-center gap-4 border-b border-border px-4 py-3 text-xs"
+                                >
+                                  <div className="text-muted-foreground">
+                                    {new Date(l.createdAt).toLocaleString()}
+                                  </div>
+
+                                  <div className="capitalize">{l.reason}</div>
+
+                                  <div className="truncate">
+                                    {l.provider}:{l.model}
+                                  </div>
+
+                                  <div className="tabular-nums">{l.inputTokens.toLocaleString()}</div>
+                                  <div className="tabular-nums">{l.outputTokens.toLocaleString()}</div>
+                                  <div className="tabular-nums">{fmtDollars(l.costCents)}</div>
+                                </div>
+                              ))}
+
+                            </div>
+                          </TabsContent>
+
+                          <TabsContent value="conversations" className="m-0">
+                            <div className="rounded-xl border border-border overflow-hidden">
+                              <div className="grid grid-cols-[1fr_140px_140px_120px_180px] gap-4 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                <div>Conversation</div>
+                                <div>Tokens</div>
+                                <div>Cost</div>
+                                <div>Logs</div>
+                                <div>Last Seen</div>
+                              </div>
+
+                              {detail.conversations.map((c) => (
+                                <div
+                                  key={c.conversationId}
+                                  className="grid grid-cols-[1fr_140px_140px_120px_180px] items-center gap-4 border-b border-border px-4 py-3 text-sm"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="truncate font-medium">{c.title ?? "(untitled)"}</p>
+                                    <p className="truncate text-xs text-muted-foreground">
+                                      {c.channel ?? "web"} · {c.conversationId}
+                                    </p>
+                                  </div>
+
+                                  <div className="tabular-nums">{c.totalTokens.toLocaleString()}</div>
+                                  <div className="tabular-nums">{fmtDollars(c.totalCostCents)}</div>
+                                  <div className="tabular-nums">{c.logCount.toLocaleString()}</div>
+
+                                  <div className="text-xs text-muted-foreground">
+                                    {c.lastAt ? new Date(c.lastAt).toLocaleString() : "-"}
+                                  </div>
+                                </div>
+                              ))}
+
+                            </div>
+                          </TabsContent>
+                        </Tabs>
+                      </div>
+                    )}
+                  </AccordionContent>
+
+                </AccordionItem>
+              );
+            })}
+          </Accordion>
+
+          {rows.length === 0 && (
+            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+              No usage logs found.
+            </div>
+          )}
+        </ScrollArea>
+      </div>
+    </div>
+  );
+}
 // ─── Main admin page ────────────────────────────────────────────────────────
 
 export default function AdminPage(): React.JSX.Element {
@@ -375,6 +572,12 @@ export default function AdminPage(): React.JSX.Element {
               className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
             >
               Users
+            </TabsTrigger>
+            <TabsTrigger
+              value="usage"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Usage
             </TabsTrigger>
           </TabsList>
         </div>
@@ -582,6 +785,11 @@ export default function AdminPage(): React.JSX.Element {
               )}
             </main>
           </div>
+        </TabsContent>
+
+        {/* ── Usage tab ── */}
+        <TabsContent value="usage" className="m-0 flex-1">
+          <UsagePanel />
         </TabsContent>
 
         {/* ── Users tab ── */}
