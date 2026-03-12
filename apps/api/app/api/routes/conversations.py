@@ -71,7 +71,7 @@ def _resolve_channel(conversation) -> str:
 
 
 class _HTMLTextExtractor(HTMLParser):
-    """Extracts visible text from HTML, skipping script/style blocks."""
+    """Extracts visible text from HTML, preserving link URLs as markdown."""
 
     _SKIP_TAGS = frozenset({"script", "style", "head", "noscript", "svg"})
 
@@ -79,18 +79,38 @@ class _HTMLTextExtractor(HTMLParser):
         super().__init__()
         self._pieces: list[str] = []
         self._skip_depth = 0
+        self._link_href: str | None = None
+        self._link_text_parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() in self._SKIP_TAGS:
+        lower = tag.lower()
+        if lower in self._SKIP_TAGS:
             self._skip_depth += 1
+        elif lower == "a" and self._skip_depth == 0:
+            href = dict(attrs).get("href")
+            if href and href.startswith(("http://", "https://")):
+                self._link_href = href
+                self._link_text_parts = []
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() in self._SKIP_TAGS and self._skip_depth > 0:
+        lower = tag.lower()
+        if lower in self._SKIP_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
+        elif lower == "a" and self._link_href is not None:
+            text = "".join(self._link_text_parts).strip()
+            if text:
+                self._pieces.append(f"[{text}]({self._link_href})")
+            else:
+                self._pieces.append(self._link_href)
+            self._link_href = None
+            self._link_text_parts = []
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0:
-            self._pieces.append(data)
+            if self._link_href is not None:
+                self._link_text_parts.append(data)
+            else:
+                self._pieces.append(data)
 
     def get_text(self) -> str:
         raw = " ".join(self._pieces)
@@ -104,26 +124,40 @@ def _extract_page_text(html: str, limit: int = 6000) -> str:
     return extractor.get_text()[:limit]
 
 
-async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
-    """Fetch content for @mentioned entities and format as AI context."""
+async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> tuple[str | None, list[dict]]:
+    """Fetch content for @mentioned entities and format as AI context.
+
+    Returns (context_string, referenced_pages) where referenced_pages is a list
+    of dicts with id/title/view_url for each @mentioned page.
+    """
     import logging
     _mc_log = logging.getLogger("app.mention_context")
     if not mentions:
-        return None
+        return None, []
     parts: list[str] = [
         "The user is referencing the following items via @mentions.\n"
     ]
     has_workflow_runs = False
+    referenced_pages: list[dict] = []
     for mention in mentions:
         if mention.type == "page":
             page = await prisma.page.find_unique(where={"id": mention.id})
             if page and page.userId == user_id:
                 text_content = _extract_page_text(page.htmlContent or "")
+                view_url = f"/pages/{mention.id}"
                 parts.append(
                     f"--- PAGE: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f"View URL: {view_url}\n"
                     f"Page text content:\n{text_content}\n"
                     f"To edit this page use the `page_edit` tool with page_id=\"{mention.id}\".\n"
+                    f"IMPORTANT: When answering questions about this page, always include relevant source URLs found in the content above. "
+                    f"If the page contains links, share them with the user.\n"
                 )
+                referenced_pages.append({
+                    "id": mention.id,
+                    "title": mention.name or page.title or "Page",
+                    "view_url": view_url,
+                })
         elif mention.type == "workflow":
             wf = await prisma.workflow.find_unique(where={"id": mention.id})
             if wf and wf.userId == user_id:
@@ -172,7 +206,7 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> s
     _mc_log.info("Mention context length: %d chars", len(result) if result else 0)
     if result:
         _mc_log.info("Mention context preview: %.500s", result)
-    return result
+    return result, referenced_pages
 
 
 @router.get("", response_model=list[ConversationPublic])
@@ -330,7 +364,7 @@ async def run_chat_turn(
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
-    mention_context = await _build_mention_context(payload.mentions, user_id=current_user.id)
+    mention_context, referenced_pages = await _build_mention_context(payload.mentions, user_id=current_user.id)
     mention_names = [m.name for m in payload.mentions] if payload.mentions else None
 
     try:
@@ -352,6 +386,17 @@ async def run_chat_turn(
         artifacts: list[dict[str, object]] = []
         tool_args_cache: dict[str, dict] = {}
         mcq_override: str | None = None  # Set if a delegate returns MCQ questions
+
+        for ref_page in referenced_pages:
+            artifact = {
+                "type": "page_referenced",
+                "tool": "page_mention",
+                "data": ref_page,
+                "args": {},
+            }
+            artifacts.append(artifact)
+            yield f"data: [ARTIFACT]{json.dumps(artifact)}\n\n"
+
         async for ev in stream_events_from_app(app, input_state):
             ev_type = ev.get("type")
             if ev_type == "token":

@@ -87,6 +87,7 @@ Delegate to the Workflow Agent for tasks that require workflow **creation, build
 ### When to handle directly (no delegation)
 - **@mentioned page with content**: When the user @mentions a page AND the mention context includes the page's text content, **answer directly** from that data. Do not delegate — you already have the page content. Scan the provided text to answer the user's question (e.g. filtering entries by date, listing items, summarizing content).
 - **Simple queries about page content**: If the user asks about what's on a page whose content is already in the conversation context, answer directly.
+- **Always include source URLs**: When the page content contains links (in `[text](url)` format), **always include those URLs** in your response so the user can access the original sources. This is critical for pages that store bookmarks, readings, or references.
 
 ### Page / Dashboard Creation
 When the user asks to create, build, or generate a page, dashboard, website, report, or visualization:
