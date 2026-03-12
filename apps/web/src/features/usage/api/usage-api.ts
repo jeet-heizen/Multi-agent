@@ -79,6 +79,8 @@ export type UsageTimeSeriesExtendedPoint = {
   chatCount: number;
   workflowCount: number;
   cronCount: number;
+  cronCostCents: number;
+  onDemandCostCents: number;
 };
 
 export type UsageTimeSeriesResponse = {
@@ -155,10 +157,15 @@ export async function getUsageProviders(params: { days?: number; category?: stri
   return apiFetch<ProvidersUsageResponse>(`/me/usage/providers${qs ? `?${qs}` : ""}`, { method: "GET" });
 }
 
-export async function getUsageTimeSeries(params: { days?: number; category?: string }): Promise<UsageTimeSeriesResponse> {
+export async function getUsageTimeSeries(params: {
+  days?: number;
+  category?: string;
+  tzOffset?: number;
+}): Promise<UsageTimeSeriesResponse> {
   const q = new URLSearchParams();
   if (params.days) q.set("days", String(params.days));
   if (params.category) q.set("category", params.category);
+  if (params.tzOffset !== undefined) q.set("tz_offset", String(params.tzOffset));
   const qs = q.toString();
   return apiFetch<UsageTimeSeriesResponse>(`/me/usage/time-series${qs ? `?${qs}` : ""}`, { method: "GET" });
 }

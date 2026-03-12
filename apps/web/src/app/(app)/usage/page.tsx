@@ -5,722 +5,409 @@ import { useRouter } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
-  getUsageCapabilities,
   getUsageDetails,
-  getUsageProviders,
   getUsageRankings,
-  getUsageSummary,
   getUsageTimeSeries,
 } from "@/features/usage/api/usage-api";
 import type {
-  CapabilityUsageResponse,
-  ProviderModelUsage,
+  RankedIdItem,
   TokenUsageLogPublicUser,
-  UsageCategoryBreakdown,
   UsageRankingsResponse,
   UsageTimeSeriesExtendedPoint,
-  UserUsageSummary,
 } from "@/features/usage/api/usage-api";
 
-const DAY_OPTIONS = [7, 30, 90] as const;
-const DEFAULT_DAYS = 30;
+// ── Helpers ─────────────────────────────────────────────────────────────────
 
-const CHART_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-];
-
-function formatDollarsFromCents(cents: number): string {
-  return `$${(cents / 100).toFixed(4)}`;
+function fmt$(cents: number, decimals = 2): string {
+  return `$${(cents / 100).toFixed(decimals)}`;
 }
 
-function arcPath(
-  cx: number,
-  cy: number,
-  r: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const polar = (angle: number) => {
-    const a = (angle - 90) * (Math.PI / 180);
-    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
-  };
-  const start = polar(endAngle);
-  const end = polar(startAngle);
-  const largeArc = endAngle - startAngle <= 180 ? 0 : 1;
-  return [
-    `M ${cx} ${cy}`,
-    `L ${start.x} ${start.y}`,
-    `A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y}`,
-    "Z",
-  ].join(" ");
+function fmtActivity$(cents: number): string {
+  const d = cents / 100;
+  if (d === 0) return "$0.0000";
+  if (d < 0.01) return `$${d.toFixed(4)}`;
+  return `$${d.toFixed(4)}`;
 }
 
-function PieByCost(props: {
-  data: UsageCategoryBreakdown[];
-  title: string;
-  subtitle: string;
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function currentMonthLabel(): string {
+  return new Date().toLocaleString("en-US", { month: "long", year: "numeric" });
+}
+
+// ── MTD computation ──────────────────────────────────────────────────────────
+// Uses local (wall-clock) dates since the time series is now bucketed by local date.
+
+function computeMtd(points: UsageTimeSeriesExtendedPoint[]) {
+  const now = new Date();
+  const year = now.getFullYear();   // local year
+  const month = now.getMonth();     // local month (0-indexed)
+  const dayOfMonth = now.getDate(); // local day of month
+  const totalDays = daysInMonth(year, month);
+  const prefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+
+  let mtdCents = 0;
+  for (const p of points) {
+    if (p.date.startsWith(prefix)) mtdCents += p.totalCostCents;
+  }
+
+  const projected = dayOfMonth > 0 ? (mtdCents / dayOfMonth) * totalDays : 0;
+
+  const lastMonthDate = new Date(year, month - 1, 1);
+  const lastMonthPrefix = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, "0")}`;
+  let lastMonthCents = 0;
+  for (const p of points) {
+    if (p.date.startsWith(lastMonthPrefix)) lastMonthCents += p.totalCostCents;
+  }
+
+  const billDate = new Date(year, month + 1, 0).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+
+  return { mtdCents, projected, lastMonthCents, dayOfMonth, totalDays, billDate };
+}
+
+// ── Stacked Bar Chart ────────────────────────────────────────────────────────
+
+function StackedBarChart(props: {
+  points: UsageTimeSeriesExtendedPoint[];
 }): React.JSX.Element {
-  const { data, title, subtitle } = props;
-  const total = data.reduce((acc, d) => acc + (d.costCents ?? 0), 0);
+  const { points } = props;
 
-  const slices = React.useMemo(() => {
-    if (total <= 0) return [];
-    let angle = 0;
-    return data
-      .filter((d) => (d.costCents ?? 0) > 0)
-      .map((d, idx) => {
-        const portion = (d.costCents ?? 0) / total;
-        const start = angle;
-        angle += portion * 360;
-        const end = angle;
-        return {
-          key: d.category,
-          category: d.category,
-          costCents: d.costCents,
-          pct: portion,
-          color: CHART_COLORS[idx % CHART_COLORS.length],
-          start,
-          end,
-        };
-      });
-  }, [data, total]);
+  if (points.length === 0) {
+    return (
+      <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
+        No data in this window.
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(1, ...points.map((p) => p.totalCostCents));
+  // Local date string (YYYY-MM-DD) to match how the backend now buckets
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  // Show at most ~8 date labels to avoid crowding
+  const labelEvery = Math.max(1, Math.ceil(points.length / 8));
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{subtitle}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="grid gap-4 md:grid-cols-[220px_1fr] md:items-center">
-          <div className="mx-auto">
-            <svg viewBox="0 0 120 120" className="h-50 w-50">
-              <circle
-                cx="60"
-                cy="60"
-                r="52"
-                fill="transparent"
-                stroke="var(--border)"
-                strokeWidth="12"
-                opacity="0.4"
+    <div className="flex items-end gap-[3px] h-48">
+      {points.map((p, i) => {
+        const cronH = (p.cronCostCents / maxVal) * 100;
+        const demandH = (p.onDemandCostCents / maxVal) * 100;
+        const isToday = p.date === today;
+        const showLabel = i % labelEvery === 0 || i === points.length - 1 || isToday;
+        return (
+          <div key={p.date} className="flex-1 flex flex-col justify-end" style={{ height: "100%" }}>
+            <div
+              className="group cursor-pointer flex flex-col justify-end gap-[1px]"
+              title={`${p.date}\nOn-demand: ${fmt$(p.onDemandCostCents, 4)}\nRecurring: ${fmt$(p.cronCostCents, 4)}`}
+              style={{ height: "calc(100% - 20px)" }}
+            >
+              <div
+                className="w-full rounded-t-[2px] bg-blue-500 opacity-90 group-hover:opacity-100 transition-all"
+                style={{ height: `${Math.max(demandH > 0 ? 3 : 0, demandH)}%` }}
               />
-              {slices.map((s) => (
-                <path
-                  key={s.key}
-                  d={arcPath(60, 60, 52, s.start, s.end)}
-                  fill={s.color}
-                  opacity={0.95}
-                />
-              ))}
-              <circle cx="60" cy="60" r="34" fill="var(--background)" />
-              <text
-                x="60"
-                y="56"
-                textAnchor="middle"
-                className="fill-foreground"
-                fontSize="10"
-                fontWeight="600"
-              >
-                Total
-              </text>
-              <text
-                x="60"
-                y="72"
-                textAnchor="middle"
-                className="fill-foreground"
-                fontSize="11"
-                fontWeight="700"
-              >
-                {formatDollarsFromCents(total)}
-              </text>
-            </svg>
+              <div
+                className="w-full rounded-b-[2px] bg-slate-600"
+                style={{ height: `${Math.max(cronH > 0 ? 3 : 0, cronH)}%` }}
+              />
+            </div>
+            <div className="h-5 flex items-end justify-center">
+              {showLabel && (
+                <span
+                  className={`text-[9px] font-mono ${isToday ? "text-blue-400" : "text-muted-foreground"}`}
+                >
+                  {isToday ? "TODAY" : p.date.slice(5)}
+                </span>
+              )}
+            </div>
           </div>
-
-          <div className="grid gap-2">
-            {data.length === 0 || total <= 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No cost data in this window.
-              </p>
-            ) : (
-              <div className="grid gap-2">
-                {slices.map((s) => (
-                  <div
-                    key={s.key}
-                    className="flex items-center justify-between gap-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
-                        style={{ background: s.color }}
-                      />
-                      <span className="truncate text-sm font-medium">
-                        {s.category}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {Math.round(s.pct * 100)}%
-                      </span>
-                    </div>
-                    <span className="text-sm tabular-nums">
-                      {formatDollarsFromCents(s.costCents)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+        );
+      })}
+    </div>
   );
 }
 
-type SeriesDef<T extends object> = {
-  key: keyof T;
-  label: string;
-  color: string;
-  formatter?: (v: number) => string;
-};
+// ── Monthly Bar Chart ────────────────────────────────────────────────────────
 
-function LineChartMulti<T extends { date: string }>(props: {
-  title: string;
-  subtitle: string;
-  points: T[];
-  series: SeriesDef<T>[];
-  yFormatter?: (v: number) => string;
+function MonthlyBarChart(props: {
+  points: UsageTimeSeriesExtendedPoint[];
+  numMonths: number;
 }): React.JSX.Element {
-  const { title, subtitle, points, series } = props;
-  const width = 860;
-  const height = 260;
-  const padL = 54;
-  const padR = 16;
-  const padT = 18;
-  const padB = 34;
+  const { points, numMonths } = props;
 
-  const maxY = Math.max(
-    1,
-    ...points.flatMap((p) => series.map((s) => Number(p[s.key] ?? 0))),
+  const monthMap = new Map<
+    string,
+    { cronCents: number; demandCents: number; label: string }
+  >();
+  for (const p of points) {
+    const [year, mon] = p.date.split("-");
+    const key = `${year}-${mon}`;
+    if (!monthMap.has(key)) {
+      const d = new Date(parseInt(year), parseInt(mon) - 1, 1);
+      monthMap.set(key, {
+        cronCents: 0,
+        demandCents: 0,
+        label: d.toLocaleString("en-US", { month: "short", year: "2-digit" }),
+      });
+    }
+    const row = monthMap.get(key)!;
+    row.cronCents += p.cronCostCents;
+    row.demandCents += p.onDemandCostCents;
+  }
+
+  const months = [...monthMap.values()].slice(-numMonths);
+
+  if (months.length === 0) {
+    return (
+      <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
+        No data available.
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(1, ...months.map((m) => m.cronCents + m.demandCents));
+
+  return (
+    <div className="flex items-stretch gap-6 h-48 px-4">
+      {months.map((m) => {
+        const cronH = (m.cronCents / maxVal) * 100;
+        const demandH = (m.demandCents / maxVal) * 100;
+        return (
+          <div key={m.label} className="flex-1 flex flex-col items-center">
+            {/* Explicit height so percentage bars inside resolve correctly */}
+            <div
+              className="w-full flex flex-col justify-end gap-[1px]"
+              style={{ height: "calc(100% - 20px)" }}
+            >
+              <div
+                className="w-full rounded-t-sm bg-blue-500 opacity-90"
+                style={{ height: `${Math.max(demandH > 0 ? 3 : 0, demandH)}%` }}
+                title={`On-demand: ${fmt$(m.demandCents)}`}
+              />
+              <div
+                className="w-full bg-slate-600"
+                style={{ height: `${Math.max(cronH > 0 ? 3 : 0, cronH)}%` }}
+                title={`Recurring: ${fmt$(m.cronCents)}`}
+              />
+            </div>
+            <span className="text-[10px] font-mono text-muted-foreground mt-2">
+              {m.label}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
+}
 
-  const xStep =
-    points.length > 1 ? (width - padL - padR) / (points.length - 1) : 0;
-  const xAt = (i: number) => padL + i * xStep;
-  const yAt = (v: number) => {
-    const k = (height - padT - padB) / maxY;
-    return height - padB - v * k;
+// ── Top Recurring Jobs ───────────────────────────────────────────────────────
+
+function TopRecurringJobs(props: {
+  cronJobs: RankedIdItem[];
+  totalCronCostCents: number;
+}): React.JSX.Element {
+  const { cronJobs, totalCronCostCents } = props;
+
+  const topN = cronJobs.slice(0, 10);
+  const othersCount = Math.max(0, cronJobs.length - 10);
+  const totalRunCount = cronJobs.reduce((acc, j) => acc + j.count, 0);
+
+  const estimateCost = (runCount: number): number => {
+    if (totalRunCount === 0 || totalCronCostCents === 0) return 0;
+    return (runCount / totalRunCount) * totalCronCostCents;
   };
 
-  const toPath = (key: keyof T) => {
-    if (points.length === 0) return "";
-    return points
-      .map((p, i) => {
-        const x = xAt(i);
-        const y = yAt(Number(p[key] ?? 0));
-        return `${i === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
-      })
-      .join(" ");
-  };
+  const topNCost = topN.reduce((acc, j) => acc + estimateCost(j.count), 0);
+  const othersCents = Math.max(0, totalCronCostCents - topNCost);
 
-  const tickCount = Math.min(6, Math.max(2, points.length));
-  const tickIdx = new Set<number>();
-  for (let i = 0; i < tickCount; i++) {
-    const idx = Math.round((i * (points.length - 1)) / (tickCount - 1));
-    tickIdx.add(idx);
+  if (topN.length === 0) {
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        No recurring jobs found in the last 30 days.
+      </div>
+    );
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{subtitle}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="w-full overflow-x-auto">
-          <svg viewBox={`0 0 ${width} ${height}`} className="min-w-[860px]">
-            <line
-              x1={padL}
-              y1={height - padB}
-              x2={width - padR}
-              y2={height - padB}
-              stroke="var(--border)"
-              opacity="0.6"
-            />
-            <line
-              x1={padL}
-              y1={padT}
-              x2={padL}
-              y2={height - padB}
-              stroke="var(--border)"
-              opacity="0.6"
-            />
-
-            {[0.25, 0.5, 0.75, 1].map((p) => {
-              const y = yAt(maxY * p);
-              return (
-                <line
-                  key={p}
-                  x1={padL}
-                  y1={y}
-                  x2={width - padR}
-                  y2={y}
-                  stroke="var(--border)"
-                  opacity="0.25"
-                />
-              );
-            })}
-
-            {series.map((s) => (
-              <path
-                key={String(s.key)}
-                d={toPath(s.key)}
-                fill="none"
-                stroke={s.color}
-                strokeWidth="2.4"
-              />
-            ))}
-
-            {/* legend */}
-            <g transform={`translate(${padL}, ${padT})`}>
-              {series.map((s, idx) => (
-                <g key={s.label} transform={`translate(${idx * 92}, 0)`}>
-                  <rect
-                    x="0"
-                    y="0"
-                    width="10"
-                    height="10"
-                    fill={s.color}
-                    rx="2"
-                  />
-                  <text x="14" y="9" className="fill-foreground" fontSize="11">
-                    {s.label}
-                  </text>
-                </g>
-              ))}
-            </g>
-
-            {/* x labels */}
-            {points.map((p, i) => {
-              if (!tickIdx.has(i)) return null;
-              const x = xAt(i);
-              const label = p.date.slice(5);
-              return (
-                <text
-                  key={p.date}
-                  x={x}
-                  y={height - 10}
-                  textAnchor="middle"
-                  className="fill-muted-foreground"
-                  fontSize="10"
-                >
-                  {label}
-                </text>
-              );
-            })}
-
-            <text
-              x={padL - 8}
-              y={padT + 10}
-              textAnchor="end"
-              className="fill-muted-foreground"
-              fontSize="10"
-            >
-              {maxY.toLocaleString()}
-            </text>
-          </svg>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function ProvidersTable(props: {
-  rows: ProviderModelUsage[];
-}): React.JSX.Element {
-  const { rows } = props;
-  return (
-    <div className="rounded-xl border border-border overflow-hidden">
-      <div className="grid grid-cols-[1fr_140px_140px_120px_160px] gap-3 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        <div>Model</div>
-        <div>Tokens</div>
-        <div>Cost</div>
-        <div>Requests</div>
-        <div>Distribution</div>
-      </div>
-      <ScrollArea className="max-h-[420px]">
-        {rows.map((r) => (
-          <div
-            key={`${r.provider}:${r.model}`}
-            className="grid grid-cols-[1fr_140px_140px_120px_160px] items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-0"
-          >
-            <div className="min-w-0">
-              <p className="truncate font-medium">
-                {r.provider}:{r.model}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                in {r.inputTokens.toLocaleString()} / out{" "}
-                {r.outputTokens.toLocaleString()}
-              </p>
+    <div className="space-y-3">
+      {topN.map((job, idx) => {
+        const name = job.name ?? job.id.slice(0, 12);
+        const estCost = estimateCost(job.count);
+        return (
+          <div key={job.id} className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="text-xs text-muted-foreground w-5 shrink-0 text-right">
+                {idx + 1}.
+              </span>
+              <span className="text-sm text-foreground truncate">{name}</span>
             </div>
-            <div className="tabular-nums">{r.totalTokens.toLocaleString()}</div>
-            <div className="tabular-nums">
-              {formatDollarsFromCents(r.totalCostCents)}
-            </div>
-            <div className="tabular-nums">
-              {r.requestCount.toLocaleString()}
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="h-2 w-full rounded bg-muted overflow-hidden">
-                <div
-                  className="h-full rounded bg-primary"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, r.requestShare * 100))}%`,
-                  }}
-                />
-              </div>
-              <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">
-                {(r.requestShare * 100).toFixed(1)}%
+            <div className="flex items-center gap-4 shrink-0">
+              <span className="text-xs text-muted-foreground font-mono">
+                {job.count.toLocaleString()} runs
+              </span>
+              <span className="text-sm font-mono text-foreground w-16 text-right">
+                {totalCronCostCents > 0 ? fmt$(estCost) : "—"}
               </span>
             </div>
           </div>
-        ))}
-        {rows.length === 0 && (
-          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-            No provider usage in this window.
-          </div>
-        )}
-      </ScrollArea>
+        );
+      })}
+      {othersCount > 0 && (
+        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border/50">
+          <span className="text-xs text-muted-foreground italic pl-8">
+            Others ({othersCount} jobs)
+          </span>
+          <span className="text-sm font-mono text-muted-foreground w-16 text-right">
+            {totalCronCostCents > 0 ? fmt$(othersCents) : "—"}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
 
-function CapabilityUsage(props: {
-  data: CapabilityUsageResponse | null;
-}): React.JSX.Element {
-  const data = props.data;
-  return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <div className="rounded-xl border border-border overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold">Chats</p>
-            <p className="text-xs text-muted-foreground">
-              Conversation-wise cost
-            </p>
-          </div>
-          <Badge variant="outline" className="tabular-nums">
-            {data?.chats.totalChats?.toLocaleString() ?? "0"}
-          </Badge>
-        </div>
-        <ScrollArea className="max-h-[340px]">
-          {(data?.chats.conversations ?? []).slice(0, 30).map((c) => (
-            <div
-              key={c.conversationId}
-              className="border-b border-border px-4 py-3 last:border-0"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {c.title ?? "(untitled)"}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {c.channel ?? "web"} • {c.requestCount.toLocaleString()}{" "}
-                    requests
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm tabular-nums">
-                    {formatDollarsFromCents(c.totalCostCents)}
-                  </p>
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {c.totalTokens.toLocaleString()} tokens
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
-          {(data?.chats.conversations ?? []).length === 0 && (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-              No chat usage in this window.
-            </div>
-          )}
-        </ScrollArea>
-      </div>
+// ── Recent Activity Table ────────────────────────────────────────────────────
 
-      <div className="rounded-xl border border-border overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold">Workflow Runs</p>
-            <p className="text-xs text-muted-foreground">
-              Ordered by executions
-            </p>
-          </div>
-          <Badge variant="outline" className="tabular-nums">
-            {data?.workflows.totalWorkflowRuns?.toLocaleString() ?? "0"}
-          </Badge>
-        </div>
-        <ScrollArea className="max-h-[340px]">
-          {(data?.workflows.workflows ?? []).slice(0, 30).map((w) => (
-            <div
-              key={w.workflowId}
-              className="border-b border-border px-4 py-3 last:border-0"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{w.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {w.workflowId}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm tabular-nums">
-                    {w.runCount.toLocaleString()} runs
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Token attribution pending
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
-          {(data?.workflows.workflows ?? []).length === 0 && (
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-              No workflow runs in this window.
-            </div>
-          )}
-        </ScrollArea>
-      </div>
+const RECENT_DAYS_OPTIONS = [7, 14, 30] as const;
+type RecentDaysOption = (typeof RECENT_DAYS_OPTIONS)[number];
 
-      <div className="rounded-xl border border-border overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold">Skill Usage</p>
-            <p className="text-xs text-muted-foreground">Ordered by cost</p>
-          </div>
-          <Badge variant="outline">stub</Badge>
-        </div>
-        <div className="px-4 py-6">
-          <p className="text-sm text-muted-foreground">
-            Skill attribution isn’t available yet. Backend stub is ready; next
-            step is logging skill/tool identifiers into usage logs.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type RankedItem = { name: string; count: number };
-type RankedIdItem = { id: string; name: string | null; count: number };
-
-function RankingList(props: {
-  title: string;
-  subtitle: string;
-  items: (RankedItem | RankedIdItem)[];
-  emptyMessage: string;
-}): React.JSX.Element {
-  const { title, subtitle, items, emptyMessage } = props;
-  const total = items.reduce((acc, i) => acc + i.count, 0);
-  return (
-    <div className="rounded-xl border border-border overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
-        <div>
-          <p className="text-sm font-semibold">{title}</p>
-          <p className="text-xs text-muted-foreground">{subtitle}</p>
-        </div>
-        <Badge variant="outline" className="tabular-nums">
-          {total.toLocaleString()}
-        </Badge>
-      </div>
-      <ScrollArea className="max-h-[280px]">
-        {items.slice(0, 20).map((item, idx) => {
-          const name = "name" in item && item.name ? item.name : ("id" in item ? item.id : String(idx));
-          const key = "id" in item ? item.id : name;
-          const pct = total > 0 ? (item.count / total) * 100 : 0;
-          return (
-            <div
-              key={key}
-              className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 last:border-0"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <span className="w-5 text-xs text-muted-foreground tabular-nums">
-                  {idx + 1}.
-                </span>
-                <span className="truncate text-sm font-medium">{name}</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="h-1.5 w-20 rounded bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded bg-primary"
-                    style={{ width: `${Math.min(100, pct)}%` }}
-                  />
-                </div>
-                <span className="w-14 text-right text-sm tabular-nums">
-                  {item.count.toLocaleString()}
-                </span>
-              </div>
-            </div>
-          );
-        })}
-        {items.length === 0 && (
-          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-            {emptyMessage}
-          </div>
-        )}
-      </ScrollArea>
-    </div>
-  );
-}
-
-function RankingsDisplay(props: {
-  data: UsageRankingsResponse | null;
-}): React.JSX.Element {
-  const data = props.data;
-  return (
-    <div className="grid gap-4 lg:grid-cols-3 xl:grid-cols-5">
-      <RankingList
-        title="Tools"
-        subtitle="Most invoked tools"
-        items={data?.tools ?? []}
-        emptyMessage="No tool usage recorded."
-      />
-      <RankingList
-        title="Skills"
-        subtitle="Most invoked skills"
-        items={data?.skills ?? []}
-        emptyMessage="No skill usage recorded."
-      />
-      <RankingList
-        title="Workflows"
-        subtitle="Most run workflows"
-        items={data?.workflows ?? []}
-        emptyMessage="No workflow runs recorded."
-      />
-      <RankingList
-        title="Cron Jobs"
-        subtitle="Most triggered crons"
-        items={data?.cronJobs ?? []}
-        emptyMessage="No cron runs recorded."
-      />
-      <RankingList
-        title="Subagents"
-        subtitle="Most delegated to"
-        items={data?.subagents ?? []}
-        emptyMessage="No delegations recorded."
-      />
-    </div>
-  );
-}
-
-function RecentLogs(props: {
+function RecentActivityTable(props: {
   logs: TokenUsageLogPublicUser[];
+  totalCount: number;
+  onSeeMore: () => void;
+  recentDays: RecentDaysOption;
+  onChangeDays: (d: RecentDaysOption) => void;
+  busy: boolean;
 }): React.JSX.Element {
-  const { logs } = props;
+  const { logs, totalCount, onSeeMore, recentDays, onChangeDays, busy } = props;
+
   return (
-    <div className="rounded-xl border border-border overflow-hidden">
-      <div className="grid grid-cols-[120px_100px_1fr_90px_90px_110px] gap-3 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        <div>When</div>
-        <div>Category</div>
-        <div>Model</div>
-        <div>In</div>
-        <div>Out</div>
-        <div>Cost</div>
+    <div>
+      <div className="flex items-center justify-between border-b border-border pb-4 mb-4">
+        <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">
+          Recent Activity
+        </h3>
+        <div className="flex gap-1">
+          {RECENT_DAYS_OPTIONS.map((d) => (
+            <button
+              key={d}
+              onClick={() => onChangeDays(d)}
+              className={`text-[10px] font-bold px-2.5 py-1 rounded transition-colors ${
+                recentDays === d
+                  ? "bg-primary/10 text-primary border border-primary/30"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              L{d}D
+            </button>
+          ))}
+        </div>
       </div>
-      <ScrollArea className="max-h-90">
-        {logs.map((l) => (
-          <div
-            key={l.id}
-            className="grid grid-cols-[120px_100px_1fr_90px_90px_110px] items-center gap-3 border-b border-border px-4 py-3 text-xs last:border-0"
-          >
-            <div className="text-muted-foreground">
-              {new Date(l.createdAt).toLocaleString()}
-            </div>
-            <div>
-              <Badge variant="secondary" className="text-xs">
-                {l.category}
-              </Badge>
-            </div>
-            <div className="truncate">
-              {l.provider}:{l.model}
-            </div>
-            <div className="tabular-nums">{l.inputTokens.toLocaleString()}</div>
-            <div className="tabular-nums">
-              {l.outputTokens.toLocaleString()}
-            </div>
-            <div className="tabular-nums">
-              {formatDollarsFromCents(l.costCents)}
-            </div>
-          </div>
-        ))}
-        {logs.length === 0 && (
-          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-            No logs.
-          </div>
-        )}
-      </ScrollArea>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border/50">
+              <th className="text-left py-2 px-2 text-muted-foreground font-medium uppercase tracking-wider w-36">
+                When
+              </th>
+              <th className="text-left py-2 px-2 text-muted-foreground font-medium uppercase tracking-wider">
+                Activity
+              </th>
+              <th className="text-right py-2 px-2 text-muted-foreground font-medium uppercase tracking-wider w-24">
+                Cost
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/30">
+            {logs.map((l) => (
+              <tr key={l.id} className="hover:bg-muted/20 transition-colors">
+                <td className="py-2.5 px-2 text-muted-foreground font-mono whitespace-nowrap">
+                  {new Date(l.createdAt).toLocaleString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </td>
+                <td className="py-2.5 px-2">
+                  <span className="text-foreground">
+                    {l.provider}:{l.model}
+                  </span>
+                  <Badge variant="secondary" className="ml-2 text-[10px] py-0 h-4">
+                    {l.category}
+                  </Badge>
+                </td>
+                <td className="py-2.5 px-2 text-right font-mono text-foreground">
+                  {fmtActivity$(l.costCents)}
+                </td>
+              </tr>
+            ))}
+            {logs.length === 0 && (
+              <tr>
+                <td colSpan={3} className="py-8 text-center text-muted-foreground">
+                  No activity found.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {logs.length < totalCount && (
+        <button
+          onClick={onSeeMore}
+          disabled={busy}
+          className="w-full mt-4 py-2.5 text-[10px] font-bold text-muted-foreground hover:text-foreground disabled:opacity-50 transition uppercase border border-dashed border-border rounded-lg"
+        >
+          See More Activity ({(totalCount - logs.length).toLocaleString()} more)
+        </button>
+      )}
     </div>
   );
 }
+
+// ── Main Page ────────────────────────────────────────────────────────────────
+
+const DAILY_SLIDER_MIN = 7;
+const DAILY_SLIDER_MAX = 90;
+const DEFAULT_DAILY_DAYS = 7;
 
 export default function UsagePage(): React.JSX.Element {
   const router = useRouter();
   const { state } = useAuth();
 
-  const [days, setDays] = React.useState<number>(DEFAULT_DAYS);
-  const [category, setCategory] = React.useState<string>("all");
-  const [summary, setSummary] = React.useState<UserUsageSummary | null>(null);
-  const [timeSeries, setTimeSeries] = React.useState<
-    UsageTimeSeriesExtendedPoint[]
-  >([]);
-  const [providers, setProviders] = React.useState<ProviderModelUsage[]>([]);
-  const [capabilities, setCapabilities] =
-    React.useState<CapabilityUsageResponse | null>(null);
-  const [rankings, setRankings] = React.useState<UsageRankingsResponse | null>(
-    null,
-  );
-  const [logs, setLogs] = React.useState<TokenUsageLogPublicUser[]>([]);
+  const [viewMode, setViewMode] = React.useState<"daily" | "monthly">("daily");
+  const [sliderDays, setSliderDays] = React.useState(DEFAULT_DAILY_DAYS);
+  const [monthlySliderMonths, setMonthlySliderMonths] = React.useState(3);
+
+  const [recentDays, setRecentDays] = React.useState<RecentDaysOption>(7);
+  const [recentOffset, setRecentOffset] = React.useState(0);
+
+  const [timeSeries, setTimeSeries] = React.useState<UsageTimeSeriesExtendedPoint[]>([]);
+  const [rankings, setRankings] = React.useState<UsageRankingsResponse | null>(null);
+  const [recentLogs, setRecentLogs] = React.useState<TokenUsageLogPublicUser[]>([]);
+  const [recentTotal, setRecentTotal] = React.useState(0);
+
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [recentBusy, setRecentBusy] = React.useState(false);
 
-  const categories = React.useMemo(() => {
-    const base = ["all"];
-    if (!summary) return base;
-    return base.concat(summary.byCategory.map((c) => c.category));
-  }, [summary]);
-
-  async function reload() {
+  async function loadMain() {
     setBusy(true);
     setError(null);
     try {
-      const cat = category === "all" ? undefined : category;
-      const [s, ts, p, c, d, r] = await Promise.all([
-        getUsageSummary({ days, category: cat }),
-        getUsageTimeSeries({ days, category: cat }),
-        getUsageProviders({ days, category: cat }),
-        getUsageCapabilities({ days }),
-        getUsageDetails({ days, category: cat, limit: 200, offset: 0 }),
-        getUsageRankings({ days }),
+      const [ts, r] = await Promise.all([
+        getUsageTimeSeries({ days: 90, tzOffset: new Date().getTimezoneOffset() }),
+        getUsageRankings({ days: 30 }),
       ]);
-      setSummary(s);
       setTimeSeries(ts.points);
-      setProviders(p.rows);
-      setCapabilities(c);
-      setLogs(d.logs);
       setRankings(r);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load usage");
@@ -729,284 +416,229 @@ export default function UsagePage(): React.JSX.Element {
     }
   }
 
+  async function loadRecent(days: number, offset: number, append: boolean) {
+    setRecentBusy(true);
+    try {
+      const d = await getUsageDetails({ days, limit: 20, offset });
+      setRecentLogs((prev) => (append ? [...prev, ...d.logs] : d.logs));
+      setRecentTotal(d.totalCount);
+    } catch {
+      // swallow
+    } finally {
+      setRecentBusy(false);
+    }
+  }
+
   React.useEffect(() => {
     if (state.status === "unauthenticated") router.replace("/login");
     if (state.status !== "authenticated") return;
-    reload();
+    void loadMain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.status, days, category]);
+  }, [state.status]);
 
-  const cost = summary?.totalCostCents ?? 0;
-  const totalTokens = summary?.totalTokens ?? 0;
+  React.useEffect(() => {
+    if (state.status !== "authenticated") return;
+    setRecentOffset(0);
+    void loadRecent(recentDays, 0, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentDays, state.status]);
+
+  // MTD + projected from the 90-day time series
+  const mtdData = React.useMemo(() => computeMtd(timeSeries), [timeSeries]);
+
+  // Daily chart: slice to the slider window
+  const chartPoints = React.useMemo(
+    () => timeSeries.slice(-sliderDays),
+    [timeSeries, sliderDays],
+  );
+
+  // Total cron cost for L30D (for top recurring jobs cost estimation)
+  const cronTotalCents = React.useMemo(
+    () => timeSeries.slice(-30).reduce((acc, p) => acc + p.cronCostCents, 0),
+    [timeSeries],
+  );
+
+  const handleSeeMore = () => {
+    const nextOffset = recentOffset + 20;
+    setRecentOffset(nextOffset);
+    void loadRecent(recentDays, nextOffset, true);
+  };
+
+  const handleChangeDays = (d: RecentDaysOption) => {
+    setRecentDays(d);
+    setRecentOffset(0);
+  };
 
   return (
     <ScrollArea className="max-h-full">
-      <div className="p-6">
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="p-6 space-y-8 max-w-5xl">
+        {/* Header */}
+        <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-lg font-semibold">Token Usage Dashboard</h1>
+            <h1 className="text-lg font-semibold">Usage & Costs</h1>
             <p className="text-sm text-muted-foreground">
-              Diagnose how many tokens you consume and what categories, models,
-              and features drive cost.
+              Tracking spend for {currentMonthLabel()}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="grid gap-1">
-              <Label className="text-xs text-muted-foreground">Window</Label>
-              <select
-                className="h-9 rounded border border-border bg-background px-2 text-sm"
-                value={String(days)}
-                onChange={(e) => setDays(parseInt(e.target.value, 10))}
-              >
-                {DAY_OPTIONS.map((d) => (
-                  <option key={d} value={String(d)}>
-                    Last {d} days
-                  </option>
-                ))}
-              </select>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void loadMain()}
+          >
+            Refresh
+          </Button>
+        </div>
+
+        {error && <p className="text-sm text-destructive">{error}</p>}
+
+        {/* ── MTD + Projected cards ── */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-border bg-card p-6">
+            <p className="text-xs font-medium text-muted-foreground mb-2">
+              MTD Costs ({currentMonthLabel()})
+            </p>
+            <div className="flex items-baseline gap-3">
+              <span className="text-4xl font-bold text-foreground">
+                {fmt$(mtdData.mtdCents)}
+              </span>
+              {mtdData.lastMonthCents > 0 && (
+                <span className="text-sm text-muted-foreground">
+                  vs. {fmt$(mtdData.lastMonthCents)} last month
+                </span>
+              )}
             </div>
-            <div className="grid gap-1">
-              <Label className="text-xs text-muted-foreground">Category</Label>
-              <select
-                className="h-9 rounded border border-border bg-background px-2 text-sm"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c === "all" ? "All" : c}
-                  </option>
-                ))}
-              </select>
+          </div>
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-6">
+            <p className="text-xs font-medium text-primary mb-2">
+              Projected Costs for the Month
+            </p>
+            <div className="flex items-baseline gap-3">
+              <span className="text-4xl font-bold text-primary">
+                {fmt$(mtdData.projected)}
+              </span>
+              <span className="text-sm text-primary/60">
+                Est. bill date: {mtdData.billDate}
+              </span>
             </div>
-            <Button
-              variant="outline"
-              className="h-9"
-              disabled={busy}
-              onClick={() => void reload()}
-            >
-              Refresh
-            </Button>
           </div>
         </div>
 
-        {error ? (
-          <p className="mb-4 text-sm text-destructive">{error}</p>
-        ) : null}
+        {/* ── Costs chart ── */}
+        <div className="rounded-2xl border border-border bg-card/50 p-6">
+          {/* Controls row */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            {/* View toggle */}
+            <div className="flex items-center gap-1 p-1 rounded-lg border border-border bg-muted/30 w-fit">
+              <button
+                onClick={() => setViewMode("daily")}
+                className={`px-4 py-1.5 rounded-md text-sm font-semibold transition-colors ${
+                  viewMode === "daily"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Usage by Day
+              </button>
+              <button
+                onClick={() => setViewMode("monthly")}
+                className={`px-4 py-1.5 rounded-md text-sm font-semibold transition-colors ${
+                  viewMode === "monthly"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Monthly View
+              </button>
+            </div>
 
-        {/* Cost & Usage */}
-        <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-1">
-            <CardHeader>
-              <CardTitle>Cost & Usage</CardTitle>
-              <CardDescription>
-                Combined overview for the selected window.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    Input tokens
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {(summary?.totalInputTokens ?? 0).toLocaleString()}
-                  </span>
+            {/* Time window slider */}
+            {viewMode === "daily" ? (
+              <div className="w-full sm:w-72">
+                <div className="flex justify-between text-xs text-muted-foreground mb-2 font-mono uppercase tracking-widest">
+                  <span>Time Window</span>
+                  <span className="text-primary">L{sliderDays} Days</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    Output tokens
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {(summary?.totalOutputTokens ?? 0).toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    Total tokens
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {totalTokens.toLocaleString()}
-                  </span>
-                </div>
-                <Separator />
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    Estimated cost
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {formatDollarsFromCents(cost)}
-                  </span>
-                </div>
+                <input
+                  type="range"
+                  min={DAILY_SLIDER_MIN}
+                  max={DAILY_SLIDER_MAX}
+                  step={1}
+                  value={sliderDays}
+                  onChange={(e) => setSliderDays(parseInt(e.target.value))}
+                  className="w-full accent-primary"
+                />
               </div>
-            </CardContent>
-          </Card>
+            ) : (
+              <div className="w-full sm:w-72">
+                <div className="flex justify-between text-xs text-muted-foreground mb-2 font-mono uppercase tracking-widest">
+                  <span>Months</span>
+                  <span className="text-primary">L{monthlySliderMonths} Months</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={1}
+                  value={monthlySliderMonths}
+                  onChange={(e) => setMonthlySliderMonths(parseInt(e.target.value))}
+                  className="w-full accent-primary"
+                />
+              </div>
+            )}
+          </div>
 
-          <div className="lg:col-span-2">
-            <PieByCost
-              data={summary?.byCategory ?? []}
-              title="Tokens By Category"
-              subtitle="Pie slices show share of total cost by category."
+          {/* Chart */}
+          {viewMode === "daily" ? (
+            <StackedBarChart points={chartPoints} />
+          ) : (
+            <MonthlyBarChart points={timeSeries} numMonths={monthlySliderMonths} />
+          )}
+
+          {/* Legend */}
+          <div className="flex gap-6 mt-5 pt-4 border-t border-border/50">
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-sm bg-blue-500 shrink-0" />
+              <span className="text-xs font-semibold text-muted-foreground">
+                On-Demand Jobs
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-sm bg-slate-600 shrink-0" />
+              <span className="text-xs font-semibold text-muted-foreground">
+                Recurring Jobs
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Two-column grid ── */}
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Top Recurring Jobs */}
+          <div className="rounded-2xl border border-border bg-card/50 p-6">
+            <div className="flex items-center justify-between border-b border-border pb-4 mb-5">
+              <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">
+                Top Recurring Jobs
+              </h3>
+              <span className="text-xs text-muted-foreground">L30D</span>
+            </div>
+            <TopRecurringJobs
+              cronJobs={rankings?.cronJobs ?? []}
+              totalCronCostCents={cronTotalCents}
             />
           </div>
-        </div>
 
-        <Separator className="my-6" />
-
-        {/* Time Series */}
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold">Time Series Data</h2>
-              <p className="text-xs text-muted-foreground">
-                Usage costs, token consumption, and activity over time
-              </p>
-            </div>
+          {/* Recent Activity */}
+          <div className="rounded-2xl border border-border bg-card/50 p-6">
+            <RecentActivityTable
+              logs={recentLogs}
+              totalCount={recentTotal}
+              onSeeMore={handleSeeMore}
+              recentDays={recentDays}
+              onChangeDays={handleChangeDays}
+              busy={recentBusy}
+            />
           </div>
-          <Tabs defaultValue="cost" className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="cost">Cost</TabsTrigger>
-              <TabsTrigger value="tokens">Tokens</TabsTrigger>
-              <TabsTrigger value="activity">Activity</TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="cost" className="mt-4">
-              <LineChartMulti<UsageTimeSeriesExtendedPoint>
-                title="Cost Over Time"
-                subtitle="Daily input vs output cost (computed from tokens + configured model pricing) and total."
-                points={timeSeries}
-                series={[
-                  {
-                    key: "inputCostCents",
-                    label: "input",
-                    color: "var(--chart-2)",
-                    formatter: formatDollarsFromCents,
-                  },
-                  {
-                    key: "outputCostCents",
-                    label: "output",
-                    color: "var(--chart-1)",
-                    formatter: formatDollarsFromCents,
-                  },
-                  {
-                    key: "totalCostCents",
-                    label: "total",
-                    color: "var(--chart-4)",
-                    formatter: formatDollarsFromCents,
-                  },
-                ]}
-              />
-            </TabsContent>
-
-            <TabsContent value="tokens" className="mt-4">
-              <LineChartMulti<UsageTimeSeriesExtendedPoint>
-                title="Tokens Over Time"
-                subtitle="Daily input vs output tokens and total token consumption."
-                points={timeSeries}
-                series={[
-                  {
-                    key: "inputTokens",
-                    label: "input",
-                    color: "var(--chart-2)",
-                  },
-                  {
-                    key: "outputTokens",
-                    label: "output",
-                    color: "var(--chart-1)",
-                  },
-                  {
-                    key: "totalTokens",
-                    label: "total",
-                    color: "var(--chart-4)",
-                  },
-                ]}
-              />
-            </TabsContent>
-
-            <TabsContent value="activity" className="mt-4">
-              <LineChartMulti<UsageTimeSeriesExtendedPoint>
-                title="Cron / Workflow / Chat Activity"
-                subtitle="Number of usage records per day (proxy for requests) by category."
-                points={timeSeries}
-                series={[
-                  { key: "chatCount", label: "chat", color: "var(--chart-1)" },
-                  {
-                    key: "workflowCount",
-                    label: "workflow",
-                    color: "var(--chart-3)",
-                  },
-                  { key: "cronCount", label: "cron", color: "var(--chart-5)" },
-                ]}
-              />
-            </TabsContent>
-          </Tabs>
-        </div>
-
-        <Separator className="my-6" />
-
-        {/* Capability usage */}
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold">Capability Usage</h2>
-              <p className="text-xs text-muted-foreground">
-                What features are driving cost and how often they run.
-              </p>
-            </div>
-          </div>
-          <CapabilityUsage data={capabilities} />
-        </div>
-
-        <Separator className="my-6" />
-
-        {/* Most Used Rankings */}
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold">Most Used</h2>
-              <p className="text-xs text-muted-foreground">
-                Invocation rankings for tools, skills, workflows, cron jobs, and
-                subagent delegations.
-              </p>
-            </div>
-          </div>
-          <RankingsDisplay data={rankings} />
-        </div>
-
-        <Separator className="my-6" />
-
-        {/* Providers */}
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold">Providers Used</h2>
-              <p className="text-xs text-muted-foreground">
-                Tokens, cost, and request distribution by model.
-              </p>
-            </div>
-            <Badge variant="outline" className="tabular-nums">
-              {providers.length.toLocaleString()} rows
-            </Badge>
-          </div>
-          <ProvidersTable rows={providers} />
-        </div>
-
-        <Separator className="my-6" />
-
-        {/* Recent logs */}
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold">Recent Activity</h2>
-              <p className="text-xs text-muted-foreground">
-                Most recent logs for the selected filters.
-              </p>
-            </div>
-            <Badge variant="outline" className="tabular-nums">
-              {logs.length.toLocaleString()} rows
-            </Badge>
-          </div>
-          <RecentLogs logs={logs} />
         </div>
       </div>
     </ScrollArea>

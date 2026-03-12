@@ -87,6 +87,8 @@ class UsageTimeSeriesExtendedPoint(BaseModel):
     chatCount: int
     workflowCount: int
     cronCount: int
+    cronCostCents: float = 0.0
+    onDemandCostCents: float = 0.0
 
 
 class UsageTimeSeriesResponse(BaseModel):

@@ -45,6 +45,32 @@ def _utc_day_start(*, days: int) -> tuple[datetime, list[str]]:
     return start_dt, keys
 
 
+def _local_day_start(*, days: int, tz_offset_minutes: int) -> tuple[datetime, list[str]]:
+    """Bucket by the user's local date rather than UTC.
+
+    tz_offset_minutes comes from JS Date.getTimezoneOffset(), which returns
+    (UTC - local) in minutes — positive for timezones west of UTC (e.g. +420
+    for PDT = UTC-7).  Negative for east (e.g. -330 for IST = UTC+5:30).
+    """
+    now_utc = datetime.now(timezone.utc)
+    # Shift to local "now" by subtracting the offset.
+    now_local = now_utc + timedelta(minutes=-tz_offset_minutes)
+    today_local = now_local.date()
+    start_local = today_local - timedelta(days=max(1, days) - 1)
+
+    # UTC equivalent of local midnight at start_local:
+    # local midnight + offset_minutes = UTC
+    since_utc = datetime(
+        year=start_local.year,
+        month=start_local.month,
+        day=start_local.day,
+        tzinfo=timezone.utc,
+    ) + timedelta(minutes=tz_offset_minutes)
+
+    keys = [(start_local + timedelta(days=i)).isoformat() for i in range(max(1, days))]
+    return since_utc, keys
+
+
 def _where_for_user(
     *,
     user_id: str,
@@ -339,16 +365,17 @@ async def get_usage_providers(
 async def get_usage_time_series(
     days: int = 30,
     category: str | None = None,
+    tz_offset: int = 0,
     current_user: User = Depends(get_current_user),
 ) -> UsageTimeSeriesResponse:
-    """Time series for charts.
+    """Time series for charts, bucketed by the user's local date.
 
-    - cost over time: input/output/total cost (computed from tokens + configured pricing)
-    - tokens over time: input/output/total tokens
-    - activity over time: chat/workflow/cron record counts
+    tz_offset: value of JS Date.getTimezoneOffset() — (UTC - local) in minutes.
+    e.g. +420 for PDT (UTC-7), -330 for IST (UTC+5:30).  Defaults to 0 (UTC).
     """
     days = max(1, min(365, int(days)))
-    since, day_keys = _utc_day_start(days=days)
+    tz_offset = max(-840, min(840, int(tz_offset)))
+    since, day_keys = _local_day_start(days=days, tz_offset_minutes=tz_offset)
 
     where = _where_for_user(
         user_id=current_user.id,
@@ -372,17 +399,21 @@ async def get_usage_time_series(
             "in_cost": 0.0,
             "out_cost": 0.0,
             "total_cost": 0.0,
+            "cron_cost": 0.0,
             "chat": 0,
             "workflow": 0,
             "cron": 0,
         }
     )
 
+    tz_delta = timedelta(minutes=-tz_offset)
     for l in logs:
         dt = getattr(l, "createdAt", None)
         if dt is None:
             continue
-        day = dt.astimezone(timezone.utc).date().isoformat()
+        # Convert to user's local date for bucketing
+        local_dt = dt.astimezone(timezone.utc) + tz_delta
+        day = local_dt.date().isoformat()
         row = acc[day]
 
         i = int(getattr(l, "inputTokens", 0) or 0)
@@ -411,6 +442,7 @@ async def get_usage_time_series(
             row["workflow"] += 1
         elif cat == "cron":
             row["cron"] += 1
+            row["cron_cost"] += total_cost
 
     points: list[UsageTimeSeriesExtendedPoint] = []
     for day in day_keys:
@@ -431,6 +463,8 @@ async def get_usage_time_series(
                 )
             )
         else:
+            cron_cost = round(float(row["cron_cost"]), 4)
+            total_cost_day = round(float(row["total_cost"]), 4)
             points.append(
                 UsageTimeSeriesExtendedPoint(
                     date=day,
@@ -439,10 +473,12 @@ async def get_usage_time_series(
                     totalTokens=int(row["t"]),
                     inputCostCents=round(float(row["in_cost"]), 4),
                     outputCostCents=round(float(row["out_cost"]), 4),
-                    totalCostCents=round(float(row["total_cost"]), 4),
+                    totalCostCents=total_cost_day,
                     chatCount=int(row["chat"]),
                     workflowCount=int(row["workflow"]),
                     cronCount=int(row["cron"]),
+                    cronCostCents=cron_cost,
+                    onDemandCostCents=round(max(0.0, total_cost_day - cron_cost), 4),
                 )
             )
 
