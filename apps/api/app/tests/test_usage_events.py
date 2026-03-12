@@ -17,21 +17,27 @@ class TestUsageEventsSchema(unittest.TestCase):
             self.fail("Could not locate apps/api/prisma/schema.prisma")
 
         schema_text = schema_path.read_text(encoding="utf-8")
-        match = re.search(
-            r"model\s+UsageEvent\s*\{.*?^\s*\}",
-            schema_text,
-            flags=re.DOTALL | re.MULTILINE,
-        )
+        usage_match = re.search(r"(?ms)^\s*model\s+UsageEvent\s*\{.*?^\s*\}", schema_text)
+        match = usage_match
         if match is None:
-            match = re.search(
-                r"model\s+TokenUsageLog\s*\{.*?^\s*\}",
-                schema_text,
-                flags=re.DOTALL | re.MULTILINE,
-            )
+            match = re.search(r"(?ms)^\s*model\s+TokenUsageLog\s*\{.*?^\s*\}", schema_text)
 
         self.assertIsNotNone(
             match, "Expected 'model UsageEvent { ... }' (or legacy TokenUsageLog) in Prisma schema"
         )
+
+        if usage_match is not None:
+            usage_block = usage_match.group(0)
+            for required in (
+                "kind",
+                "status",
+                "createdAt",
+                "@@index([userId, kind, createdAt])",
+                "@@index([userId, createdAt])",
+                "@@index([kind, createdAt])",
+                "@@index([targetType, targetId, createdAt])",
+            ):
+                self.assertIn(required, usage_block)
 
 
 if __name__ == "__main__":
