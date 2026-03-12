@@ -16,6 +16,7 @@ type AuthContextValue = {
   register: (values: { email: string; password: string }) => Promise<void>;
   login: (values: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
 };
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
@@ -67,8 +68,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
   }, []);
 
+  const refreshUser = React.useCallback(async () => {
+    try {
+      const user = await apiMe();
+      setState({ status: "authenticated", user });
+    } catch {
+      // leave current state untouched on failure
+    }
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ state, register, login, logout }}>
+    <AuthContext.Provider value={{ state, register, login, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
