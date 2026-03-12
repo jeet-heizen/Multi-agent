@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Key, Trash2, Plus, AlertTriangle, Zap } from "lucide-react";
+import { Key, Trash2, Plus, AlertTriangle, Zap, User, Check } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/features/auth/hooks/auth-context";
+import { updateProfile } from "@/features/auth/api/auth-api";
 import { deleteSecret, listSecretKeys, upsertSecret } from "@/features/settings/api/secrets-api";
 import { GoogleIntegrationCard } from "@/features/settings/components/GoogleIntegrationCard";
 import { ChatChannelsPanel } from "@/features/settings/components/ChatChannelsPanel";
@@ -30,7 +32,7 @@ const PLAN_COLORS: Record<string, string> = {
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state } = useAuth();
+  const { state, refreshUser } = useAuth();
 
   const [keys, setKeys] = React.useState<SecretKeyItem[]>([]);
   const [key, setKey] = React.useState("");
@@ -38,6 +40,18 @@ export default function SettingsPage(): React.JSX.Element {
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
   const secretsSectionRef = React.useRef<HTMLElement>(null);
+
+  const [usernameInput, setUsernameInput] = React.useState("");
+  const [displayNameInput, setDisplayNameInput] = React.useState("");
+  const [profileError, setProfileError] = React.useState<string | null>(null);
+  const [profileSaving, setProfileSaving] = React.useState(false);
+  const [profileSaved, setProfileSaved] = React.useState(false);
+
+  React.useEffect(() => {
+    if (state.status !== "authenticated") return;
+    setUsernameInput(state.user.username ?? "");
+    setDisplayNameInput(state.user.displayName ?? "");
+  }, [state.status]);
 
   async function reload() {
     setKeys(await listSecretKeys());
@@ -89,6 +103,35 @@ export default function SettingsPage(): React.JSX.Element {
     }
   }
 
+  async function onSaveProfile() {
+    setProfileSaving(true);
+    setProfileError(null);
+    setProfileSaved(false);
+    try {
+      const payload: { username?: string; displayName?: string } = {};
+      const currentUsername = state.status === "authenticated" ? state.user.username : null;
+      const currentDisplayName = state.status === "authenticated" ? state.user.displayName : null;
+      if (usernameInput.trim() !== (currentUsername ?? "")) {
+        payload.username = usernameInput.trim() || undefined;
+      }
+      if (displayNameInput.trim() !== (currentDisplayName ?? "")) {
+        payload.displayName = displayNameInput.trim() || undefined;
+      }
+      if (Object.keys(payload).length === 0) {
+        setProfileSaving(false);
+        return;
+      }
+      await updateProfile(payload);
+      await refreshUser();
+      setProfileSaved(true);
+      setTimeout(() => setProfileSaved(false), 2000);
+    } catch (e) {
+      setProfileError(e instanceof Error ? e.message : "Failed to update profile");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
   const user = state.status === "authenticated" ? state.user : null;
   const userPlan = user?.plan ?? "free";
   const userBalance = user?.balance ?? 0;
@@ -108,6 +151,83 @@ export default function SettingsPage(): React.JSX.Element {
             Manage your API keys, secrets, and external account connections to power your agents.
           </p>
         </div>
+
+        {/* Profile section */}
+        <section className="mb-8">
+          <h2 className="mb-4 text-lg font-semibold">Profile</h2>
+          <Card className="border-border">
+            <CardContent className="p-6">
+              <div className="flex items-start gap-4">
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10">
+                  <User className="size-6 text-primary" />
+                </div>
+                <div className="flex-1 space-y-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="username" className="text-sm font-medium">
+                        Username
+                      </Label>
+                      <Input
+                        id="username"
+                        placeholder="Choose a username"
+                        value={usernameInput}
+                        onChange={(e) => setUsernameInput(e.target.value)}
+                        disabled={profileSaving}
+                        className="h-9"
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Used for your public calendar URL and mentions.
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="displayName" className="text-sm font-medium">
+                        Display Name
+                      </Label>
+                      <Input
+                        id="displayName"
+                        placeholder="Your display name"
+                        value={displayNameInput}
+                        onChange={(e) => setDisplayNameInput(e.target.value)}
+                        disabled={profileSaving}
+                        className="h-9"
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Shown in the sidebar and team views.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-sm font-medium text-muted-foreground">Email</Label>
+                    <p className="text-sm">{user?.email ?? ""}</p>
+                  </div>
+                  {profileError && (
+                    <p className="text-sm text-destructive">{profileError}</p>
+                  )}
+                  <div className="flex items-center gap-3">
+                    <Button
+                      size="sm"
+                      onClick={() => void onSaveProfile()}
+                      disabled={profileSaving}
+                    >
+                      {profileSaved ? (
+                        <>
+                          <Check className="mr-1.5 size-4" />
+                          Saved
+                        </>
+                      ) : profileSaving ? (
+                        "Saving..."
+                      ) : (
+                        "Save Changes"
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </section>
+
+        <Separator className="my-8" />
 
         {/* Subscription section */}
         <section className="mb-8">

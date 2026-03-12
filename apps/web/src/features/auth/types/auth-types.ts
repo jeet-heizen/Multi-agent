@@ -9,6 +9,10 @@ export type UserPublic = {
   plan: string;
   balance: number;  // USD balance
   creditsResetAt: string;
+  username: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
+  timezone: string | null;
   createdAt: string;
 };
 

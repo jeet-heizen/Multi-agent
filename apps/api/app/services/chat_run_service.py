@@ -84,6 +84,7 @@ async def build_conversation_turn_app(
     user_id: str,
     conversation_id: str,
     extra_context: str | None = None,
+    mention_names: list[str] | None = None,
     usage_tracker: object | None = None,
     mention_names: list[str] | None = None,
 ) -> tuple[object, dict[str, object]]:

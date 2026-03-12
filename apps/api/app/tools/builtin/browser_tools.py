@@ -10,55 +10,13 @@ from pydantic import BaseModel, Field
 from app.core.settings import settings
 from app.tools.types import ToolContext
 from app.services.browser_session_service import (
-    browser_use_cdp_url,
     get_or_create_session,
     get_session_info,
     release_session,
 )
+from app.services.computer_use_agent import run_computer_use_task
 
 logger = logging.getLogger(__name__)
-
-# Enable browser-use internal logs at INFO level so we see every step
-logging.getLogger("browser_use").setLevel(logging.INFO)
-logging.getLogger("browser_use.agent").setLevel(logging.INFO)
-
-
-# ---------------------------------------------------------------------------
-# Shared LLM builder for browser-use internal agent
-# ---------------------------------------------------------------------------
-
-def _build_browser_llm():
-    """Build a browser-use native LLM for the browser-use agent."""
-    provider = settings.BROWSER_USE_PROVIDER
-    model = settings.BROWSER_USE_MODEL
-
-    if provider == "openai":
-        if not settings.OPENAI_API_KEY:
-            raise ValueError("OPENAI_API_KEY is not configured.")
-        from browser_use import ChatOpenAI as BrowserChatOpenAI
-        return BrowserChatOpenAI(
-            api_key=settings.OPENAI_API_KEY,
-            model=model,
-            base_url=settings.OPENAI_BASE_URL or None,
-            temperature=0.3,
-        )
-
-    if provider == "anthropic":
-        raise ValueError(
-            "For browser-use, set BROWSER_USE_PROVIDER=openai and BROWSER_USE_MODEL=gpt-4o "
-            "in your .env file."
-        )
-
-    if provider == "google":
-        if not settings.google_api_key:
-            raise ValueError("GOOGLE_API_KEY is not configured.")
-        from browser_use import ChatGoogle as BrowserChatGoogle
-        return BrowserChatGoogle(
-            api_key=settings.google_api_key,
-            model=model,
-        )
-
-    raise ValueError(f"Unsupported BROWSER_USE_PROVIDER: {provider!r}. Use 'openai' or 'google'.")
 
 
 # ---------------------------------------------------------------------------
@@ -68,12 +26,14 @@ def _build_browser_llm():
 class BrowserTaskInput(BaseModel):
     task: str = Field(
         min_length=1,
-        max_length=2000,
+        max_length=4000,
         description=(
-            "Natural language description of what to do in the browser. "
-            "Be specific: include URLs to visit, what data to find, and what to return. "
-            "Example: 'Go to google.com/flights, search Hyderabad to Kolkata for next Friday, "
-            "and return the 3 cheapest fares with airline names.'"
+            "A newline-separated script of agent-browser CLI subcommands to run against the current "
+            "Steel.dev browser session. Do NOT include the `agent-browser` binary or `--cdp` flag; "
+            "each line should start with the subcommand (e.g., `open https://pags.ai`, "
+            "`snapshot -i --json`, `find text \"Privacy\" click`). A higher-level AI agent should "
+            "use the AGENT_BROWSER_SYSTEM_PROMPT from `computer_use_agent.py` to construct this "
+            "script from a natural-language goal."
         ),
     )
     max_steps: int = Field(
@@ -112,62 +72,33 @@ class BrowserTaskTool:
             }
 
         try:
-            llm = _build_browser_llm()
-            logger.info("[browser_task] LLM built — provider=%s model=%s", settings.BROWSER_USE_PROVIDER, settings.BROWSER_USE_MODEL)
-        except ValueError as exc:
-            logger.error("[browser_task] LLM build failed: %s", exc)
-            return {"error": f"Browser LLM not configured: {exc}"}
-
-        try:
             session_id, _, viewer_url = await get_or_create_session(ctx.user_id)
             logger.info("[browser_task] Steel session ready — session_id=%s viewer_url=%s", session_id, viewer_url)
         except Exception as exc:
             logger.error("[browser_task] Failed to get Steel session: %s", exc, exc_info=True)
             return {"error": f"Failed to get Steel browser session: {exc}"}
 
-        cdp_url = browser_use_cdp_url(session_id)
-        logger.info("[browser_task] CDP URL constructed (session_id=%s)", session_id)
-
         try:
-            from browser_use import Agent, BrowserProfile
+            loop = asyncio.get_running_loop()
 
-            logger.info("[browser_task] Creating BrowserProfile with Steel CDP URL")
-            browser_profile = BrowserProfile(
-                cdp_url=cdp_url,
-                # Keep runtime stable for remote CDP sessions.
-                keep_alive=False,
-                enable_default_extensions=False,
-                auto_download_pdfs=False,
-                highlight_elements=False,
-                dom_highlight_elements=False,
-                cross_origin_iframes=False,
-                captcha_solver=False,
-            )
+            def _run_sync() -> dict[str, object]:
+                return run_computer_use_task(
+                    task=p.task,
+                    max_steps=p.max_steps,
+                    timeout_seconds=float(settings.BROWSER_TASK_TIMEOUT_SECONDS),
+                )
 
-            logger.info("[browser_task] Creating browser-use Agent")
-            agent = Agent(
-                task=p.task,
-                llm=llm,
-                browser_profile=browser_profile,
-            )
-
-            logger.info("[browser_task] Running agent (max_steps=%d)…", p.max_steps)
-            history = await asyncio.wait_for(
-                agent.run(max_steps=p.max_steps),
+            logger.info("[browser_task] Running computer-use agent (max_steps=%d)…", p.max_steps)
+            result = await asyncio.wait_for(
+                loop.run_in_executor(None, _run_sync),
                 timeout=float(settings.BROWSER_TASK_TIMEOUT_SECONDS),
             )
-            logger.info("[browser_task] Agent run complete")
-
-            final = history.final_result() if hasattr(history, "final_result") else str(history)
-            steps = history.number_of_steps() if hasattr(history, "number_of_steps") else None
-            urls = history.urls() if hasattr(history, "urls") else []
-
-            logger.info("[browser_task] Result — steps=%s pages=%s final=%r", steps, urls, final)
+            logger.info("[browser_task] Computer-use agent run complete")
 
             return {
-                "result": final or "Task completed.",
-                "steps_taken": steps,
-                "pages_visited": urls,
+                "result": result.get("result") or "Task completed.",
+                "steps_taken": None,
+                "pages_visited": [],
                 "_viewer_url": viewer_url,
             }
 

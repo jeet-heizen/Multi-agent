@@ -18,11 +18,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="relative flex h-screen overflow-hidden">
       <AppSidebar />
-      {/* Let each app page manage its own internal scroll areas.
-          The main area itself is fixed-height so, for example, the chat
-          header and input stay static while only the message list scrolls. */}
       <main className="flex flex-1 flex-col overflow-hidden">
         {children}
       </main>

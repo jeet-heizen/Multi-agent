@@ -6,14 +6,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 \
+    && apt-get install -y --no-install-recommends libatomic1 curl ca-certificates gnupg \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js + npm (for agent-browser CLI)
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY apps/api/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
-# browser-use has a strict openai pin that conflicts with mem0ai; install without deps
-RUN pip install --no-cache-dir browser-use==0.12.1
-# RUN playwright install chromium --with-deps
+
+# Install agent-browser CLI for browser automation and download Chromium once.
+RUN npm install -g agent-browser \
+    && agent-browser install
 
 COPY apps/api/app /app/app
 COPY apps/api/prisma /app/prisma
