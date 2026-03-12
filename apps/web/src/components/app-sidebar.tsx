@@ -109,11 +109,11 @@ export function AppSidebar() {
     return () => clearInterval(interval);
   }, [state.status]);
 
-  const planCredits: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
-  const credits = state.status === "authenticated" ? state.user.credits : null;
+  const planCredits: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
+  const balance = state.status === "authenticated" ? state.user.balance : null;
   const plan = state.status === "authenticated" ? state.user.plan : null;
-  const maxCredits = plan ? (planCredits[plan] ?? 100) : 100;
-  const creditPct = credits !== null ? Math.max(0, Math.min(100, (credits / maxCredits) * 100)) : 0;
+  const maxCredits = plan ? (planCredits[plan] ?? 10.0) : 10.0;
+  const creditPct = balance !== null ? Math.max(0, Math.min(100, (balance / maxCredits) * 100)) : 0;
   const planPrice: Record<string, string> = { free: "$0/mo", plus: "$10/mo", pro: "$30/mo" };
 
   const isActive = (href: string) =>
@@ -232,8 +232,8 @@ export function AppSidebar() {
 
         {/* ── Bottom section ────────────────────────────────────────── */}
         <div className="border-t border-sidebar-border px-3 pt-3 pb-4">
-          {/* Credits — invisible (not removed) when collapsed so height stays constant */}
-          {credits !== null && (
+          {/* USD Balance — invisible (not removed) when collapsed so height stays constant */}
+          {balance !== null && (
             <Link
               href="/settings"
               className={[
@@ -244,10 +244,10 @@ export function AppSidebar() {
               <div className="flex items-center justify-between text-xs text-sidebar-foreground/60">
                 <span className="flex items-center gap-1.5">
                   <Zap className="size-3.5" />
-                  Credits Used
+                  USD Balance
                 </span>
                 <span className="font-medium text-sidebar-foreground/80">
-                  {credits.toLocaleString()}/{maxCredits.toLocaleString()}
+                  ${balance.toFixed(2)} / ${maxCredits.toFixed(2)}
                 </span>
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-sidebar-accent overflow-hidden">
@@ -258,7 +258,7 @@ export function AppSidebar() {
               </div>
               <div className="mt-1 flex items-center justify-between text-[11px] text-sidebar-foreground/50">
                 <span className="capitalize">{planPrice[plan ?? "free"] ?? "$0/mo"} plan</span>
-                <span>{(maxCredits - (credits ?? 0)).toLocaleString()} remaining</span>
+                <span>${(maxCredits - (balance ?? 0)).toFixed(2)} remaining</span>
               </div>
             </Link>
           )}

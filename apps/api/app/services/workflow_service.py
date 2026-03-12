@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import shlex
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
@@ -16,10 +17,32 @@ from app.services.cron_service import (
     validate_cron_expression,
 )
 from app.services.secrets_service import list_secrets
+from app.services.usage_event_service import log_usage_event_best_effort
 from app.core.settings import settings
 from app.utils.crypto import decrypt_str, derive_aes256_key
 
 logger = logging.getLogger(__name__)
+
+
+async def _log_workflow_run_best_effort(
+    *,
+    user_id: str | None,
+    workflow_id: str,
+    workflow_name: str | None,
+    status: str,
+    meta: dict[str, object] | None,
+) -> None:
+    await log_usage_event_best_effort(
+        user_id=user_id,
+        kind="workflow_run",
+        target_type="workflow",
+        name=workflow_name,
+        target_id=workflow_id,
+        conversation_id=None,
+        agent_id=None,
+        status=status,
+        meta=meta,
+    )
 
 
 class WorkflowError(Exception):
@@ -462,102 +485,124 @@ async def rerun_workflow_node(
 async def run_workflow(
     *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None
 ) -> object:
-    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
-    if wf is None or wf.userId != user_id:
-        raise WorkflowError("Workflow not found")
-
-    graph = _parse_graph(wf.graph)
-    nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in graph.get("nodes", [])}
-    edges: list[dict[str, Any]] = graph.get("edges", [])
-    outgoing, incoming = _build_graph_maps(edges)
-
-    if variables is None:
-        variables = {}
-    for node in nodes_by_id.values():
-        if node.get("type") == "start":
-            node_vars = node.get("data", {}).get("variables", {})
-            if isinstance(node_vars, dict):
-                variables = {**node_vars, **variables}
-            break
-
-    run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running"})
-
-    node_outputs: dict[str, Any] = {}
-    completed: set[str] = set()
-    skipped: set[str] = set()
-
+    start_time = time.perf_counter()
+    workflow_name: str | None = None
+    usage_status = "error"
     try:
-        max_waves = len(nodes_by_id) + 5
-        for _ in range(max_waves):
-            ready = _get_ready_nodes(nodes_by_id, incoming, completed, skipped)
-            if not ready:
+        wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+        if wf is None or wf.userId != user_id:
+            raise WorkflowError("Workflow not found")
+        workflow_name = wf.name  # type: ignore[assignment]
+
+        graph = _parse_graph(wf.graph)
+        nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in graph.get("nodes", [])}
+        edges: list[dict[str, Any]] = graph.get("edges", [])
+        outgoing, incoming = _build_graph_maps(edges)
+
+        if variables is None:
+            variables = {}
+        for node in nodes_by_id.values():
+            if node.get("type") == "start":
+                node_vars = node.get("data", {}).get("variables", {})
+                if isinstance(node_vars, dict):
+                    variables = {**node_vars, **variables}
                 break
 
-            async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
-                node = nodes_by_id[nid]
-                try:
-                    result = await _execute_single_node(
-                        user_id=user_id, node=node, node_outputs=node_outputs, variables=variables
-                    )
-                except Exception as exc:
-                    logger.exception("Node %s execution failed", nid)
-                    result = {
-                        "error": str(exc),
-                        "status": "failed",
-                        "error_type": type(exc).__name__,
-                    }
-                return nid, result
+        run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running"})
 
-            results = await asyncio.gather(*[_run_node(nid) for nid in ready])
+        node_outputs: dict[str, Any] = {}
+        completed: set[str] = set()
+        skipped: set[str] = set()
 
-            hit_end = False
-            for nid, result in results:
-                node_outputs[nid] = result
-                completed.add(nid)
-                node = nodes_by_id[nid]
-                if node.get("type") == "end":
-                    hit_end = True
-                elif node.get("type") == "condition":
-                    cond_result = result.get("result", False)
-                    preferred = "true" if cond_result else "false"
-                    for e in outgoing.get(nid, []):
-                        handle = e.get("sourceHandle", "")
-                        if handle and handle != preferred:
-                            _mark_subtree_skipped(
-                                e["target"], outgoing, incoming, completed, skipped
-                            )
-            if hit_end:
-                break
+        try:
+            max_waves = len(nodes_by_id) + 5
+            for _ in range(max_waves):
+                ready = _get_ready_nodes(nodes_by_id, incoming, completed, skipped)
+                if not ready:
+                    break
 
-        has_failures = any(
-            isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
-        )
-        final_status = "completed" if not has_failures else "partially_completed"
-        run = await prisma.workflowrun.update(
-            where={"id": run.id},
-            data={
-                "status": final_status,
-                "output": json.dumps(node_outputs),
-                "finishedAt": datetime.now(timezone.utc),
-            },
-        )
-    except Exception as exc:
-        logger.exception("Workflow run %s failed", run.id)
-        run = await prisma.workflowrun.update(
-            where={"id": run.id},
-            data={
-                "status": "failed",
-                "output": json.dumps(
-                    {
-                        "error": str(exc),
-                        "error_type": type(exc).__name__,
-                        "node_outputs": node_outputs,
-                    }
-                ),
-                "finishedAt": datetime.now(timezone.utc),
-            },
-        )
-    return run
+                async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
+                    node = nodes_by_id[nid]
+                    try:
+                        result = await _execute_single_node(
+                            user_id=user_id,
+                            node=node,
+                            node_outputs=node_outputs,
+                            variables=variables,
+                        )
+                    except Exception as exc:
+                        logger.exception("Node %s execution failed", nid)
+                        result = {
+                            "error": str(exc),
+                            "status": "failed",
+                            "error_type": type(exc).__name__,
+                        }
+                    return nid, result
+
+                results = await asyncio.gather(*[_run_node(nid) for nid in ready])
+
+                hit_end = False
+                for nid, result in results:
+                    node_outputs[nid] = result
+                    completed.add(nid)
+                    node = nodes_by_id[nid]
+                    if node.get("type") == "end":
+                        hit_end = True
+                    elif node.get("type") == "condition":
+                        cond_result = result.get("result", False)
+                        preferred = "true" if cond_result else "false"
+                        for e in outgoing.get(nid, []):
+                            handle = e.get("sourceHandle", "")
+                            if handle and handle != preferred:
+                                _mark_subtree_skipped(
+                                    e["target"], outgoing, incoming, completed, skipped
+                                )
+                if hit_end:
+                    break
+
+            has_failures = any(
+                isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
+            )
+            final_status = "completed" if not has_failures else "partially_completed"
+            run = await prisma.workflowrun.update(
+                where={"id": run.id},
+                data={
+                    "status": final_status,
+                    "output": json.dumps(node_outputs),
+                    "finishedAt": datetime.now(timezone.utc),
+                },
+            )
+        except Exception as exc:
+            logger.exception("Workflow run %s failed", run.id)
+            run = await prisma.workflowrun.update(
+                where={"id": run.id},
+                data={
+                    "status": "failed",
+                    "output": json.dumps(
+                        {
+                            "error": str(exc),
+                            "error_type": type(exc).__name__,
+                            "node_outputs": node_outputs,
+                        }
+                    ),
+                    "finishedAt": datetime.now(timezone.utc),
+                },
+            )
+
+        usage_status = "error" if getattr(run, "status", None) == "failed" else "ok"
+        return run
+    finally:
+        duration_ms = int((time.perf_counter() - start_time) * 1000)
+        try:
+            await _log_workflow_run_best_effort(
+                user_id=user_id,
+                workflow_id=workflow_id,
+                workflow_name=workflow_name,
+                status=usage_status,
+                meta={"durationMs": duration_ms},
+            )
+        except Exception:
+            logger.exception("Failed to log workflow run usage event")
 
 
 async def stream_workflow_run(
@@ -574,137 +619,164 @@ async def stream_workflow_run(
       type="node_done"   : nodeId, status, output (partial)
       type="run_done"    : runId, status
     """
-    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
-    if wf is None or wf.userId != user_id:
-        raise WorkflowError("Workflow not found")
-
-    graph = _parse_graph(wf.graph)
-    nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in graph.get("nodes", [])}
-    edges: list[dict[str, Any]] = graph.get("edges", [])
-    outgoing, incoming = _build_graph_maps(edges)
-
-    if variables is None:
-        variables = {}
-    for node in nodes_by_id.values():
-        if node.get("type") == "start":
-            node_vars = node.get("data", {}).get("variables", {})
-            if isinstance(node_vars, dict):
-                variables = {**node_vars, **variables}
-            break
-
-    run = await prisma.workflowrun.create(
-        data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run}
-    )
-
-    # Pre-populate user context so {{user.email}}, {{user.name}}, {{user.id}} resolve in templates
-    user_record = await prisma.user.find_unique(where={"id": user_id})
-    node_outputs: dict[str, Any] = {
-        "user": {
-            "id": user_id,
-            "email": user_record.email if user_record else "",
-            "name": user_record.email if user_record else "",
-        }
-    }
-    completed: set[str] = set()
-    skipped: set[str] = set()
-
+    start_time = time.perf_counter()
+    workflow_name: str | None = None
+    usage_status = "error"
     try:
-        max_waves = len(nodes_by_id) + 5
-        for _ in range(max_waves):
-            ready = _get_ready_nodes(nodes_by_id, incoming, completed, skipped)
-            if not ready:
+        wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+        if wf is None or wf.userId != user_id:
+            raise WorkflowError("Workflow not found")
+        workflow_name = wf.name  # type: ignore[assignment]
+
+        graph = _parse_graph(wf.graph)
+        nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in graph.get("nodes", [])}
+        edges: list[dict[str, Any]] = graph.get("edges", [])
+        outgoing, incoming = _build_graph_maps(edges)
+
+        if variables is None:
+            variables = {}
+        for node in nodes_by_id.values():
+            if node.get("type") == "start":
+                node_vars = node.get("data", {}).get("variables", {})
+                if isinstance(node_vars, dict):
+                    variables = {**node_vars, **variables}
                 break
 
-            # Emit node_start for all nodes in this wave
-            for nid in ready:
-                yield {
-                    "type": "node_start",
-                    "nodeId": nid,
-                    "nodeType": nodes_by_id[nid].get("type", ""),
-                }
+        run = await prisma.workflowrun.create(
+            data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run}
+        )
 
-            # Execute all nodes in this wave concurrently
-            async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
-                node = nodes_by_id[nid]
-                try:
-                    result = await _execute_single_node(
-                        user_id=user_id, node=node, node_outputs=node_outputs, variables=variables
-                    )
-                except Exception as exc:
-                    logger.exception("Node %s execution failed (stream)", nid)
-                    result = {
-                        "error": str(exc),
-                        "status": "failed",
-                        "error_type": type(exc).__name__,
+        # Pre-populate user context so {{user.email}}, {{user.name}}, {{user.id}} resolve in templates
+        user_record = await prisma.user.find_unique(where={"id": user_id})
+        node_outputs: dict[str, Any] = {
+            "user": {
+                "id": user_id,
+                "email": user_record.email if user_record else "",
+                "name": user_record.email if user_record else "",
+            }
+        }
+        completed: set[str] = set()
+        skipped: set[str] = set()
+
+        try:
+            max_waves = len(nodes_by_id) + 5
+            for _ in range(max_waves):
+                ready = _get_ready_nodes(nodes_by_id, incoming, completed, skipped)
+                if not ready:
+                    break
+
+                # Emit node_start for all nodes in this wave
+                for nid in ready:
+                    yield {
+                        "type": "node_start",
+                        "nodeId": nid,
+                        "nodeType": nodes_by_id[nid].get("type", ""),
                     }
-                return nid, result
 
-            results = await asyncio.gather(*[_run_node(nid) for nid in ready])
+                # Execute all nodes in this wave concurrently
+                async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
+                    node = nodes_by_id[nid]
+                    try:
+                        result = await _execute_single_node(
+                            user_id=user_id,
+                            node=node,
+                            node_outputs=node_outputs,
+                            variables=variables,
+                        )
+                    except Exception as exc:
+                        logger.exception("Node %s execution failed (stream)", nid)
+                        result = {
+                            "error": str(exc),
+                            "status": "failed",
+                            "error_type": type(exc).__name__,
+                        }
+                    return nid, result
 
-            hit_end = False
-            for nid, result in results:
-                node_outputs[nid] = result
-                completed.add(nid)
-                node = nodes_by_id[nid]
+                results = await asyncio.gather(*[_run_node(nid) for nid in ready])
 
-                node_out = result
-                status = (
-                    node_out.get("status", "completed")
-                    if isinstance(node_out, dict)
-                    else "completed"
-                )
-                safe_out: dict[str, Any] = {"status": status}
-                if isinstance(node_out, dict):
-                    if "error" in node_out:
-                        safe_out["error"] = node_out["error"]
-                    if "status_code" in node_out:
-                        safe_out["status_code"] = node_out["status_code"]
-                    if "condition" in node_out:
-                        safe_out["condition"] = node_out["condition"]
-                    if "result" in node_out:
-                        safe_out["result"] = node_out["result"]
+                hit_end = False
+                for nid, result in results:
+                    node_outputs[nid] = result
+                    completed.add(nid)
+                    node = nodes_by_id[nid]
 
-                yield {"type": "node_done", "nodeId": nid, "status": status, "output": safe_out}
+                    node_out = result
+                    status = (
+                        node_out.get("status", "completed")
+                        if isinstance(node_out, dict)
+                        else "completed"
+                    )
+                    safe_out: dict[str, Any] = {"status": status}
+                    if isinstance(node_out, dict):
+                        if "error" in node_out:
+                            safe_out["error"] = node_out["error"]
+                        if "status_code" in node_out:
+                            safe_out["status_code"] = node_out["status_code"]
+                        if "condition" in node_out:
+                            safe_out["condition"] = node_out["condition"]
+                        if "result" in node_out:
+                            safe_out["result"] = node_out["result"]
 
-                if node.get("type") == "end":
-                    hit_end = True
-                elif node.get("type") == "condition":
-                    cond_result = result.get("result", False)
-                    preferred = "true" if cond_result else "false"
-                    for e in outgoing.get(nid, []):
-                        handle = e.get("sourceHandle", "")
-                        if handle and handle != preferred:
-                            _mark_subtree_skipped(
-                                e["target"], outgoing, incoming, completed, skipped
-                            )
-            if hit_end:
-                break
+                    yield {
+                        "type": "node_done",
+                        "nodeId": nid,
+                        "status": status,
+                        "output": safe_out,
+                    }
 
-        has_failures = any(
-            isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
-        )
-        final_status = "completed" if not has_failures else "partially_completed"
-        run = await prisma.workflowrun.update(
-            where={"id": run.id},
-            data={
-                "status": final_status,
-                "output": json.dumps(node_outputs),
-                "finishedAt": datetime.now(timezone.utc),
-            },
-        )
-        yield {"type": "run_done", "runId": run.id, "status": final_status}
+                    if node.get("type") == "end":
+                        hit_end = True
+                    elif node.get("type") == "condition":
+                        cond_result = result.get("result", False)
+                        preferred = "true" if cond_result else "false"
+                        for e in outgoing.get(nid, []):
+                            handle = e.get("sourceHandle", "")
+                            if handle and handle != preferred:
+                                _mark_subtree_skipped(
+                                    e["target"], outgoing, incoming, completed, skipped
+                                )
+                if hit_end:
+                    break
 
-    except Exception as exc:
-        logger.exception("Workflow stream run %s failed", run.id)
-        run = await prisma.workflowrun.update(
-            where={"id": run.id},
-            data={
-                "status": "failed",
-                "output": json.dumps({"error": str(exc), "node_outputs": node_outputs}),
-                "finishedAt": datetime.now(timezone.utc),
-            },
-        )
-        yield {"type": "run_done", "runId": run.id, "status": "failed"}
+            has_failures = any(
+                isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
+            )
+            final_status = "completed" if not has_failures else "partially_completed"
+            run = await prisma.workflowrun.update(
+                where={"id": run.id},
+                data={
+                    "status": final_status,
+                    "output": json.dumps(node_outputs),
+                    "finishedAt": datetime.now(timezone.utc),
+                },
+            )
+            yield {"type": "run_done", "runId": run.id, "status": final_status}
+            usage_status = "ok"
+
+        except Exception as exc:
+            logger.exception("Workflow stream run %s failed", run.id)
+            run = await prisma.workflowrun.update(
+                where={"id": run.id},
+                data={
+                    "status": "failed",
+                    "output": json.dumps({"error": str(exc), "node_outputs": node_outputs}),
+                    "finishedAt": datetime.now(timezone.utc),
+                },
+            )
+            yield {"type": "run_done", "runId": run.id, "status": "failed"}
+            usage_status = "error"
+    finally:
+        duration_ms = int((time.perf_counter() - start_time) * 1000)
+        try:
+            await _log_workflow_run_best_effort(
+                user_id=user_id,
+                workflow_id=workflow_id,
+                workflow_name=workflow_name,
+                status=usage_status,
+                meta={"dryRun": dry_run, "durationMs": duration_ms},
+            )
+        except Exception:
+            logger.exception("Failed to log workflow stream run usage event")
 
 
 def _build_graph_maps(

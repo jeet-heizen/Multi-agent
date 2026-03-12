@@ -39,7 +39,7 @@ from app.services.conversation_service import (
     rename_conversation,
 )
 from app.services.message_service import MessageError, add_user_message, list_messages
-from app.services.credit_service import check_and_reset_monthly, deduct_credit
+from app.services.balance_service import check_and_reset_monthly, deduct_cost
 from app.core.settings import settings
 from app.services.reviewer_service import review_response
 from app.services.title_service import generate_title
@@ -239,7 +239,9 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> t
 
 
 @router.get("", response_model=list[ConversationPublic])
-async def get_conversations(current_user: User = Depends(get_current_user)) -> list[ConversationPublic]:
+async def get_conversations(
+    current_user: User = Depends(get_current_user),
+) -> list[ConversationPublic]:
     conversations = await list_conversations(user_id=current_user.id)
     return [
         ConversationPublic(
@@ -280,7 +282,9 @@ async def post_conversation(
 
 
 @router.get("/{conversation_id}", response_model=ConversationPublic)
-async def get_conversation_by_id(conversation_id: str, current_user: User = Depends(get_current_user)) -> ConversationPublic:
+async def get_conversation_by_id(
+    conversation_id: str, current_user: User = Depends(get_current_user)
+) -> ConversationPublic:
     conversation = await get_conversation(user_id=current_user.id, conversation_id=conversation_id)
     if conversation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
@@ -323,7 +327,9 @@ async def patch_conversation(
     current_user: User = Depends(get_current_user),
 ) -> ConversationPublic:
     try:
-        conversation = await rename_conversation(user_id=current_user.id, conversation_id=conversation_id, title=payload.title)
+        conversation = await rename_conversation(
+            user_id=current_user.id, conversation_id=conversation_id, title=payload.title
+        )
     except ConversationError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return ConversationPublic(
@@ -347,7 +353,9 @@ async def delete_conversation_route(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
-@router.post("/{conversation_id}/messages", response_model=MessagePublic, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{conversation_id}/messages", response_model=MessagePublic, status_code=status.HTTP_201_CREATED
+)
 async def post_user_message(
     conversation_id: str,
     payload: MessageCreateRequest,
@@ -378,10 +386,13 @@ async def run_chat_turn(
     payload: MessageCreateRequest,
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    # Check and reset monthly credits if needed, then enforce credit limit
+    # Check and reset monthly USD balance if needed, then enforce balance limit
     user = await check_and_reset_monthly(current_user)
-    if user.credits <= 0:
-        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail="No credits remaining. Please upgrade your plan.")
+    if (user.balance or 0) <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="No USD balance remaining. Please upgrade your plan.",
+        )
 
     try:
         await add_user_message(
@@ -506,10 +517,17 @@ async def run_chat_turn(
                     "metadata": json.dumps(metadata) if metadata else None,
                 }
             )
-            await deduct_credit(user_id=current_user.id, amount=1, conversation_id=conversation_id)
 
             try:
                 for totals in chat_usage.grouped().values():
+                    await deduct_cost(
+                        user_id=current_user.id,
+                        provider=totals.provider,
+                        model=totals.model,
+                        input_tokens=totals.input_tokens,
+                        output_tokens=totals.output_tokens,
+                        conversation_id=conversation_id,
+                    )
                     await log_usage(
                         user_id=current_user.id,
                         provider=totals.provider,
@@ -521,6 +539,14 @@ async def run_chat_turn(
                         reason="chat",
                     )
                 for totals in reviewer_usage.grouped().values():
+                    await deduct_cost(
+                        user_id=current_user.id,
+                        provider=totals.provider,
+                        model=totals.model,
+                        input_tokens=totals.input_tokens,
+                        output_tokens=totals.output_tokens,
+                        conversation_id=conversation_id,
+                    )
                     await log_usage(
                         user_id=current_user.id,
                         provider=totals.provider,

@@ -33,3 +33,7 @@ tsconfig.app.json
 tsconfig.node.json
 tsconfig.spec.json
 .pnpm/
+.worktrees
+.worktrees/
+worktrees
+worktrees/

@@ -24,7 +24,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -64,6 +63,9 @@ import {
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { listConversations, listMessages } from "@/features/chat/api/chat-api";
 import type { ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import { getUsageRankings } from "@/features/usage/api/usage-api";
+import type { UsageRankingsResponse } from "@/features/usage/api/usage-api";
+import DashboardCard from "@/components/ui/dashboard-card";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -114,6 +116,7 @@ export default function TeamPage(): React.JSX.Element {
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
+  const [activeTab, setActiveTab] = React.useState("agents");
 
   // Edit sheet state
   const [editAgent, setEditAgent] = React.useState<AgentPublic | null>(null);
@@ -130,6 +133,11 @@ export default function TeamPage(): React.JSX.Element {
 
   const [searchQuery, setSearchQuery] = React.useState("");
   const [skillsSearchQuery, setSkillsSearchQuery] = React.useState("");
+
+  // Tool usage rankings
+  const [toolRankings, setToolRankings] = React.useState<Map<string, number>>(
+    new Map(),
+  );
 
   // Usage tab state
   const [usageRuns, setUsageRuns] = React.useState<
@@ -187,18 +195,26 @@ export default function TeamPage(): React.JSX.Element {
     async function load() {
       setIsLoading(true);
       try {
-        const [a, t, u, s, p] = await Promise.all([
+        const [a, t, u, s, p, r] = await Promise.all([
           listAgents(),
           listBuiltinTools(),
           listUserTools(),
           listSkills(),
           listProviders(),
+          getUsageRankings({ days: 30 }).catch(() => null),
         ]);
         setAgents(a);
         setBuiltinTools(t);
         setCustomTools(u);
         setSkills(s);
         setProviders(p);
+        if (r) {
+          const toolMap = new Map<string, number>();
+          for (const item of r.tools) {
+            toolMap.set(item.name, item.count);
+          }
+          setToolRankings(toolMap);
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load");
       } finally {
@@ -435,7 +451,7 @@ export default function TeamPage(): React.JSX.Element {
       )}
 
       {/* Top-level tabs */}
-      <Tabs defaultValue="agents" className="flex flex-1 flex-col min-h-0">
+      <Tabs defaultValue="agents" onValueChange={setActiveTab} className="flex flex-1 flex-col min-h-0">
         <div className="border-b border-border px-6">
           <TabsList className="h-11">
             <TabsTrigger value="agents" className="gap-2">
@@ -600,58 +616,56 @@ export default function TeamPage(): React.JSX.Element {
         {/* ═══ Skills Tab ═══ */}
         <TabsContent value="skills" className="flex-1 min-h-0 mt-0">
           <ScrollArea className="h-full">
-            <div className="mx-auto max-w-3xl p-6">
-              {/* Loading state */}
-              {isLoading ? (
-                <div className="flex flex-col items-center justify-center py-12">
-                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
-                  <p className="mt-2 text-sm text-muted-foreground">Loading skills...</p>
+            <div className="p-6">
+              {/* Shared header */}
+              <div className="mb-6 flex items-center justify-between gap-4">
+                <div className="relative w-full max-w-sm">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder={`Search ${activeTab}...`}
+                    value={skillsSearchQuery}
+                    onChange={(e) => setSkillsSearchQuery(e.target.value)}
+                    className="h-9 pl-9"
+                  />
                 </div>
-              ) : (
-                <>
-                  {/* Upload Skill Section */}
-                  <div className="mb-6 rounded-lg border border-border p-4">
-                    <div className="flex items-center gap-2 mb-3">
-                      <Upload className="size-5 text-primary" />
-                      <h3 className="text-base font-semibold">Upload Skill</h3>
-                    </div>
-                    <p className="text-sm text-muted-foreground mb-3">
-                      Upload a zip containing one skill folder with SKILL.md.
-                    </p>
+
+                {/* Optional tab specific action */}
+                {activeTab === "skills" && (
+                  <div>
                     <Input
                       type="file"
                       accept=".zip,application/zip"
                       disabled={isUploadingSkill}
-                      onChange={(e) => void handleSkillUpload(e.target.files?.[0] ?? null)}
+                      onChange={(e) =>
+                        void handleSkillUpload(e.target.files?.[0] ?? null)
+                      }
                       className="max-w-sm"
                     />
                     {isUploadingSkill && (
-                      <p className="mt-2 text-sm text-muted-foreground">Uploading skill...</p>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        Uploading skill...
+                      </p>
                     )}
                   </div>
+                )}
 
-                  <Separator className="my-6" />
-
-                  {/* Skills List */}
-                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h3 className="text-lg font-semibold">Available Skills</h3>
-                      <p className="text-sm text-muted-foreground">
-                        Enable skills for your agents to extend their capabilities.
-                      </p>
-                    </div>
-                    <div className="relative w-full sm:w-64">
-                      <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        placeholder="Search skills..."
-                        value={skillsSearchQuery}
-                        onChange={(e) => setSkillsSearchQuery(e.target.value)}
-                        className="h-9 pl-9"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
+                {activeTab === "tools" && (
+                  <Button asChild variant="outline">
+                    <Link href="/tools/builder">Tool Builder</Link>
+                  </Button>
+                )}
+              </div>
+              {/* Loading state */}
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Loading skills...
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {filteredSkillsList.map((s) => (
                       <div
                         key={s.name}
@@ -729,13 +743,43 @@ export default function TeamPage(): React.JSX.Element {
                 </>
               )}
             </div>
-          </ScrollArea>
+        i  </ScrollArea>
         </TabsContent>
 
         {/* ═══ Tools Tab ═══ */}
         <TabsContent value="tools" className="flex-1 min-h-0 mt-0">
           <ScrollArea className="h-full">
-            <div className="mx-auto max-w-3xl p-6">
+            <div className="p-6">
+              {/* Shared header */}
+              <div className="mb-6 flex items-center justify-between gap-4">
+                <div className="relative w-full max-w-sm">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder={`Search ${activeTab}...`}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="h-9 pl-9"
+                  />
+                </div>
+
+                {/* Optional tab specific action */}
+                {activeTab === "skills" && (
+                  <Input
+                    type="file"
+                    accept=".zip"
+                    className="w-60"
+                    onChange={(e) =>
+                      handleSkillUpload(e.target.files?.[0] ?? null)
+                    }
+                  />
+                )}
+
+                {activeTab === "tools" && (
+                  <Button asChild variant="outline">
+                    <Link href="/tools/builder">Tool Builder</Link>
+                  </Button>
+                )}
+              </div>
               {/* Loading state */}
               {isLoading ? (
                 <div className="flex flex-col items-center justify-center py-12">
@@ -753,23 +797,30 @@ export default function TeamPage(): React.JSX.Element {
                           {builtinTools.length}
                         </span>
                       </h3>
-                      <div className="space-y-2">
-                        {builtinTools.map((t) => (
-                          <div
-                            key={t.name}
-                            className="flex items-start gap-3 rounded-lg border border-border p-3"
-                          >
-                            <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
-                              <Wrench className="size-3.5 text-muted-foreground" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium">{t.name}</div>
-                              <div className="text-sm text-muted-foreground">
-                                {t.description}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {builtinTools.map((t) => {
+                          const usageCount = toolRankings.get(t.name) ?? 0;
+                          return (
+                            <DashboardCard
+                              key={t.name}
+                              icon={<Wrench className="size-5 text-muted-foreground" />}
+                              title={t.name}
+                              description={t.description}
+                              meta={
+                                <>
+                                  {usageCount > 0 && (
+                                    <span className="rounded-full bg-muted px-2 py-0.5">
+                                      {usageCount.toLocaleString()} uses
+                                    </span>
+                                  )}
+                                  <span className="rounded-full bg-muted px-2 py-0.5">
+                                    Built-in
+                                  </span>
+                                </>
+                              }
+                            />
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -788,27 +839,38 @@ export default function TeamPage(): React.JSX.Element {
                       </Button>
                     </div>
                     <div className="space-y-2">
-                      {customTools.map((t) => (
-                        <div
-                          key={t.id}
-                          className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
-                        >
-                          <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
-                            <Wrench className="size-3.5 text-primary" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              {t.name}
-                              <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
-                                {t.implementationType}
-                              </span>
-                            </div>
-                            <div className="text-sm text-muted-foreground">
-                              {t.description}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
+                      {customTools.map((t) => {
+                        const usageCount = toolRankings.get(t.name) ?? 0;
+                        return (
+                          <DashboardCard
+                            key={t.id}
+                            icon={<Wrench className="size-5 text-primary" />}
+                            title={t.name}
+                            description={t.description}
+                            meta={
+                              <>
+                                <span className="rounded-full bg-primary/20 px-2 py-0.5 text-primary">
+                                  {t.implementationType}
+                                </span>
+
+                                {usageCount > 0 && (
+                                  <span className="rounded-full bg-muted px-2 py-0.5">
+                                    {usageCount.toLocaleString()} uses
+                                  </span>
+                                )}
+                              </>
+                            }
+                          >
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="w-full"
+                            >
+                              View Tool
+                            </Button>
+                          </DashboardCard>
+                        );
+                      })}
                       {customTools.length === 0 && (
                         <p className="py-8 text-center text-sm text-muted-foreground">
                           No custom tools yet.{" "}

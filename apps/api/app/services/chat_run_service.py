@@ -121,7 +121,7 @@ async def build_conversation_turn_app(
 
         if isinstance(last_content, str):
             user_text = last_content
-            for name in (mention_names or []):
+            for name in mention_names or []:
                 user_text = user_text.replace(f"<@{name}> ", "").replace(f"<@{name}>", "")
                 user_text = user_text.replace(f"@{name} ", "").replace(f"@{name}", "")
             user_text = user_text.strip()
@@ -133,11 +133,16 @@ async def build_conversation_turn_app(
             for block in last_content:
                 if isinstance(block, dict) and block.get("type") == "text":
                     user_text = block["text"]
-                    for name in (mention_names or []):
+                    for name in mention_names or []:
                         user_text = user_text.replace(f"<@{name}> ", "").replace(f"<@{name}>", "")
                         user_text = user_text.replace(f"@{name} ", "").replace(f"@{name}", "")
                     user_text = user_text.strip()
-                    new_blocks.append({"type": "text", "text": f"{extra_context}\n\n---\nUser request: {user_text}"})
+                    new_blocks.append(
+                        {
+                            "type": "text",
+                            "text": f"{extra_context}\n\n---\nUser request: {user_text}",
+                        }
+                    )
                 else:
                     new_blocks.append(block)
             messages = list(messages[:-1]) + [HumanMessage(content=new_blocks)]

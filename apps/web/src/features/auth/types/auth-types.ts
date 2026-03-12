@@ -7,7 +7,7 @@ export type UserPublic = {
   id: string;
   email: string;
   plan: string;
-  credits: number;
+  balance: number;  // USD balance
   creditsResetAt: string;
   username: string | null;
   displayName: string | null;

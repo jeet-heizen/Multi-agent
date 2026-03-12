@@ -12,17 +12,32 @@ import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { disableSkill, enableSkill, installSkillZip, listSkills } from "@/features/skills/api/skills-api";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
+import { getUsageRankings } from "@/features/usage/api/usage-api";
 
 export default function SkillsPage(): React.JSX.Element {
   const router = useRouter();
   const { state } = useAuth();
 
   const [skills, setSkills] = React.useState<SkillPublic[]>([]);
+  const [skillRankings, setSkillRankings] = React.useState<Map<string, number>>(
+    new Map(),
+  );
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
 
   async function reload() {
-    setSkills(await listSkills());
+    const [s, r] = await Promise.all([
+      listSkills(),
+      getUsageRankings({ days: 30 }).catch(() => null),
+    ]);
+    setSkills(s);
+    if (r) {
+      const skillMap = new Map<string, number>();
+      for (const item of r.skills) {
+        skillMap.set(item.name, item.count);
+      }
+      setSkillRankings(skillMap);
+    }
   }
 
   React.useEffect(() => {
@@ -96,40 +111,50 @@ export default function SkillsPage(): React.JSX.Element {
         </div>
 
         <div className="space-y-3">
-          {skills.map((s) => (
-            <div
-              key={s.name}
-              className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
-            >
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                  <Zap className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-medium">{s.name}</div>
-                  <div className="mt-0.5 text-sm text-muted-foreground">{s.description}</div>
-                  <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                    <span className="rounded-full bg-muted px-2 py-0.5">{s.location}</span>
-                    <span className={`rounded-full px-2 py-0.5 ${s.eligible ? "bg-green-500/15 text-green-500" : "bg-destructive/15 text-destructive"}`}>
-                      {s.eligible ? "Eligible" : "Ineligible"}
-                    </span>
-                    {!s.eligible && s.ineligibilityReasons.length > 0 && (
-                      <span className="text-destructive/70">{s.ineligibilityReasons.join(", ")}</span>
-                    )}
+          {skills.map((s) => {
+            const usageCount = skillRankings.get(s.name) ?? 0;
+            return (
+              <div
+                key={s.name}
+                className="flex items-start justify-between gap-4 rounded-xl border border-border p-4 transition-colors hover:bg-accent/20"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                    <Zap className="size-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <div className="text-sm font-medium">{s.name}</div>
+                      {usageCount > 0 && (
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+                          {usageCount.toLocaleString()} uses
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-sm text-muted-foreground">{s.description}</div>
+                    <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="rounded-full bg-muted px-2 py-0.5">{s.location}</span>
+                      <span className={`rounded-full px-2 py-0.5 ${s.eligible ? "bg-green-500/15 text-green-500" : "bg-destructive/15 text-destructive"}`}>
+                        {s.eligible ? "Eligible" : "Ineligible"}
+                      </span>
+                      {!s.eligible && s.ineligibilityReasons.length > 0 && (
+                        <span className="text-destructive/70">{s.ineligibilityReasons.join(", ")}</span>
+                      )}
+                    </div>
                   </div>
                 </div>
+                <Button
+                  size="sm"
+                  variant={s.enabled ? "secondary" : "default"}
+                  disabled={isBusy}
+                  onClick={() => void toggle(s)}
+                  className="shrink-0"
+                >
+                  {s.enabled ? "Disable" : "Enable"}
+                </Button>
               </div>
-              <Button
-                size="sm"
-                variant={s.enabled ? "secondary" : "default"}
-                disabled={isBusy}
-                onClick={() => void toggle(s)}
-                className="shrink-0"
-              >
-                {s.enabled ? "Disable" : "Enable"}
-              </Button>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {error ? <p className="mt-4 text-sm text-destructive">{error}</p> : null}

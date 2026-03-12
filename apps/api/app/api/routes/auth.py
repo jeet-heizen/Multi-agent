@@ -4,7 +4,13 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.schemas.auth import AuthResponse, LoginRequest, RefreshRequest, RegisterRequest, TokenPair
 from app.schemas.user import UserPublic
-from app.services.auth_service import AuthError, login_user, logout_refresh_token, refresh_tokens, register_user
+from app.services.auth_service import (
+    AuthError,
+    login_user,
+    logout_refresh_token,
+    refresh_tokens,
+    register_user,
+)
 from app.services.agent_service import ensure_main_agent
 from app.services.user_service import get_user_by_email
 
@@ -13,11 +19,12 @@ router = APIRouter()
 
 def _user_to_public(user: object) -> UserPublic:
     """Build UserPublic with safe defaults for legacy users missing credit fields."""
+    balance_value = getattr(user, "balance", None)
     return UserPublic(
         id=getattr(user, "id"),
         email=getattr(user, "email"),
         plan=getattr(user, "plan", None) or "free",
-        credits=getattr(user, "credits", None) if getattr(user, "credits", None) is not None else 100,
+        balance=balance_value if balance_value is not None else 0.0,
         creditsResetAt=getattr(user, "creditsResetAt", None) or datetime.now(timezone.utc),
         createdAt=getattr(user, "createdAt"),
     )
@@ -71,4 +78,3 @@ async def refresh(payload: RefreshRequest) -> TokenPair:
 @router.post("/logout")
 async def logout(payload: RefreshRequest) -> None:
     await logout_refresh_token(refresh_token=payload.refreshToken)
-

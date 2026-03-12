@@ -22,7 +22,7 @@ function getApiBaseUrlFromEnv(): string {
   return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 }
 
-const PLAN_CREDITS: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
+const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
 const PLAN_COLORS: Record<string, string> = {
   free: "text-muted-foreground border-border",
   plus: "text-blue-600 border-blue-300 dark:text-blue-400 dark:border-blue-700",
@@ -134,9 +134,9 @@ export default function SettingsPage(): React.JSX.Element {
 
   const user = state.status === "authenticated" ? state.user : null;
   const userPlan = user?.plan ?? "free";
-  const userCredits = user?.credits ?? 0;
-  const maxCredits = PLAN_CREDITS[userPlan] ?? 100;
-  const creditPct = Math.max(0, Math.min(100, (userCredits / maxCredits) * 100));
+  const userBalance = user?.balance ?? 0;
+  const maxCredits = PLAN_CREDITS[userPlan] ?? 10.0;
+  const creditPct = Math.max(0, Math.min(100, (userBalance / maxCredits) * 100));
   const nextReset = user?.creditsResetAt
     ? new Date(new Date(user.creditsResetAt).getFullYear(), new Date(user.creditsResetAt).getMonth() + 1, 1).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
     : null;
@@ -252,13 +252,13 @@ export default function SettingsPage(): React.JSX.Element {
                   </div>
                 </div>
                 <div className="text-right text-sm">
-                  <span className="font-semibold">{userCredits.toLocaleString()}</span>
-                  <span className="text-muted-foreground"> / {maxCredits.toLocaleString()} credits</span>
+                  <span className="font-semibold">${userBalance.toFixed(2)}</span>
+                  <span className="text-muted-foreground"> / ${maxCredits.toFixed(2)} USD</span>
                 </div>
               </div>
               <div className="mt-4">
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                  <span>Credits used</span>
+                  <span>USD balance used</span>
                   <span>{Math.round(100 - creditPct)}%</span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
@@ -275,7 +275,7 @@ export default function SettingsPage(): React.JSX.Element {
                     className={`rounded-lg border p-3 ${userPlan === p ? "border-primary bg-primary/5" : "border-border"}`}
                   >
                     <div className="font-semibold capitalize">{p}</div>
-                    <div className="text-muted-foreground">{PLAN_CREDITS[p]?.toLocaleString()} credits/mo</div>
+                    <div className="text-muted-foreground">${PLAN_CREDITS[p]?.toFixed(2)}/mo USD</div>
                   </div>
                 ))}
               </div>

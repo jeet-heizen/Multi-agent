@@ -3,19 +3,41 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from langchain.agents import create_agent
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-from app.llm.langgraph.model import ModelConfig, build_chat_model, resolve_provider_model
-from app.llm.langgraph.tool_adapter import make_worker_tool, registry_tools_to_langchain
 from app.tools.registry import ToolRegistry
 from app.tools.types import ToolContext
+from app.services.usage_event_service import log_usage_event_best_effort
+
+
+async def _log_delegation_best_effort(
+    *,
+    user_id: str | None,
+    conversation_id: str | None,
+    agent_id: str | None,
+    delegated_agent_id: str | None,
+    delegated_agent_name: str | None,
+    status: str,
+    meta: dict[str, object] | None,
+) -> None:
+    await log_usage_event_best_effort(
+        user_id=user_id,
+        kind="delegation",
+        target_type="agent",
+        name=delegated_agent_name,
+        target_id=delegated_agent_id,
+        conversation_id=conversation_id,
+        agent_id=agent_id,
+        status=status,
+        meta=meta,
+    )
 
 
 def _safe_tool_suffix(value: str) -> str:
@@ -48,7 +70,16 @@ def build_supervisor_app(
     supervisor_model_config: ModelConfig | None = None,
     usage_tracker: object | None = None,
 ) -> object:
-    base_tools = registry_tools_to_langchain( registry=supervisor_registry, ctx=ctx, allowed_tool_names=None)
+    # Local imports to keep this module importable in minimal unit-test
+    # environments that don't install LangChain.
+    from langchain.agents import create_agent
+
+    from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+    from app.llm.langgraph.tool_adapter import make_worker_tool, registry_tools_to_langchain
+
+    base_tools = registry_tools_to_langchain(
+        registry=supervisor_registry, ctx=ctx, allowed_tool_names=None
+    )
 
     callbacks = None
     if usage_tracker is not None:
@@ -91,47 +122,70 @@ def build_supervisor_app(
             *,
             _worker_app: object = worker_app,
             _ctx: tuple = w.context_messages,
+            _supervisor_ctx: ToolContext = ctx,
+            _delegated_agent_id: str = w.id,
+            _delegated_agent_name: str = w.name,
         ) -> str:
-            if not hasattr(_worker_app, "ainvoke"):
-                return "Worker unavailable"
-            # Prepend recent conversation context so the sub-agent has background
-            messages: list[dict[str, str]] = [*_ctx, {"role": "user", "content": task}]
-            result = await getattr(_worker_app, "ainvoke")({"messages": messages})
-            if isinstance(result, dict) and "messages" in result:
-                msgs = result.get("messages")
-                if isinstance(msgs, list) and msgs:
-                    # If request_clarification was called, return ONLY the formatted
-                    # questions — discard whatever the LLM generated afterwards.
-                    for msg in msgs:
-                        msg_name = getattr(msg, "name", None)
-                        if msg_name == "request_clarification":
-                            try:
-                                raw = (
-                                    msg.content
-                                    if isinstance(msg.content, str)
-                                    else str(msg.content)
-                                )
-                                data = json.loads(raw)
-                                if isinstance(data, dict) and "formatted_questions" in data:
-                                    logger.info(
-                                        "Intercepted request_clarification — returning formatted questions only"
+            start = time.monotonic()
+            status = "ok"
+            try:
+                if not hasattr(_worker_app, "ainvoke"):
+                    return "Worker unavailable"
+                # Prepend recent conversation context so the sub-agent has background
+                messages: list[dict[str, str]] = [*_ctx, {"role": "user", "content": task}]
+                result = await getattr(_worker_app, "ainvoke")({"messages": messages})
+                if isinstance(result, dict) and "messages" in result:
+                    msgs = result.get("messages")
+                    if isinstance(msgs, list) and msgs:
+                        # If request_clarification was called, return ONLY the formatted
+                        # questions — discard whatever the LLM generated afterwards.
+                        for msg in msgs:
+                            msg_name = getattr(msg, "name", None)
+                            if msg_name == "request_clarification":
+                                try:
+                                    raw = (
+                                        msg.content
+                                        if isinstance(msg.content, str)
+                                        else str(msg.content)
                                     )
-                                    # Return ONLY the questions with a relay hint
-                                    return (
-                                        "[RELAY VERBATIM — do not add any text before or after]\n\n"
-                                        + data["formatted_questions"]
+                                    data = json.loads(raw)
+                                    if isinstance(data, dict) and "formatted_questions" in data:
+                                        logger.info(
+                                            "Intercepted request_clarification — returning formatted questions only"
+                                        )
+                                        # Return ONLY the questions with a relay hint
+                                        return (
+                                            "[RELAY VERBATIM — do not add any text before or after]\n\n"
+                                            + data["formatted_questions"]
+                                        )
+                                except Exception as exc:
+                                    logger.warning(
+                                        "Failed to parse request_clarification result: %s", exc
                                     )
-                            except Exception as exc:
-                                logger.warning(
-                                    "Failed to parse request_clarification result: %s", exc
-                                )
 
-                    last = msgs[-1]
-                    if isinstance(last, dict) and isinstance(last.get("content"), str):
-                        return last["content"]
-                    if hasattr(last, "content") and isinstance(getattr(last, "content"), str):
-                        return getattr(last, "content")
-            return "No response"
+                        last = msgs[-1]
+                        if isinstance(last, dict) and isinstance(last.get("content"), str):
+                            return last["content"]
+                        if hasattr(last, "content") and isinstance(getattr(last, "content"), str):
+                            return getattr(last, "content")
+                return "No response"
+            except Exception:
+                status = "error"
+                raise
+            finally:
+                duration_ms = int((time.monotonic() - start) * 1000)
+                try:
+                    await _log_delegation_best_effort(
+                        user_id=_supervisor_ctx.user_id,
+                        conversation_id=_supervisor_ctx.conversation_id,
+                        agent_id=_supervisor_ctx.agent_id,
+                        delegated_agent_id=_delegated_agent_id,
+                        delegated_agent_name=_delegated_agent_name,
+                        status=status,
+                        meta={"durationMs": duration_ms},
+                    )
+                except Exception:
+                    pass
 
         worker_tools.append(
             make_worker_tool(

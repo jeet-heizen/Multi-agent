@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -9,10 +10,32 @@ from apscheduler.triggers.cron import CronTrigger
 from croniter import croniter
 
 from app.db.client import prisma
+from app.services.usage_event_service import log_usage_event_best_effort
 
 logger = logging.getLogger(__name__)
 
 _scheduler: AsyncIOScheduler | None = None
+
+
+async def _log_cron_job_run_best_effort(
+    *,
+    user_id: str | None,
+    cron_job_id: str,
+    cron_job_name: str | None,
+    status: str,
+    meta: dict[str, object] | None,
+) -> None:
+    await log_usage_event_best_effort(
+        user_id=user_id,
+        kind="cron_job_run",
+        target_type="cronJob",
+        name=cron_job_name,
+        target_id=cron_job_id,
+        conversation_id=None,
+        agent_id=None,
+        status=status,
+        meta=meta,
+    )
 
 
 def get_scheduler() -> AsyncIOScheduler:
@@ -131,13 +154,24 @@ async def unregister_workflow_cron(workflow_id: str) -> None:
 
 
 async def _execute_cron_job(cron_job_id: str) -> None:
-    job = await prisma.cronjob.find_unique(where={"id": cron_job_id})
-    if job is None or not job.enabled:
-        return
+    start_time = time.perf_counter()
+    cron_job_name: str | None = None
+    cron_user_id: str | None = None
+    usage_status = "error"
 
-    logger.info("Executing cron job %s (%s)", job.name, job.id)
-
+    job = None
     try:
+        job = await prisma.cronjob.find_unique(where={"id": cron_job_id})
+        if job is None:
+            return
+        cron_job_name = job.name  # type: ignore[assignment]
+        cron_user_id = job.userId  # type: ignore[assignment]
+        if not job.enabled:
+            usage_status = "ok"
+            return
+
+        logger.info("Executing cron job %s (%s)", job.name, job.id)
+
         # Create a conversation for this cron run
         conversation = await prisma.conversation.create(
             data={
@@ -220,34 +254,82 @@ async def _execute_cron_job(cron_job_id: str) -> None:
             )
         except Exception:
             logger.exception("Failed to create notification for cron job %s", job.name)
+        usage_status = "ok"
     except Exception:
-        logger.exception("Cron job %s failed", job.name)
-        try:
-            from app.services.notification_service import create_notification
+        if job is not None:
+            logger.exception("Cron job %s failed", job.name)
+        else:
+            logger.exception("Cron job %s failed", cron_job_id)
+        if job is not None:
+            try:
+                from app.services.notification_service import create_notification
 
-            await create_notification(
-                user_id=job.userId,
-                type="cron_run",
-                title=f"Cron job '{job.name}' failed",
-                body="The scheduled task encountered an error.",
-                link_url="/cron",
-                meta={"cronJobId": job.id},
+                await create_notification(
+                    user_id=job.userId,
+                    type="cron_run",
+                    title=f"Cron job '{job.name}' failed",
+                    body="The scheduled task encountered an error.",
+                    link_url="/cron",
+                    meta={"cronJobId": job.id},
+                )
+            except Exception:
+                logger.exception("Failed to create failure notification for cron job %s", job.name)
+        usage_status = "error"
+    finally:
+        duration_ms = int((time.perf_counter() - start_time) * 1000)
+        try:
+            await _log_cron_job_run_best_effort(
+                user_id=cron_user_id,
+                cron_job_id=cron_job_id,
+                cron_job_name=cron_job_name,
+                status=usage_status,
+                meta={"durationMs": duration_ms},
             )
         except Exception:
-            logger.exception("Failed to create failure notification for cron job %s", job.name)
+            logger.exception("Failed to log cron job run usage event")
 
 
 async def _execute_workflow_cron(workflow_id: str) -> None:
-    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
-    if wf is None or not wf.enabled or wf.triggerType != "cron":
-        return
+    start_time = time.perf_counter()
+    workflow_name: str | None = None
+    workflow_user_id: str | None = None
+    usage_status = "error"
 
-    logger.info("Executing workflow cron %s (%s)", wf.name, wf.id)
-
+    wf = None
     try:
+        wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+        if wf is None:
+            return
+        workflow_name = wf.name  # type: ignore[assignment]
+        workflow_user_id = wf.userId  # type: ignore[assignment]
+        if not wf.enabled or wf.triggerType != "cron":
+            usage_status = "ok"
+            return
+
+        logger.info("Executing workflow cron %s (%s)", wf.name, wf.id)
+
         from app.services.workflow_service import run_workflow
 
         await run_workflow(user_id=wf.userId, workflow_id=workflow_id)  # type: ignore[arg-type]
         logger.info("Workflow cron %s completed", wf.name)
+        usage_status = "ok"
     except Exception:
-        logger.exception("Workflow cron %s failed", wf.name)
+        if wf is not None:
+            logger.exception("Workflow cron %s failed", wf.name)
+        else:
+            logger.exception("Workflow cron %s failed", workflow_id)
+        usage_status = "error"
+    finally:
+        duration_ms = int((time.perf_counter() - start_time) * 1000)
+        try:
+            from app.services.workflow_service import _log_workflow_run_best_effort
+
+            await _log_workflow_run_best_effort(
+                user_id=workflow_user_id,
+                workflow_id=workflow_id,
+                workflow_name=workflow_name,
+                status=usage_status,
+                meta={"durationMs": duration_ms},
+            )
+        except Exception:
+            logger.exception("Failed to log workflow cron usage event")

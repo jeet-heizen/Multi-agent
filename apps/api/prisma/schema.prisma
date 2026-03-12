@@ -8,49 +8,50 @@ datasource db {
 }
 
 model User {
-  id              String   @id @default(auto()) @map("_id") @db.ObjectId
-  email           String   @unique
-  passwordHash    String
-  plan            String?
-  credits         Int?
-  creditsResetAt  DateTime?
-  username        String?  @unique
-  displayName     String?
-  avatarUrl       String?
-  timezone        String?  @default("Asia/Calcutta")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  email          String    @unique
+  passwordHash   String
+  plan           String?
+  credits        Int? // Legacy field - kept for backward compatibility
+  balance        Float? // USD balance for token-based pricing
+  creditsResetAt DateTime?
+  username       String?   @unique
+  displayName    String?
+  avatarUrl      String?
+  timezone       String?   @default("Asia/Calcutta")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  refreshTokens    RefreshToken[]
-  secrets          Secret[]
-  agents           Agent[]
-  conversations    Conversation[]
-  skillInstalls    SkillInstall[]
-  configEntries    UserConfig[]
-  agentTemplates   AgentTemplate[]
-  cronJobs         CronJob[]
-  workflows        Workflow[]
-  userTools        UserTool[]
-  dataStores       DataStore[]
+  refreshTokens     RefreshToken[]
+  secrets           Secret[]
+  agents            Agent[]
+  conversations     Conversation[]
+  skillInstalls     SkillInstall[]
+  configEntries     UserConfig[]
+  agentTemplates    AgentTemplate[]
+  cronJobs          CronJob[]
+  workflows         Workflow[]
+  userTools         UserTool[]
+  dataStores        DataStore[]
   workflowTemplates WorkflowTemplate[]
-  googleOAuthToken GoogleOAuthToken?
-  chatChannels     ChatChannel[]
-  creditLogs       CreditLog[]
-  tokenUsageLogs   TokenUsageLog[]
-  pages            Page[]
-  notifications    Notification[]
-  todos            Todo[]
-  notes            Note[]
-  availabilities   Availability[]
-  eventTypes       EventType[]
-  bookings         Booking[]
+  googleOAuthToken  GoogleOAuthToken?
+  chatChannels      ChatChannel[]
+  creditLogs        CreditLog[]
+  tokenUsageLogs    TokenUsageLog[]
+  pages             Page[]
+  notifications     Notification[]
+  todos             Todo[]
+  notes             Note[]
+  availabilities    Availability[]
+  eventTypes        EventType[]
+  bookings          Booking[]
 }
 
 model CreditLog {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   userId         String   @db.ObjectId
   conversationId String?
-  amount         Int
+  amount         Float // Now stores USD amount
   reason         String
   createdAt      DateTime @default(now())
 
@@ -60,18 +61,19 @@ model CreditLog {
 }
 
 model TokenUsageLog {
-  id             String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId         String   @db.ObjectId
-  conversationId String?
-  agentId        String?
-  provider       String
-  model          String
-  inputTokens    Int
-  outputTokens   Int
-  totalTokens    Int
-  costCents      Float
-  reason         String
-  createdAt      DateTime @default(now())
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId           String   @db.ObjectId
+  conversationId   String?
+  agentId          String?
+  provider         String
+  model            String
+  inputTokens      Int
+  outputTokens     Int
+  totalTokens      Int
+  costCents        Float
+  serviceCostCents Float    @default(0) // Margin portion
+  reason           String
+  createdAt        DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -79,10 +81,31 @@ model TokenUsageLog {
   @@index([conversationId])
 }
 
+model UsageEvent {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String?  @db.ObjectId
+  conversationId String?
+  agentId        String?
+
+  kind           String   // tool_invocation | skill_invocation | workflow_run | cron_job_run | delegation | library_add
+  name           String?  // toolName / skillName / delegatedAgentName / templateName
+  targetType     String?  // tool | skill | workflow | cronJob | agent | workflowTemplate | agentTemplate
+  targetId       String?
+  status         String   @default("ok") // ok | error
+
+  meta           Json?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([kind, createdAt])
+  @@index([userId, kind, createdAt])
+  @@index([targetType, targetId, createdAt])
+}
+
 model DataStore {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   userId    String   @db.ObjectId
-  namespace String  @default("default")
+  namespace String   @default("default")
   key       String
   value     Json
   createdAt DateTime @default(now())
@@ -117,12 +140,12 @@ model UserTool {
 }
 
 model RefreshToken {
-  id         String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId     String   @db.ObjectId
-  tokenHash  String
-  expiresAt  DateTime
-  revokedAt  DateTime?
-  createdAt  DateTime @default(now())
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String    @db.ObjectId
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -144,19 +167,19 @@ model Secret {
 }
 
 model Agent {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId       String   @db.ObjectId
-  templateId   String?  @db.ObjectId
-  name         String
-  kind         String
-  description  String?
-  systemPrompt String?
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String   @db.ObjectId
+  templateId        String?  @db.ObjectId
+  name              String
+  kind              String
+  description       String?
+  systemPrompt      String?
   enabledToolNames  String[]
   enabledSkillNames String[]
-  provider     String?
-  model        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  provider          String?
+  model             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   template      AgentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
@@ -168,18 +191,18 @@ model Agent {
 }
 
 model AgentTemplate {
-  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
-  ownerUserId           String?  @db.ObjectId
-  name                  String
-  description           String
-  systemPrompt          String?
+  id                       String   @id @default(auto()) @map("_id") @db.ObjectId
+  ownerUserId              String?  @db.ObjectId
+  name                     String
+  description              String
+  systemPrompt             String?
   defaultEnabledToolNames  String[]
   defaultEnabledSkillNames String[]
-  visibility            String
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  visibility               String
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
 
-  owner User? @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  owner  User?   @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   agents Agent[]
 
   @@index([ownerUserId])
@@ -195,8 +218,8 @@ model Conversation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  agent    Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent    Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   messages Message[]
 
   @@index([userId])
@@ -264,15 +287,15 @@ model CronJob {
 }
 
 model Workflow {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId    String   @db.ObjectId
-  name      String
-  graph     Json
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  name           String
+  graph          Json
   triggerType    String   @default("manual")
   cronExpression String?
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   runs WorkflowRun[]
@@ -281,16 +304,16 @@ model Workflow {
 }
 
 model WorkflowTemplate {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
-  name         String
-  description  String
-  category     String
-  graph        Json
-  ownerUserId  String?  @db.ObjectId
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String
+  description String
+  category    String
+  graph       Json
+  ownerUserId String?  @db.ObjectId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  owner User?  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  owner User? @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
 
   @@index([ownerUserId])
 }
@@ -324,17 +347,17 @@ model GoogleOAuthToken {
 }
 
 model ChatChannel {
-  id          String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId      String   @db.ObjectId
-  kind        String
-  displayName String
-  isEnabled   Boolean  @default(true)
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String   @db.ObjectId
+  kind         String
+  displayName  String
+  isEnabled    Boolean  @default(true)
   webhookToken String?
-  config      Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  config       Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   secrets ChatChannelSecret[]
 
   @@index([userId])
@@ -351,19 +374,19 @@ model ChatChannelSecret {
 
   channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
-  @@index([channelId])
   @@unique([channelId, key])
+  @@index([channelId])
 }
 
 model Notification {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   userId    String   @db.ObjectId
-  type      String   // "cron_run" | "agent" | "system"
+  type      String // "cron_run" | "agent" | "system"
   title     String
   body      String?
   read      Boolean  @default(false)
-  linkUrl   String?  // e.g. "/cron" or "/chat?id=xxx"
-  meta      Json?    // extra payload (cronJobId, agentId, etc.)
+  linkUrl   String? // e.g. "/cron" or "/chat?id=xxx"
+  meta      Json? // extra payload (cronJobId, agentId, etc.)
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -421,7 +444,7 @@ model Availability {
   name      String
   isDefault Boolean  @default(false)
   timezone  String   @default("Asia/Calcutta")
-  rules     Json     // [{ dayOfWeek: 0-6, startTime: "09:00", endTime: "17:00" }]
+  rules     Json // [{ dayOfWeek: 0-6, startTime: "09:00", endTime: "17:00" }]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

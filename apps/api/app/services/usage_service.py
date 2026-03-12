@@ -40,6 +40,8 @@ async def log_usage(
         input_tokens=int(input_tokens),
         output_tokens=int(output_tokens),
     )
+    service_cost_cents = cost_cents * settings.COST_PER_CALL_MARGIN
+
     log = await prisma.tokenusagelog.create(
         data={
             "userId": user_id,
@@ -51,6 +53,7 @@ async def log_usage(
             "outputTokens": int(output_tokens),
             "totalTokens": total_tokens,
             "costCents": float(cost_cents),
+            "serviceCostCents": float(service_cost_cents),
             "reason": reason,
             "createdAt": datetime.now(UTC),
         }

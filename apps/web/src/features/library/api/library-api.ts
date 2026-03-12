@@ -43,3 +43,22 @@ export async function publishWorkflowAsTemplate(
   );
 }
 
+// ── Library metrics ───────────────────────────────────────────────────
+
+export type LibraryAddMetricItem = {
+  templateId: string;
+  addCount: number;
+};
+
+export type LibraryAddMetricsResponse = {
+  items: LibraryAddMetricItem[];
+};
+
+export async function getAgentLibraryMetrics(): Promise<LibraryAddMetricsResponse> {
+  return apiFetch<LibraryAddMetricsResponse>("/agent-library/metrics/adds", { method: "GET" });
+}
+
+export async function getWorkflowLibraryMetrics(): Promise<LibraryAddMetricsResponse> {
+  return apiFetch<LibraryAddMetricsResponse>("/workflow-library/metrics/adds", { method: "GET" });
+}
+
