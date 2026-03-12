@@ -22,3 +22,11 @@ export async function me(): Promise<UserPublic> {
   return apiFetch<UserPublic>("/me", { method: "GET" });
 }
 
+export async function updateProfile(values: {
+  username?: string;
+  displayName?: string;
+  timezone?: string;
+}): Promise<UserPublic> {
+  return apiFetch<UserPublic>("/me", { method: "PATCH", body: values });
+}
+
