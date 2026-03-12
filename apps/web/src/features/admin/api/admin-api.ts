@@ -6,7 +6,7 @@ export type AdminUserPublic = {
   id: string;
   email: string;
   plan: string;
-  credits: number;
+  balance: number;  // USD balance
   creditsResetAt: string;
   createdAt: string;
 };
@@ -47,6 +47,7 @@ export type TokenUsageLogPublic = {
   outputTokens: number;
   totalTokens: number;
   costCents: number;
+  serviceCostCents: number;
   reason: string;
   createdAt: string;
 };
@@ -69,7 +70,7 @@ export async function adminListUsers(skip = 0, limit = 50): Promise<AdminUserPub
 
 export async function adminUpdateUser(
   userId: string,
-  data: { plan?: string; credits?: number },
+  data: { plan?: string; balance?: number },
 ): Promise<AdminUserPublic> {
   return apiFetch<AdminUserPublic>(`/admin/users/${encodeURIComponent(userId)}`, {
     method: "PATCH",

@@ -34,7 +34,7 @@ import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
 
 const PLANS = ["free", "plus", "pro"] as const;
-const PLAN_CREDITS: Record<string, number> = { free: 100, plus: 1000, pro: 5000 };
+const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
 
 // ─── Users panel ────────────────────────────────────────────────────────────
 
@@ -58,18 +58,18 @@ function UsersPanel(): React.JSX.Element {
   function startEdit(u: AdminUserPublic) {
     setEditingId(u.id);
     setEditPlan(u.plan);
-    setEditCredits(String(u.credits));
+    setEditCredits(String(u.balance));
   }
 
   async function saveEdit(userId: string) {
     setBusy(true);
     setError(null);
     try {
-      const data: { plan?: string; credits?: number } = {};
+      const data: { plan?: string; balance?: number } = {};
       const originalUser = users.find((u) => u.id === userId);
       if (editPlan && editPlan !== originalUser?.plan) data.plan = editPlan;
-      const parsedCredits = parseInt(editCredits, 10);
-      if (!isNaN(parsedCredits) && parsedCredits !== originalUser?.credits) data.credits = parsedCredits;
+      const parsedCredits = parseFloat(editCredits);
+      if (!isNaN(parsedCredits) && parsedCredits !== originalUser?.balance) data.balance = parsedCredits;
       if (Object.keys(data).length > 0) {
         const updated = await adminUpdateUser(userId, data);
         setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
@@ -89,14 +89,14 @@ function UsersPanel(): React.JSX.Element {
         <div className="grid grid-cols-[1fr_120px_120px_160px_140px] gap-4 border-b border-border bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           <div>Email</div>
           <div>Plan</div>
-          <div>Credits</div>
+          <div>USD Balance</div>
           <div>Joined</div>
           <div>Actions</div>
         </div>
         <ScrollArea className="max-h-[calc(100vh-220px)]">
           {users.map((u) => {
             const isEditing = editingId === u.id;
-            const maxCredits = PLAN_CREDITS[u.plan] ?? 100;
+            const maxCredits = PLAN_CREDITS[u.plan] ?? 10.0;
             return (
               <div
                 key={u.id}
@@ -127,7 +127,7 @@ function UsersPanel(): React.JSX.Element {
                   )}
                 </div>
 
-                {/* Credits */}
+                {/* USD Balance */}
                 <div>
                   {isEditing ? (
                     <Input
@@ -137,11 +137,12 @@ function UsersPanel(): React.JSX.Element {
                       onChange={(e) => setEditCredits(e.target.value)}
                       min={0}
                       max={maxCredits * 10}
+                      step={0.01}
                     />
                   ) : (
                     <span className="text-sm">
-                      {u.credits.toLocaleString()}
-                      <span className="text-muted-foreground text-xs"> / {maxCredits.toLocaleString()}</span>
+                      ${u.balance.toFixed(2)}
+                      <span className="text-muted-foreground text-xs"> / ${maxCredits.toFixed(2)}</span>
                     </span>
                   )}
                 </div>

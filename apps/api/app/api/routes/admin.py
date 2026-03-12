@@ -25,7 +25,8 @@ from app.services.agent_library.service import (
     list_all_templates,
     update_template,
 )
-from app.services.credit_service import admin_set_credits, admin_set_plan
+from app.services.credit_service import admin_set_plan
+from app.services.balance_service import admin_set_balance
 
 router = APIRouter()
 
@@ -117,11 +118,12 @@ async def admin_delete_template(
 
 
 def _user_to_public(u: User) -> AdminUserPublic:
+    balance_value = getattr(u, "balance", None)
     return AdminUserPublic(
         id=u.id,
         email=u.email,
         plan=getattr(u, "plan", None) or "free",
-        credits=getattr(u, "credits", None) if getattr(u, "credits", None) is not None else 100,
+        balance=balance_value if balance_value is not None else 0.0,
         creditsResetAt=getattr(u, "creditsResetAt", None) or datetime.now(UTC),
         createdAt=u.createdAt,
     )
@@ -148,8 +150,8 @@ async def admin_update_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if payload.plan is not None:
         user = await admin_set_plan(user_id=user_id, plan=payload.plan)
-    if payload.credits is not None:
-        user = await admin_set_credits(user_id=user_id, credits=payload.credits)
+    if payload.balance is not None:
+        user = await admin_set_balance(user_id=user_id, amount=payload.balance)
     return _user_to_public(user)
 
 

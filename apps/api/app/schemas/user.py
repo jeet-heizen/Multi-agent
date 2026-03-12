@@ -7,7 +7,7 @@ class UserPublic(BaseModel):
     id: str
     email: EmailStr
     plan: str
-    credits: int
+    balance: float = 0.0  # USD balance (default 0 if not set)
     creditsResetAt: datetime
     username: str | None = None
     displayName: str | None = None
@@ -26,12 +26,11 @@ class AdminUserPublic(BaseModel):
     id: str
     email: EmailStr
     plan: str
-    credits: int
+    balance: float = 0.0  # USD balance (default 0 if not set)
     creditsResetAt: datetime
     createdAt: datetime
 
 
 class AdminUserUpdateRequest(BaseModel):
     plan: str | None = None
-    credits: int | None = None
-
+    balance: float | None = None  # USD amount

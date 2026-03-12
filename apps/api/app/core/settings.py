@@ -23,41 +23,39 @@ class Settings(BaseSettings):
     ADMIN_EMAILS: list[str] = ["jeetghoshmem@gmail.com"]
     PLAN_CREDITS: dict[str, int] = {"free": 100, "plus": 1000, "pro": 5000}
 
+    # Plan USD allowances per month (replaces credits)
+    PLAN_USD_ALLOWANCE: dict[str, float] = {"free": 10.0, "plus": 50.0, "pro": 100.0}
+
+    # Cost margin applied to LLM call costs (0.10 = 10% margin)
+    COST_PER_CALL_MARGIN: float = 0.00
+
     # Cost in USD per 1M tokens
     # Used for separate billing/usage analytics (not the credits system).
     MODEL_PRICING: dict[str, dict[str, tuple[float, float]]] = {
         "openai": {
             "gpt-5.4-272k": (2.50, 15.00),
             "gpt-5.4-272k-plus": (5.00, 22.50),
-
             "gpt-5.4-pro-272k": (30.00, 180.00),
             "gpt-5.4-pro-272k-plus": (60.00, 270.00),
-
             "gpt-5.2": (1.75, 14.00),
             "gpt-5.1": (1.25, 10.00),
             "gpt-5": (1.25, 10.00),
-
             "gpt-5-mini": (0.25, 2.00),
             "gpt-5-nano": (0.05, 0.40),
-
             "gpt-5.3-chat-latest": (1.75, 14.00),
             "gpt-5.2-chat-latest": (1.75, 14.00),
             "gpt-5.1-chat-latest": (1.25, 10.00),
             "gpt-5-chat-latest": (1.25, 10.00),
-
             "gpt-5.3-codex": (1.75, 14.00),
             "gpt-5.2-codex": (1.75, 14.00),
             "gpt-5.1-codex-max": (1.25, 10.00),
             "gpt-5.1-codex": (1.25, 10.00),
             "gpt-5-codex": (1.25, 10.00),
-
             "gpt-5.2-pro": (21.00, 168.00),
             "gpt-5-pro": (15.00, 120.00),
-
             "gpt-4.1": (2.00, 8.00),
             "gpt-4.1-mini": (0.40, 1.60),
             "gpt-4.1-nano": (0.10, 0.40),
-
             "gpt-4o": (2.50, 10.00),
             "gpt-4o-2024-05-13": (5.00, 15.00),
             "gpt-4o-mini": (0.15, 0.60),

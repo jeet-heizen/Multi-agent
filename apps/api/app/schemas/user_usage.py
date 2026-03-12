@@ -46,6 +46,7 @@ class TokenUsageLogPublicUser(BaseModel):
     outputTokens: int
     totalTokens: int
     costCents: float
+    serviceCostCents: float = 0.0  # Margin portion
     createdAt: datetime
     conversationId: str | None = None
     agentId: str | None = None

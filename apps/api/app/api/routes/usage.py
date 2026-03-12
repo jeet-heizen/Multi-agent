@@ -248,6 +248,7 @@ async def get_usage_details(
             outputTokens=int(getattr(l, "outputTokens", 0) or 0),
             totalTokens=int(getattr(l, "totalTokens", 0) or 0),
             costCents=float(getattr(l, "costCents", 0.0) or 0.0),
+            serviceCostCents=float(getattr(l, "serviceCostCents", 0.0) or 0.0),
             createdAt=l.createdAt,
             conversationId=getattr(l, "conversationId", None),
             agentId=getattr(l, "agentId", None),

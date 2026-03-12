@@ -14,11 +14,12 @@ router = APIRouter()
 
 @router.get("", response_model=UserPublic)
 async def get_me(current_user: User = Depends(get_current_user)) -> UserPublic:
+    balance_value = getattr(current_user, "balance", None)
     return UserPublic(
         id=current_user.id,
         email=current_user.email,
         plan=getattr(current_user, "plan", None) or "free",
-        credits=getattr(current_user, "credits", None) if getattr(current_user, "credits", None) is not None else 100,
+        balance=balance_value if balance_value is not None else 0.0,
         creditsResetAt=getattr(current_user, "creditsResetAt", None) or datetime.now(timezone.utc),
         username=getattr(current_user, "username", None),
         displayName=getattr(current_user, "displayName", None),
@@ -39,15 +40,18 @@ async def update_me(
             await calendar_service.update_user_profile(current_user.id, **kwargs)
         except ValueError as e:
             from fastapi import HTTPException
+
             raise HTTPException(status_code=400, detail=str(e))
         # Re-fetch user
         from app.services.user_service import get_user_by_id
+
         current_user = await get_user_by_id(user_id=current_user.id)
+    balance_value = getattr(current_user, "balance", None)
     return UserPublic(
         id=current_user.id,
         email=current_user.email,
         plan=getattr(current_user, "plan", None) or "free",
-        credits=getattr(current_user, "credits", None) if getattr(current_user, "credits", None) is not None else 100,
+        balance=balance_value if balance_value is not None else 0.0,
         creditsResetAt=getattr(current_user, "creditsResetAt", None) or datetime.now(timezone.utc),
         username=getattr(current_user, "username", None),
         displayName=getattr(current_user, "displayName", None),
@@ -74,4 +78,3 @@ async def upsert_secret_endpoint(
 @router.delete("/secrets/{key}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_secret_endpoint(key: str, current_user: User = Depends(get_current_user)) -> None:
     await delete_secret(user_id=current_user.id, key=key)
-
