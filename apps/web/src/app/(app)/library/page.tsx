@@ -22,6 +22,8 @@ import { useAuth } from "@/features/auth/hooks/auth-context";
 import {
   listAgentLibrary,
   listWorkflowLibrary,
+  getAgentLibraryMetrics,
+  getWorkflowLibraryMetrics,
 } from "@/features/library/api/library-api";
 import type {
   AgentTemplatePublic,
@@ -31,15 +33,6 @@ import type {
 // ── Hardcoded store metadata ─────────────────────────────────────────
 
 const PUBLISHER = "Pags";
-
-function getUserCount(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash << 5) - hash + id.charCodeAt(i);
-    hash |= 0;
-  }
-  return 100 + Math.abs(hash % 9900);
-}
 
 function getRating(id: string): number {
   let hash = 0;
@@ -75,10 +68,12 @@ const workflowCategoryColors: Record<string, string> = {
 function FeaturedBanner({
   item,
   type,
+  addCount,
   onClick,
 }: {
   item: AgentTemplatePublic | WorkflowTemplatePublic;
   type: "agent" | "workflow";
+  addCount: number;
   onClick: () => void;
 }) {
   return (
@@ -98,7 +93,7 @@ function FeaturedBanner({
         <span className="font-medium text-foreground">{PUBLISHER}</span>
         <span className="flex items-center gap-1">
           <Users className="size-3" />
-          {formatCount(getUserCount(item.id))} users
+          {formatCount(addCount)} adds
         </span>
         <span className="flex items-center gap-1">
           <Star className="size-3 text-yellow-500" />
@@ -113,12 +108,13 @@ function FeaturedBanner({
 
 function AgentCard({
   template,
+  addCount,
   onClick,
 }: {
   template: AgentTemplatePublic;
+  addCount: number;
   onClick: () => void;
 }) {
-  const users = getUserCount(template.id);
   const rating = getRating(template.id);
 
   return (
@@ -142,7 +138,7 @@ function AgentCard({
           </span>
           <span className="flex items-center gap-1">
             <Download className="size-3" />
-            {formatCount(users)}
+            {formatCount(addCount)} adds
           </span>
           <span className="flex items-center gap-0.5">
             <Wrench className="size-3" />
@@ -161,12 +157,13 @@ function AgentCard({
 
 function WorkflowCard({
   template,
+  addCount,
   onClick,
 }: {
   template: WorkflowTemplatePublic;
+  addCount: number;
   onClick: () => void;
 }) {
-  const users = getUserCount(template.id);
   const rating = getRating(template.id);
   const catColor =
     workflowCategoryColors[template.category] ?? "bg-muted text-muted-foreground";
@@ -199,7 +196,7 @@ function WorkflowCard({
           </span>
           <span className="flex items-center gap-1">
             <Download className="size-3" />
-            {formatCount(users)}
+            {formatCount(addCount)} adds
           </span>
           <span>{template.graph.nodes.length} nodes</span>
         </div>
@@ -217,6 +214,12 @@ export default function LibraryPage(): React.JSX.Element {
 
   const [agents, setAgents] = React.useState<AgentTemplatePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowTemplatePublic[]>([]);
+  const [agentAddCounts, setAgentAddCounts] = React.useState<Map<string, number>>(
+    new Map(),
+  );
+  const [workflowAddCounts, setWorkflowAddCounts] = React.useState<
+    Map<string, number>
+  >(new Map());
   const [error, setError] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState("");
 
@@ -225,10 +228,22 @@ export default function LibraryPage(): React.JSX.Element {
     Promise.all([
       listAgentLibrary(),
       listWorkflowLibrary().catch(() => [] as WorkflowTemplatePublic[]),
+      getAgentLibraryMetrics().catch(() => ({ items: [] })),
+      getWorkflowLibraryMetrics().catch(() => ({ items: [] })),
     ])
-      .then(([a, w]) => {
+      .then(([a, w, aMetrics, wMetrics]) => {
         setAgents(a);
         setWorkflows(w);
+        const agentMap = new Map<string, number>();
+        for (const item of aMetrics.items) {
+          agentMap.set(item.templateId, item.addCount);
+        }
+        setAgentAddCounts(agentMap);
+        const workflowMap = new Map<string, number>();
+        for (const item of wMetrics.items) {
+          workflowMap.set(item.templateId, item.addCount);
+        }
+        setWorkflowAddCounts(workflowMap);
       })
       .catch((e) =>
         setError(e instanceof Error ? e.message : "Failed to load"),
@@ -314,6 +329,7 @@ export default function LibraryPage(): React.JSX.Element {
                 <FeaturedBanner
                   item={filteredAgents[0]}
                   type="agent"
+                  addCount={agentAddCounts.get(filteredAgents[0].id) ?? 0}
                   onClick={() => openDetail("agent", filteredAgents[0].id)}
                 />
               )}
@@ -322,6 +338,7 @@ export default function LibraryPage(): React.JSX.Element {
                   <AgentCard
                     key={t.id}
                     template={t}
+                    addCount={agentAddCounts.get(t.id) ?? 0}
                     onClick={() => openDetail("agent", t.id)}
                   />
                 ))}
@@ -345,6 +362,7 @@ export default function LibraryPage(): React.JSX.Element {
                 <FeaturedBanner
                   item={filteredWorkflows[0]}
                   type="workflow"
+                  addCount={workflowAddCounts.get(filteredWorkflows[0].id) ?? 0}
                   onClick={() =>
                     openDetail("workflow", filteredWorkflows[0].id)
                   }
@@ -355,6 +373,7 @@ export default function LibraryPage(): React.JSX.Element {
                   <WorkflowCard
                     key={w.id}
                     template={w}
+                    addCount={workflowAddCounts.get(w.id) ?? 0}
                     onClick={() => openDetail("workflow", w.id)}
                   />
                 ))}

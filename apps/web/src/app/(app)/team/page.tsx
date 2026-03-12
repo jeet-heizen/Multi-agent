@@ -64,6 +64,8 @@ import {
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { listConversations, listMessages } from "@/features/chat/api/chat-api";
 import type { ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import { getUsageRankings } from "@/features/usage/api/usage-api";
+import type { UsageRankingsResponse } from "@/features/usage/api/usage-api";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -131,6 +133,11 @@ export default function TeamPage(): React.JSX.Element {
   const [searchQuery, setSearchQuery] = React.useState("");
   const [skillsSearchQuery, setSkillsSearchQuery] = React.useState("");
 
+  // Tool usage rankings
+  const [toolRankings, setToolRankings] = React.useState<Map<string, number>>(
+    new Map(),
+  );
+
   // Usage tab state
   const [usageRuns, setUsageRuns] = React.useState<
     (ConversationPublic & { messageCount: number })[]
@@ -187,18 +194,26 @@ export default function TeamPage(): React.JSX.Element {
     async function load() {
       setIsLoading(true);
       try {
-        const [a, t, u, s, p] = await Promise.all([
+        const [a, t, u, s, p, r] = await Promise.all([
           listAgents(),
           listBuiltinTools(),
           listUserTools(),
           listSkills(),
           listProviders(),
+          getUsageRankings({ days: 30 }).catch(() => null),
         ]);
         setAgents(a);
         setBuiltinTools(t);
         setCustomTools(u);
         setSkills(s);
         setProviders(p);
+        if (r) {
+          const toolMap = new Map<string, number>();
+          for (const item of r.tools) {
+            toolMap.set(item.name, item.count);
+          }
+          setToolRankings(toolMap);
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load");
       } finally {
@@ -754,22 +769,32 @@ export default function TeamPage(): React.JSX.Element {
                         </span>
                       </h3>
                       <div className="space-y-2">
-                        {builtinTools.map((t) => (
-                          <div
-                            key={t.name}
-                            className="flex items-start gap-3 rounded-lg border border-border p-3"
-                          >
-                            <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
-                              <Wrench className="size-3.5 text-muted-foreground" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium">{t.name}</div>
-                              <div className="text-sm text-muted-foreground">
-                                {t.description}
+                        {builtinTools.map((t) => {
+                          const usageCount = toolRankings.get(t.name) ?? 0;
+                          return (
+                            <div
+                              key={t.name}
+                              className="flex items-start gap-3 rounded-lg border border-border p-3"
+                            >
+                              <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted">
+                                <Wrench className="size-3.5 text-muted-foreground" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-sm font-medium">{t.name}</div>
+                                  {usageCount > 0 && (
+                                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+                                      {usageCount.toLocaleString()} uses
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-sm text-muted-foreground">
+                                  {t.description}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -788,27 +813,37 @@ export default function TeamPage(): React.JSX.Element {
                       </Button>
                     </div>
                     <div className="space-y-2">
-                      {customTools.map((t) => (
-                        <div
-                          key={t.id}
-                          className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
-                        >
-                          <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
-                            <Wrench className="size-3.5 text-primary" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              {t.name}
-                              <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
-                                {t.implementationType}
-                              </span>
+                      {customTools.map((t) => {
+                        const usageCount = toolRankings.get(t.name) ?? 0;
+                        return (
+                          <div
+                            key={t.id}
+                            className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
+                          >
+                            <div className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-primary/15">
+                              <Wrench className="size-3.5 text-primary" />
                             </div>
-                            <div className="text-sm text-muted-foreground">
-                              {t.description}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-sm font-medium">
+                                  {t.name}
+                                  <span className="rounded-full bg-primary/20 px-2 py-0.5 text-xs text-primary">
+                                    {t.implementationType}
+                                  </span>
+                                </div>
+                                {usageCount > 0 && (
+                                  <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+                                    {usageCount.toLocaleString()} uses
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-sm text-muted-foreground">
+                                {t.description}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       {customTools.length === 0 && (
                         <p className="py-8 text-center text-sm text-muted-foreground">
                           No custom tools yet.{" "}

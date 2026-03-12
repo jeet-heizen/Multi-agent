@@ -25,6 +25,8 @@ from app.schemas.user_usage import (
     UserUsageDetails,
     UserUsageSummary,
 )
+from app.schemas.usage_rankings import UsageRankingsResponse
+from app.services.usage_rankings_service import get_user_rankings
 
 router = APIRouter()
 
@@ -548,3 +550,12 @@ async def get_usage_capabilities(
         workflows=WorkflowsCapabilityUsage(totalWorkflowRuns=len(wf_runs), workflows=wf_rows),
         skills=SkillsCapabilityUsage(rows=[]),
     )
+
+
+@router.get("/rankings", response_model=UsageRankingsResponse)
+async def get_usage_rankings(
+    days: int = 30,
+    current_user: User = Depends(get_current_user),
+) -> UsageRankingsResponse:
+    days = max(1, min(365, int(days)))
+    return await get_user_rankings(user_id=current_user.id, days=days)

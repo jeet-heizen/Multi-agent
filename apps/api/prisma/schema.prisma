@@ -81,6 +81,27 @@ model TokenUsageLog {
   @@index([conversationId])
 }
 
+model UsageEvent {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String?  @db.ObjectId
+  conversationId String?
+  agentId        String?
+
+  kind           String   // tool_invocation | skill_invocation | workflow_run | cron_job_run | delegation | library_add
+  name           String?  // toolName / skillName / delegatedAgentName / templateName
+  targetType     String?  // tool | skill | workflow | cronJob | agent | workflowTemplate | agentTemplate
+  targetId       String?
+  status         String   @default("ok") // ok | error
+
+  meta           Json?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([kind, createdAt])
+  @@index([userId, kind, createdAt])
+  @@index([targetType, targetId, createdAt])
+}
+
 model DataStore {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   userId    String   @db.ObjectId

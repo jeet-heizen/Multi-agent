@@ -169,3 +169,32 @@ export async function getUsageCapabilities(params: { days?: number }): Promise<C
   const qs = q.toString();
   return apiFetch<CapabilityUsageResponse>(`/me/usage/capabilities${qs ? `?${qs}` : ""}`, { method: "GET" });
 }
+
+// --- Invocation rankings (UsageEvent-based) ---
+
+export type RankedItem = {
+  name: string;
+  count: number;
+};
+
+export type RankedIdItem = {
+  id: string;
+  name: string | null;
+  count: number;
+};
+
+export type UsageRankingsResponse = {
+  days: number;
+  tools: RankedItem[];
+  skills: RankedItem[];
+  workflows: RankedIdItem[];
+  cronJobs: RankedIdItem[];
+  subagents: RankedIdItem[];
+};
+
+export async function getUsageRankings(params: { days?: number }): Promise<UsageRankingsResponse> {
+  const q = new URLSearchParams();
+  if (params.days) q.set("days", String(params.days));
+  const qs = q.toString();
+  return apiFetch<UsageRankingsResponse>(`/me/usage/rankings${qs ? `?${qs}` : ""}`, { method: "GET" });
+}

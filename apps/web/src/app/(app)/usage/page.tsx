@@ -21,6 +21,7 @@ import {
   getUsageCapabilities,
   getUsageDetails,
   getUsageProviders,
+  getUsageRankings,
   getUsageSummary,
   getUsageTimeSeries,
 } from "@/features/usage/api/usage-api";
@@ -29,6 +30,7 @@ import type {
   ProviderModelUsage,
   TokenUsageLogPublicUser,
   UsageCategoryBreakdown,
+  UsageRankingsResponse,
   UsageTimeSeriesExtendedPoint,
   UserUsageSummary,
 } from "@/features/usage/api/usage-api";
@@ -523,6 +525,108 @@ function CapabilityUsage(props: {
   );
 }
 
+type RankedItem = { name: string; count: number };
+type RankedIdItem = { id: string; name: string | null; count: number };
+
+function RankingList(props: {
+  title: string;
+  subtitle: string;
+  items: (RankedItem | RankedIdItem)[];
+  emptyMessage: string;
+}): React.JSX.Element {
+  const { title, subtitle, items, emptyMessage } = props;
+  const total = items.reduce((acc, i) => acc + i.count, 0);
+  return (
+    <div className="rounded-xl border border-border overflow-hidden">
+      <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
+        <div>
+          <p className="text-sm font-semibold">{title}</p>
+          <p className="text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+        <Badge variant="outline" className="tabular-nums">
+          {total.toLocaleString()}
+        </Badge>
+      </div>
+      <ScrollArea className="max-h-[280px]">
+        {items.slice(0, 20).map((item, idx) => {
+          const name = "name" in item && item.name ? item.name : ("id" in item ? item.id : String(idx));
+          const key = "id" in item ? item.id : name;
+          const pct = total > 0 ? (item.count / total) * 100 : 0;
+          return (
+            <div
+              key={key}
+              className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 last:border-0"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="w-5 text-xs text-muted-foreground tabular-nums">
+                  {idx + 1}.
+                </span>
+                <span className="truncate text-sm font-medium">{name}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="h-1.5 w-20 rounded bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded bg-primary"
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+                <span className="w-14 text-right text-sm tabular-nums">
+                  {item.count.toLocaleString()}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+        {items.length === 0 && (
+          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+            {emptyMessage}
+          </div>
+        )}
+      </ScrollArea>
+    </div>
+  );
+}
+
+function RankingsDisplay(props: {
+  data: UsageRankingsResponse | null;
+}): React.JSX.Element {
+  const data = props.data;
+  return (
+    <div className="grid gap-4 lg:grid-cols-3 xl:grid-cols-5">
+      <RankingList
+        title="Tools"
+        subtitle="Most invoked tools"
+        items={data?.tools ?? []}
+        emptyMessage="No tool usage recorded."
+      />
+      <RankingList
+        title="Skills"
+        subtitle="Most invoked skills"
+        items={data?.skills ?? []}
+        emptyMessage="No skill usage recorded."
+      />
+      <RankingList
+        title="Workflows"
+        subtitle="Most run workflows"
+        items={data?.workflows ?? []}
+        emptyMessage="No workflow runs recorded."
+      />
+      <RankingList
+        title="Cron Jobs"
+        subtitle="Most triggered crons"
+        items={data?.cronJobs ?? []}
+        emptyMessage="No cron runs recorded."
+      />
+      <RankingList
+        title="Subagents"
+        subtitle="Most delegated to"
+        items={data?.subagents ?? []}
+        emptyMessage="No delegations recorded."
+      />
+    </div>
+  );
+}
+
 function RecentLogs(props: {
   logs: TokenUsageLogPublicUser[];
 }): React.JSX.Element {
@@ -586,6 +690,9 @@ export default function UsagePage(): React.JSX.Element {
   const [providers, setProviders] = React.useState<ProviderModelUsage[]>([]);
   const [capabilities, setCapabilities] =
     React.useState<CapabilityUsageResponse | null>(null);
+  const [rankings, setRankings] = React.useState<UsageRankingsResponse | null>(
+    null,
+  );
   const [logs, setLogs] = React.useState<TokenUsageLogPublicUser[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -601,18 +708,20 @@ export default function UsagePage(): React.JSX.Element {
     setError(null);
     try {
       const cat = category === "all" ? undefined : category;
-      const [s, ts, p, c, d] = await Promise.all([
+      const [s, ts, p, c, d, r] = await Promise.all([
         getUsageSummary({ days, category: cat }),
         getUsageTimeSeries({ days, category: cat }),
         getUsageProviders({ days, category: cat }),
         getUsageCapabilities({ days }),
         getUsageDetails({ days, category: cat, limit: 200, offset: 0 }),
+        getUsageRankings({ days }),
       ]);
       setSummary(s);
       setTimeSeries(ts.points);
       setProviders(p.rows);
       setCapabilities(c);
       setLogs(d.logs);
+      setRankings(r);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load usage");
     } finally {
@@ -846,6 +955,22 @@ export default function UsagePage(): React.JSX.Element {
             </div>
           </div>
           <CapabilityUsage data={capabilities} />
+        </div>
+
+        <Separator className="my-6" />
+
+        {/* Most Used Rankings */}
+        <div className="grid gap-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold">Most Used</h2>
+              <p className="text-xs text-muted-foreground">
+                Invocation rankings for tools, skills, workflows, cron jobs, and
+                subagent delegations.
+              </p>
+            </div>
+          </div>
+          <RankingsDisplay data={rankings} />
         </div>
 
         <Separator className="my-6" />

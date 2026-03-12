@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterable
 
 from pydantic import BaseModel
 
+from app.services.usage_event_service import log_usage_event_best_effort
 from app.tools.types import Tool, ToolContext
 
 
@@ -45,17 +47,58 @@ class ToolRegistry:
             )
         return items
 
-    async def invoke(self, *, name: str, ctx: ToolContext, arguments_json: str) -> dict[str, object]:
-        tool = self.get(name)
+    async def invoke(
+        self, *, name: str, ctx: ToolContext, arguments_json: str
+    ) -> dict[str, object]:
+        start = time.monotonic()
+        status = "ok"
         try:
-            raw = json.loads(arguments_json) if arguments_json else {}
-        except json.JSONDecodeError as exc:
-            raise ToolValidationError("Invalid tool arguments JSON") from exc
+            tool = self.get(name)
+            try:
+                raw = json.loads(arguments_json) if arguments_json else {}
+            except json.JSONDecodeError as exc:
+                raise ToolValidationError("Invalid tool arguments JSON") from exc
 
-        try:
-            payload = tool.input_model.model_validate(raw)
-        except Exception as exc:
-            raise ToolValidationError("Tool arguments failed validation") from exc
+            try:
+                payload = tool.input_model.model_validate(raw)
+            except Exception as exc:
+                raise ToolValidationError("Tool arguments failed validation") from exc
 
-        return await tool.run(ctx, payload)
+            return await tool.run(ctx, payload)
+        except Exception:
+            status = "error"
+            raise
+        finally:
+            duration_ms = int((time.monotonic() - start) * 1000)
+            meta = {"durationMs": duration_ms}
 
+            try:
+                await log_usage_event_best_effort(
+                    user_id=ctx.user_id,
+                    conversation_id=ctx.conversation_id,
+                    agent_id=ctx.agent_id,
+                    kind="tool_invocation",
+                    target_type="tool",
+                    name=name,
+                    target_id=None,
+                    status=status,
+                    meta=meta,
+                )
+            except Exception:
+                pass
+
+            if name.startswith("skill_"):
+                try:
+                    await log_usage_event_best_effort(
+                        user_id=ctx.user_id,
+                        conversation_id=ctx.conversation_id,
+                        agent_id=ctx.agent_id,
+                        kind="skill_invocation",
+                        target_type="skill",
+                        name=name.removeprefix("skill_"),
+                        target_id=None,
+                        status=status,
+                        meta=meta,
+                    )
+                except Exception:
+                    pass
