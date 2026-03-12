@@ -11,6 +11,13 @@ export type ConversationPublic = {
 
 export type MessageRole = "user" | "assistant" | "tool";
 
+export type AttachmentItem = {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+};
+
 export type Artifact = {
   type: string;
   tool: string;
@@ -23,6 +30,7 @@ export type MessagePublic = {
   role: MessageRole;
   content: string;
   metadata?: { activities?: ActivityItemRaw[]; artifacts?: Artifact[] } | null;
+  attachments?: AttachmentItem[];
   createdAt: string;
 };
 

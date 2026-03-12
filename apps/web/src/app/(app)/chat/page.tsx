@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, ChevronRight, ArrowLeft, ArrowUp, ArrowDown, Search, Loader2, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor } from "lucide-react";
+import { Plus, Send, ChevronDown, ChevronRight, ArrowLeft, ArrowUp, ArrowDown, Search, Loader2, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor, Paperclip, File as FileIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import ReactMarkdown from "react-markdown";
@@ -14,13 +14,15 @@ import type { AgentPublic } from "@/features/agents/types/agents-types";
 import {
   createConversation,
   deleteConversation,
+  getUploadUrl,
   listConversations,
   listMessages,
   renameConversation,
   runTurnStream,
+  uploadFile,
 } from "@/features/chat/api/chat-api";
 import type { MentionItem } from "@/features/chat/api/chat-api";
-import type { ActivityItemRaw, Artifact, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
+import type { ActivityItemRaw, AttachmentItem, Artifact, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 import { ArtifactCard } from "./artifact-card";
 import { listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
@@ -476,7 +478,28 @@ const MessageBubble = React.memo(function MessageBubble({
             </div>
           )
         ) : (
-          <div>{renderContentWithMentionPills(message.content, "user")}</div>
+          <>
+            {message.attachments && message.attachments.length > 0 && (
+              <div className="flex gap-2 flex-wrap mb-2">
+                {message.attachments.map((att) =>
+                  att.mimeType.startsWith("image/") ? (
+                    <img
+                      key={att.id}
+                      src={getUploadUrl(att.id)}
+                      alt={att.filename}
+                      className="max-w-[200px] max-h-[160px] rounded-lg object-cover border border-primary-foreground/20"
+                    />
+                  ) : (
+                    <div key={att.id} className="flex items-center gap-1.5 rounded-lg border border-primary-foreground/20 bg-primary-foreground/10 px-2 py-1 text-xs">
+                      <FileIcon className="size-3 shrink-0" />
+                      <span className="max-w-[120px] truncate">{att.filename}</span>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+            <div>{renderContentWithMentionPills(message.content, "user")}</div>
+          </>
         )}
         <div className={[
           "mt-1 text-[10px]",
@@ -542,6 +565,10 @@ function ChatInner(): React.JSX.Element {
   const [mentionIndex, setMentionIndex] = React.useState(0);
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
+
+  const [pendingAttachments, setPendingAttachments] = React.useState<AttachmentItem[]>([]);
+  const [uploading, setUploading] = React.useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const [browserViewerUrl, setBrowserViewerUrl] = React.useState<string | null>(null);
   const [expandedGroup, setExpandedGroup] = React.useState<string | null>(null);
@@ -767,6 +794,60 @@ function ChatInner(): React.JSX.Element {
     setMentions((prev) => prev.filter((m) => m.id !== id));
   }
 
+  async function handleFiles(files: FileList | File[]) {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    const remaining = 5 - pendingAttachments.length;
+    const toUpload = fileArr.slice(0, remaining);
+    if (toUpload.length === 0) return;
+
+    setUploading(true);
+    try {
+      const results = await Promise.all(toUpload.map((f) => uploadFile(f)));
+      setPendingAttachments((prev) => [...prev, ...results]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to upload file");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function handlePaste(e: React.ClipboardEvent) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void handleFiles(imageFiles);
+    }
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer?.files?.length) {
+      void handleFiles(e.dataTransfer.files);
+    }
+  }
+
+  function handleDragOver(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function removeAttachment(id: string) {
+    setPendingAttachments((prev) => prev.filter((a) => a.id !== id));
+  }
+
+  const isImageMime = (mime: string) => mime.startsWith("image/");
+
   const visibleConversations = React.useMemo(() => {
     if (selectedChannel === "all") return conversations;
     return conversations.filter((c) => (c.channel ?? "web") === selectedChannel);
@@ -842,10 +923,12 @@ function ChatInner(): React.JSX.Element {
     if (!selectedConversationId) return;
     const content = (overrideText ?? draft).trim();
     const sentMentions = overrideText ? [] : mentions;
-    if (!content && sentMentions.length === 0) return;
+    const sentAttachments = overrideText ? [] : pendingAttachments;
+    if (!content && sentMentions.length === 0 && sentAttachments.length === 0) return;
 
     setDraft("");
     setMentions([]);
+    setPendingAttachments([]);
     setMentionQuery(null);
     setError(null);
 
@@ -858,6 +941,7 @@ function ChatInner(): React.JSX.Element {
       id: `temp-user-${Date.now()}`,
       role: "user",
       content: displayContent,
+      attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
       createdAt: new Date().toISOString(),
     };
 
@@ -879,7 +963,7 @@ function ChatInner(): React.JSX.Element {
     };
 
     try {
-      for await (const ev of runTurnStream({ conversationId: selectedConversationId, content: displayContent, mentions: sentMentions })) {
+      for await (const ev of runTurnStream({ conversationId: selectedConversationId, content: displayContent || " ", mentions: sentMentions, attachments: sentAttachments })) {
         if (ev.type === "token") {
           streamAccRef.current += ev.value;
           scheduleFlush();
@@ -1511,44 +1595,97 @@ function ChatInner(): React.JSX.Element {
                     })}
                   </div>
                 )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.html,.pdf"
+                  className="hidden"
+                  onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); }}
+                />
                 <div
-                  className="flex w-full items-center gap-1.5 rounded-xl border border-input bg-card ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 min-h-[48px] max-h-40 overflow-y-auto px-3"
+                  className="flex w-full flex-col rounded-xl border border-input bg-card ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 min-h-[48px] overflow-hidden"
                   onClick={() => chatInputRef.current?.focus()}
+                  onDrop={handleDrop}
+                  onDragOver={handleDragOver}
                 >
-                  {/* Mention pills inline with text */}
-                  {mentions.map((m) => (
-                    <span
-                      key={m.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-xs text-primary select-none whitespace-nowrap shrink-0"
-                    >
-                      {m.type === "page" ? <FileText className="size-3" /> : <GitBranch className="size-3" />}
-                      {m.name}
-                      <button
-                        onClick={(e) => { e.stopPropagation(); removeMention(m.id); }}
-                        className="hover:text-destructive"
+                  {/* Attachment preview strip */}
+                  {pendingAttachments.length > 0 && (
+                    <div className="flex gap-2 px-3 pt-2 pb-1 flex-wrap">
+                      {pendingAttachments.map((att) => (
+                        <div key={att.id} className="relative group">
+                          {isImageMime(att.mimeType) ? (
+                            <img
+                              src={getUploadUrl(att.id)}
+                              alt={att.filename}
+                              className="size-14 rounded-lg object-cover border border-border"
+                            />
+                          ) : (
+                            <div className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1.5 text-xs text-muted-foreground">
+                              <FileIcon className="size-3.5 shrink-0" />
+                              <span className="max-w-[100px] truncate">{att.filename}</span>
+                            </div>
+                          )}
+                          <button
+                            onClick={(e) => { e.stopPropagation(); removeAttachment(att.id); }}
+                            className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                      {uploading && (
+                        <div className="flex size-14 items-center justify-center rounded-lg border border-dashed border-border">
+                          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5 px-3 max-h-40 overflow-y-auto">
+                    {/* Mention pills inline with text */}
+                    {mentions.map((m) => (
+                      <span
+                        key={m.id}
+                        className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-xs text-primary select-none whitespace-nowrap shrink-0"
                       >
-                        <X className="size-3" />
-                      </button>
-                    </span>
-                  ))}
-                  <textarea
-                    ref={chatInputRef}
-                    value={draft}
-                    onChange={handleChatInput}
-                    onKeyDown={handleKeyDown}
-                    placeholder={mentions.length > 0 ? "Type your message…" : `Send a message to ${selectedAgent?.name ?? "agent"}… (@ to mention)`}
-                    disabled={runningConversationId === selectedConversationId || !selectedConversationId}
-                    rows={1}
-                    className="flex-1 min-w-0 bg-transparent py-3 pr-16 text-sm placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 resize-none border-0"
-                    style={{ height: "48px", lineHeight: "1.5" }}
-                    onInput={(e) => {
-                      const t = e.currentTarget;
-                      t.style.height = "48px";
-                      t.style.height = Math.min(t.scrollHeight, 160) + "px";
-                    }}
-                  />
+                        {m.type === "page" ? <FileText className="size-3" /> : <GitBranch className="size-3" />}
+                        {m.name}
+                        <button
+                          onClick={(e) => { e.stopPropagation(); removeMention(m.id); }}
+                          className="hover:text-destructive"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                    <textarea
+                      ref={chatInputRef}
+                      value={draft}
+                      onChange={handleChatInput}
+                      onKeyDown={handleKeyDown}
+                      onPaste={handlePaste}
+                      placeholder={mentions.length > 0 || pendingAttachments.length > 0 ? "Type your message…" : `Send a message to ${selectedAgent?.name ?? "agent"}… (@ to mention)`}
+                      disabled={runningConversationId === selectedConversationId || !selectedConversationId}
+                      rows={1}
+                      className="flex-1 min-w-0 bg-transparent py-3 pr-16 text-sm placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 resize-none border-0"
+                      style={{ height: "48px", lineHeight: "1.5" }}
+                      onInput={(e) => {
+                        const t = e.currentTarget;
+                        t.style.height = "48px";
+                        t.style.height = Math.min(t.scrollHeight, 160) + "px";
+                      }}
+                    />
+                  </div>
                 </div>
                 <div className="absolute right-2 bottom-1.5 flex items-center gap-1">
+                  <button
+                    className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-50"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={runningConversationId === selectedConversationId || !selectedConversationId || uploading}
+                    title="Attach files or images"
+                  >
+                    <Paperclip className="size-4" />
+                  </button>
                   <button className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
                     <Mic className="size-4" />
                   </button>
@@ -1556,7 +1693,7 @@ function ChatInner(): React.JSX.Element {
                     size="icon"
                     className="size-8 rounded-lg"
                     onClick={() => void onSend()}
-                    disabled={runningConversationId === selectedConversationId || (!draft.trim() && mentions.length === 0)}
+                    disabled={runningConversationId === selectedConversationId || (!draft.trim() && mentions.length === 0 && pendingAttachments.length === 0)}
                   >
                     <Send className="size-4" />
                   </Button>

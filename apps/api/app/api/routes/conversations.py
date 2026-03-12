@@ -1,4 +1,6 @@
 import json
+import re
+from html.parser import HTMLParser
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -6,12 +8,12 @@ from prisma.models import User
 
 from app.api.deps import get_current_user
 from app.schemas.conversations import ConversationCreateRequest, ConversationPublic, ConversationUpdateRequest
-from app.schemas.messages import MentionItem, MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
+from app.schemas.messages import AttachmentItem, MentionItem, MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
 from app.db.client import prisma
 from app.llm.langgraph.supervisor import stream_events_from_app
 from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
 from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
-from app.services.message_service import MessageError, add_user_message, list_messages
+from app.services.message_service import MessageError, add_user_message, extract_attachments, list_messages
 from app.services.credit_service import check_and_reset_monthly, deduct_credit
 from app.core.settings import settings
 from app.services.reviewer_service import review_response
@@ -68,6 +70,40 @@ def _resolve_channel(conversation) -> str:
     return "web"
 
 
+class _HTMLTextExtractor(HTMLParser):
+    """Extracts visible text from HTML, skipping script/style blocks."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "head", "noscript", "svg"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pieces: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() in self._SKIP_TAGS:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            self._pieces.append(data)
+
+    def get_text(self) -> str:
+        raw = " ".join(self._pieces)
+        return re.sub(r"\s+", " ", raw).strip()
+
+
+def _extract_page_text(html: str, limit: int = 6000) -> str:
+    """Return the visible text content of an HTML page, up to *limit* chars."""
+    extractor = _HTMLTextExtractor()
+    extractor.feed(html)
+    return extractor.get_text()[:limit]
+
+
 async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
     """Fetch content for @mentioned entities and format as AI context."""
     import logging
@@ -82,10 +118,10 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> s
         if mention.type == "page":
             page = await prisma.page.find_unique(where={"id": mention.id})
             if page and page.userId == user_id:
-                html_preview = (page.htmlContent or "")[:3000]
+                text_content = _extract_page_text(page.htmlContent or "")
                 parts.append(
                     f"--- PAGE: \"{mention.name}\" (id: {mention.id}) ---\n"
-                    f"Current HTML content (truncated to 3000 chars):\n{html_preview}\n"
+                    f"Page text content:\n{text_content}\n"
                     f"To edit this page use the `page_edit` tool with page_id=\"{mention.id}\".\n"
                 )
         elif mention.type == "workflow":
@@ -210,6 +246,7 @@ async def get_conversation_messages(
             role=coerce_message_role(m.role),
             content=m.content,
             metadata=parse_metadata(m.metadata),
+            attachments=[AttachmentItem(**a) for a in extract_attachments(m)],
             createdAt=m.createdAt,
         )
         for m in messages
@@ -258,6 +295,7 @@ async def post_user_message(
             user_id=current_user.id,
             conversation_id=conversation_id,
             content=payload.content,
+            attachments=payload.attachments or None,
         )
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -266,6 +304,7 @@ async def post_user_message(
         role=coerce_message_role(message.role),
         content=message.content,
         metadata=parse_metadata(message.metadata),
+        attachments=[AttachmentItem(**a) for a in extract_attachments(message)],
         createdAt=message.createdAt,
     )
 
@@ -286,6 +325,7 @@ async def run_chat_turn(
             user_id=current_user.id,
             conversation_id=conversation_id,
             content=payload.content,
+            attachments=payload.attachments or None,
         )
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
