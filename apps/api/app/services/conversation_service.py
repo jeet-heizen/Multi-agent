@@ -38,6 +38,16 @@ async def delete_conversation(*, user_id: str, conversation_id: str) -> None:
     conversation = await get_conversation(user_id=user_id, conversation_id=conversation_id)
     if conversation is None:
         raise ConversationError("Conversation not found")
+
+    # Clean up uploaded attachment files before deleting messages
+    from app.services.message_service import extract_attachments
+    from app.api.routes.uploads import delete_upload_file
+
+    messages = await prisma.message.find_many(where={"conversationId": conversation_id})
+    for msg in messages:
+        for att in extract_attachments(msg):
+            delete_upload_file(user_id, att.get("id", ""))
+
     await prisma.message.delete_many(where={"conversationId": conversation_id})
     await prisma.conversation.delete(where={"id": conversation_id})
 

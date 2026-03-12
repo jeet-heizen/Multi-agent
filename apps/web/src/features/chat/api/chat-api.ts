@@ -2,7 +2,7 @@ import { ApiError } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
-import type { Artifact, BrowserPanelCloseEvent, BrowserPanelEvent, ConversationPublic, MessagePublic } from "../types/chat-types";
+import type { AttachmentItem, Artifact, BrowserPanelCloseEvent, BrowserPanelEvent, ConversationPublic, MessagePublic } from "../types/chat-types";
 
 export async function listConversations(): Promise<ConversationPublic[]> {
   return apiFetch<ConversationPublic[]>("/conversations", { method: "GET" });
@@ -28,7 +28,35 @@ export async function listMessages(conversationId: string): Promise<MessagePubli
 }
 
 export type MentionItem = { type: "page" | "workflow"; id: string; name: string };
-export type RunTurnParams = { conversationId: string; content: string; mentions?: MentionItem[] };
+export type RunTurnParams = { conversationId: string; content: string; mentions?: MentionItem[]; attachments?: AttachmentItem[] };
+
+export async function uploadFile(file: File): Promise<AttachmentItem> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  if (!token) throw new ApiError("Not authenticated", 401);
+
+  const form = new FormData();
+  form.append("file", file);
+
+  const res = await fetch(`${baseUrl}/uploads`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    body: form,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || res.statusText, res.status);
+  }
+
+  return res.json() as Promise<AttachmentItem>;
+}
+
+export function getUploadUrl(uploadId: string): string {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  return `${baseUrl}/uploads/${uploadId}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+}
 export type StreamEvent =
   | { type: "token"; value: string }
   | { type: "replace"; value: string }
@@ -53,7 +81,7 @@ export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<Stre
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ content: params.content, mentions: params.mentions ?? [] }),
+    body: JSON.stringify({ content: params.content, mentions: params.mentions ?? [], attachments: params.attachments ?? [] }),
   });
 
   if (!res.ok || !res.body) {

@@ -14,7 +14,7 @@ class AgentTooling:
 
 
 # Tools that are always available to main agents regardless of stored config.
-_MAIN_AGENT_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"connectors_status"})
+_MAIN_AGENT_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"connectors_status", "workflow_list_runs"})
 
 
 async def get_agent_tooling(agent: Agent) -> AgentTooling:

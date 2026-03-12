@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 MessageRole = Literal["user", "assistant", "tool"]
 
@@ -39,9 +39,23 @@ class MentionItem(BaseModel):
     name: str
 
 
+class AttachmentItem(BaseModel):
+    id: str
+    filename: str
+    mimeType: str
+    size: int
+
+
 class MessageCreateRequest(BaseModel):
-    content: str = Field(min_length=1, max_length=20000)
+    content: str = Field(min_length=0, max_length=20000)
     mentions: list[MentionItem] = Field(default_factory=list)
+    attachments: list[AttachmentItem] = Field(default_factory=list, max_length=5)
+
+    @model_validator(mode="after")
+    def require_content_or_attachments(self) -> "MessageCreateRequest":
+        if not self.content.strip() and not self.attachments:
+            raise ValueError("Message must have text content or at least one attachment")
+        return self
 
 
 class MessagePublic(BaseModel):
@@ -49,5 +63,6 @@ class MessagePublic(BaseModel):
     role: MessageRole
     content: str
     metadata: dict[str, Any] | None = None
+    attachments: list[AttachmentItem] = Field(default_factory=list)
     createdAt: datetime
 

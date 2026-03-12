@@ -1,4 +1,6 @@
 import json
+import re
+from html.parser import HTMLParser
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -6,6 +8,13 @@ from fastapi.responses import StreamingResponse
 from prisma.models import User
 
 from app.api.deps import get_current_user
+from app.schemas.conversations import ConversationCreateRequest, ConversationPublic, ConversationUpdateRequest
+from app.schemas.messages import AttachmentItem, MentionItem, MessageCreateRequest, MessagePublic, coerce_message_role, parse_metadata
+from app.db.client import prisma
+from app.llm.langgraph.supervisor import stream_events_from_app
+from app.services.chat_run_service import ChatRunError, build_conversation_turn_app
+from app.services.conversation_service import ConversationError, create_conversation, delete_conversation, get_conversation, list_conversations, rename_conversation
+from app.services.message_service import MessageError, add_user_message, extract_attachments, list_messages
 from app.schemas.conversations import (
     ConversationCreateRequest,
     ConversationPublic,
@@ -90,31 +99,143 @@ def _resolve_channel(conversation) -> str:
     return "web"
 
 
-async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> str | None:
-    """Fetch content for @mentioned entities and format as AI context."""
+class _HTMLTextExtractor(HTMLParser):
+    """Extracts visible text from HTML, preserving link URLs as markdown."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "head", "noscript", "svg"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pieces: list[str] = []
+        self._skip_depth = 0
+        self._link_href: str | None = None
+        self._link_text_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower in self._SKIP_TAGS:
+            self._skip_depth += 1
+        elif lower == "a" and self._skip_depth == 0:
+            href = dict(attrs).get("href")
+            if href and href.startswith(("http://", "https://")):
+                self._link_href = href
+                self._link_text_parts = []
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif lower == "a" and self._link_href is not None:
+            text = "".join(self._link_text_parts).strip()
+            if text:
+                self._pieces.append(f"[{text}]({self._link_href})")
+            else:
+                self._pieces.append(self._link_href)
+            self._link_href = None
+            self._link_text_parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            if self._link_href is not None:
+                self._link_text_parts.append(data)
+            else:
+                self._pieces.append(data)
+
+    def get_text(self) -> str:
+        raw = " ".join(self._pieces)
+        return re.sub(r"\s+", " ", raw).strip()
+
+
+def _extract_page_text(html: str, limit: int = 6000) -> str:
+    """Return the visible text content of an HTML page, up to *limit* chars."""
+    extractor = _HTMLTextExtractor()
+    extractor.feed(html)
+    return extractor.get_text()[:limit]
+
+
+async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> tuple[str | None, list[dict]]:
+    """Fetch content for @mentioned entities and format as AI context.
+
+    Returns (context_string, referenced_pages) where referenced_pages is a list
+    of dicts with id/title/view_url for each @mentioned page.
+    """
+    import logging
+    _mc_log = logging.getLogger("app.mention_context")
     if not mentions:
-        return None
-    parts: list[str] = ["The user is referencing the following items via @mentions. Use these when fulfilling the request:\n"]
+        return None, []
+    parts: list[str] = [
+        "The user is referencing the following items via @mentions.\n"
+    ]
+    has_workflow_runs = False
+    referenced_pages: list[dict] = []
     for mention in mentions:
         if mention.type == "page":
             page = await prisma.page.find_unique(where={"id": mention.id})
             if page and page.userId == user_id:
-                html_preview = (page.htmlContent or "")[:3000]
+                text_content = _extract_page_text(page.htmlContent or "")
+                view_url = f"/pages/{mention.id}"
                 parts.append(
-                    f'--- PAGE: "{mention.name}" (id: {mention.id}) ---\n'
-                    f"Current HTML content (truncated to 3000 chars):\n{html_preview}\n"
-                    f'To edit this page use the `page_edit` tool with page_id="{mention.id}".\n'
+                    f"--- PAGE: \"{mention.name}\" (id: {mention.id}) ---\n"
+                    f"View URL: {view_url}\n"
+                    f"Page text content:\n{text_content}\n"
+                    f"To edit this page use the `page_edit` tool with page_id=\"{mention.id}\".\n"
+                    f"IMPORTANT: When answering questions about this page, always include relevant source URLs found in the content above. "
+                    f"If the page contains links, share them with the user.\n"
                 )
+                referenced_pages.append({
+                    "id": mention.id,
+                    "title": mention.name or page.title or "Page",
+                    "view_url": view_url,
+                })
         elif mention.type == "workflow":
             wf = await prisma.workflow.find_unique(where={"id": mention.id})
             if wf and wf.userId == user_id:
-                parts.append(
-                    f'--- WORKFLOW: "{mention.name}" (id: {mention.id}) ---\n'
+                wf_parts = [
+                    f"--- WORKFLOW: \"{mention.name}\" (id: {mention.id}) ---\n"
                     f"Trigger: {wf.triggerType}, Enabled: {wf.enabled}\n"
-                    f'To run this workflow use the `workflow_run` tool with workflow_id="{mention.id}".\n'
-                    f'To update this workflow use the `workflow_update` tool with workflow_id="{mention.id}".\n'
+                    f"To run this workflow use the `workflow_run` tool with workflow_id=\"{mention.id}\".\n"
+                    f"To update this workflow use the `workflow_update` tool with workflow_id=\"{mention.id}\".\n"
+                    f"To list past runs use the `workflow_list_runs` tool with workflow_id=\"{mention.id}\".\n"
+                ]
+                recent_runs = await prisma.workflowrun.find_many(
+                    where={"workflowId": mention.id},
+                    order={"startedAt": "desc"},
+                    take=5,
                 )
-    return "\n".join(parts) if len(parts) > 1 else None
+                _mc_log.info("Workflow %s: found %d recent runs", mention.id, len(recent_runs))
+                if recent_runs:
+                    has_workflow_runs = True
+                    wf_parts.append(f"Recent runs ({len(recent_runs)} most recent):\n")
+                    for run in recent_runs:
+                        output = run.output
+                        if isinstance(output, str):
+                            try:
+                                output = json.loads(output)
+                            except (json.JSONDecodeError, TypeError):
+                                pass
+                        output_preview = json.dumps(output, default=str)[:4000] if output else "No output"
+                        wf_parts.append(
+                            f"  - Run {run.id}: status={run.status}, "
+                            f"started={run.startedAt.isoformat() if run.startedAt else 'N/A'}, "
+                            f"finished={run.finishedAt.isoformat() if run.finishedAt else 'N/A'}\n"
+                            f"    Output: {output_preview}\n"
+                        )
+                else:
+                    wf_parts.append("No runs recorded yet.\n")
+                parts.append("".join(wf_parts))
+    if has_workflow_runs:
+        parts.insert(0,
+            "=== WORKFLOW RUN DATA IS INCLUDED BELOW ===\n"
+            "You MUST answer the user's question directly using the workflow run outputs provided here.\n"
+            "DO NOT delegate to any sub-agent. DO NOT search Gmail or any other service.\n"
+            "The run outputs below are the authoritative data the user is asking about.\n"
+            "================================================\n\n"
+        )
+    result = "\n".join(parts) if len(parts) > 1 else None
+    _mc_log.info("Mention context length: %d chars", len(result) if result else 0)
+    if result:
+        _mc_log.info("Mention context preview: %.500s", result)
+    return result, referenced_pages
 
 
 @router.get("", response_model=list[ConversationPublic])
@@ -188,6 +309,7 @@ async def get_conversation_messages(
             role=coerce_message_role(m.role),
             content=m.content,
             metadata=parse_metadata(m.metadata),
+            attachments=[AttachmentItem(**a) for a in extract_attachments(m)],
             createdAt=m.createdAt,
         )
         for m in messages
@@ -236,6 +358,7 @@ async def post_user_message(
             user_id=current_user.id,
             conversation_id=conversation_id,
             content=payload.content,
+            attachments=payload.attachments or None,
         )
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -244,6 +367,7 @@ async def post_user_message(
         role=coerce_message_role(message.role),
         content=message.content,
         metadata=parse_metadata(message.metadata),
+        attachments=[AttachmentItem(**a) for a in extract_attachments(message)],
         createdAt=message.createdAt,
     )
 
@@ -264,11 +388,13 @@ async def run_chat_turn(
             user_id=current_user.id,
             conversation_id=conversation_id,
             content=payload.content,
+            attachments=payload.attachments or None,
         )
     except MessageError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
-    mention_context = await _build_mention_context(payload.mentions, user_id=current_user.id)
+    mention_context, referenced_pages = await _build_mention_context(payload.mentions, user_id=current_user.id)
+    mention_names = [m.name for m in payload.mentions] if payload.mentions else None
 
     chat_usage = RunUsageTracker()
 
@@ -277,6 +403,7 @@ async def run_chat_turn(
             user_id=current_user.id,
             conversation_id=conversation_id,
             extra_context=mention_context,
+            mention_names=mention_names,
             usage_tracker=chat_usage,
         )
     except ChatRunError as exc:
@@ -292,6 +419,17 @@ async def run_chat_turn(
         artifacts: list[dict[str, object]] = []
         tool_args_cache: dict[str, dict] = {}
         mcq_override: str | None = None  # Set if a delegate returns MCQ questions
+
+        for ref_page in referenced_pages:
+            artifact = {
+                "type": "page_referenced",
+                "tool": "page_mention",
+                "data": ref_page,
+                "args": {},
+            }
+            artifacts.append(artifact)
+            yield f"data: [ARTIFACT]{json.dumps(artifact)}\n\n"
+
         reviewer_usage = RunUsageTracker()
         title_usage = RunUsageTracker()
         async for ev in stream_events_from_app(app, input_state):

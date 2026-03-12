@@ -180,6 +180,15 @@ const CARD_CONFIGS: Record<string, CardConfig> = {
       return content.length > 80 ? content.slice(0, 80) + "..." : content || "Note created";
     },
   },
+  page_referenced: {
+    icon: FileText,
+    color: "text-purple-500",
+    borderColor: "border-l-purple-500",
+    getTitle: (d) => (d.title as string) || "Page",
+    getDetails: () => "Referenced page",
+    getLink: (d) =>
+      d.view_url ? { url: d.view_url as string, label: "View Page" } : null,
+  },
   message_sent: {
     icon: MessageCircle,
     color: "text-cyan-500",
