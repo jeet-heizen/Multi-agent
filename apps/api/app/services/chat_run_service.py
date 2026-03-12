@@ -85,6 +85,7 @@ async def build_conversation_turn_app(
     conversation_id: str,
     extra_context: str | None = None,
     usage_tracker: object | None = None,
+    mention_names: list[str] | None = None,
 ) -> tuple[object, dict[str, object]]:
     conversation = await prisma.conversation.find_unique(where={"id": conversation_id})
     if conversation is None or conversation.userId != user_id:
@@ -100,17 +101,46 @@ async def build_conversation_turn_app(
     )
 
     ctx = ToolContext(user_id=user_id, agent_id=agent.id, conversation_id=conversation.id)
-    messages = history_to_langgraph_messages(history)
+    messages = history_to_langgraph_messages(history, user_id=user_id)
 
-    # Inject mention context by prepending to the last user message
+    # Inject mention context by prepending to the last user message.
+    # Strip @mention names from the user text so the agent doesn't
+    # confuse them with keywords in the actual request.
     if extra_context and messages:
         from langchain_core.messages import HumanMessage
 
         last = messages[-1]
-        if hasattr(last, "content") and isinstance(last.content, str):
+
+        # Extract content from either a dict message or a LangChain message object.
+        if isinstance(last, dict):
+            last_content = last.get("content", "")
+        elif hasattr(last, "content"):
+            last_content = last.content
+        else:
+            last_content = None
+
+        if isinstance(last_content, str):
+            user_text = last_content
+            for name in (mention_names or []):
+                user_text = user_text.replace(f"<@{name}> ", "").replace(f"<@{name}>", "")
+                user_text = user_text.replace(f"@{name} ", "").replace(f"@{name}", "")
+            user_text = user_text.strip()
             messages = list(messages[:-1]) + [
-                HumanMessage(content=f"{extra_context}\n\n---\nUser request: {last.content}")
+                HumanMessage(content=f"{extra_context}\n\n---\nUser request: {user_text}")
             ]
+        elif isinstance(last_content, list):
+            new_blocks = []
+            for block in last_content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    user_text = block["text"]
+                    for name in (mention_names or []):
+                        user_text = user_text.replace(f"<@{name}> ", "").replace(f"<@{name}>", "")
+                        user_text = user_text.replace(f"@{name} ", "").replace(f"@{name}", "")
+                    user_text = user_text.strip()
+                    new_blocks.append({"type": "text", "text": f"{extra_context}\n\n---\nUser request: {user_text}"})
+                else:
+                    new_blocks.append(block)
+            messages = list(messages[:-1]) + [HumanMessage(content=new_blocks)]
 
     input_state: dict[str, object] = {"messages": messages}
 
@@ -144,7 +174,7 @@ async def build_conversation_turn_app(
             )
 
         supervisor_prompt = build_supervisor_prompt(
-            base_prompt=agent.systemPrompt or None,
+            base_prompt=None,
             registry=supervisor_registry,
             sub_agents=sub_agents,
         )

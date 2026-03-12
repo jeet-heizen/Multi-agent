@@ -27,6 +27,19 @@ async def get_current_user(
     return user
 
 
+async def get_current_user_optional(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> User | None:
+    """Like get_current_user but returns None instead of raising on missing/invalid auth."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        return None
+    try:
+        user_id = verify_access_token(credentials.credentials)
+    except AccessTokenError:
+        return None
+    return await get_user_by_id(user_id=user_id)
+
+
 async def get_admin_user(
     current_user: User = Depends(get_current_user),
 ) -> User:

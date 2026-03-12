@@ -23,6 +23,7 @@ from app.api.routes.todos import router as todos_router
 from app.api.routes.notes import router as notes_router
 from app.api.routes.calendar import router as calendar_router
 from app.api.routes.calendar_public import router as calendar_public_router
+from app.api.routes.uploads import router as uploads_router
 
 api_router = APIRouter()
 
@@ -51,3 +52,5 @@ api_router.include_router(todos_router, prefix="/todos", tags=["todos"])
 api_router.include_router(notes_router, prefix="/notes", tags=["notes"])
 api_router.include_router(calendar_router, prefix="/calendar", tags=["calendar"])
 api_router.include_router(calendar_public_router, prefix="/cal", tags=["calendar-public"])
+api_router.include_router(uploads_router, prefix="/uploads", tags=["uploads"])
+
