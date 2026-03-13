@@ -290,6 +290,7 @@ model Workflow {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   userId         String   @db.ObjectId
   name           String
+  description    String?  @default("")
   graph          Json
   triggerType    String   @default("manual")
   cronExpression String?

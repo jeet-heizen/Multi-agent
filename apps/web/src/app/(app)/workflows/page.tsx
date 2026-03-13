@@ -34,6 +34,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+} from "@/components/ui/sheet";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useAuth } from "@/features/auth/hooks/auth-context";
@@ -49,6 +53,7 @@ import {
   listTools,
   aiEditWorkflow,
   rerunWorkflowNode,
+  generateWorkflowDescription,
   type WorkflowNode,
   type WorkflowPublic,
   type WorkflowRunPublic,
@@ -79,6 +84,94 @@ function formatRunTimestamp(iso: string): string {
     " at " +
     d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })
   );
+}
+
+function formatLastRunShort(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const isYesterday = d.toDateString() === yesterday.toDateString();
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (sameDay) return `Today at ${time}`;
+  if (isYesterday) return `Yesterday at ${time}`;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ` at ${time}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Cron next-run calculator                                                   */
+/* -------------------------------------------------------------------------- */
+
+function cronFieldMatches(field: string, value: number, min: number, max: number): boolean {
+  if (field === "*") return true;
+  for (const part of field.split(",")) {
+    if (part.includes("/")) {
+      const [range, step] = part.split("/");
+      const stepN = parseInt(step, 10);
+      const start = range === "*" ? min : parseInt(range, 10);
+      if (value >= start && (value - start) % stepN === 0) return true;
+    } else if (part.includes("-")) {
+      const [lo, hi] = part.split("-").map(Number);
+      if (value >= lo && value <= hi) return true;
+    } else {
+      if (parseInt(part, 10) === value) return true;
+    }
+  }
+  return false;
+}
+
+function getNextCronRun(cronExpr: string | null): Date | null {
+  if (!cronExpr) return null;
+  const parts = cronExpr.trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+  const [minute, hour, dom, month, dow] = parts;
+
+  const candidate = new Date();
+  candidate.setSeconds(0, 0);
+  candidate.setMinutes(candidate.getMinutes() + 1);
+
+  for (let i = 0; i < 10080; i++) {
+    const m = candidate.getMonth() + 1;
+    const d = candidate.getDate();
+    const h = candidate.getHours();
+    const min = candidate.getMinutes();
+    const w = candidate.getDay();
+    if (
+      cronFieldMatches(month, m, 1, 12) &&
+      cronFieldMatches(dom, d, 1, 31) &&
+      cronFieldMatches(dow, w, 0, 6) &&
+      cronFieldMatches(hour, h, 0, 23) &&
+      cronFieldMatches(minute, min, 0, 59)
+    ) {
+      return new Date(candidate);
+    }
+    candidate.setMinutes(candidate.getMinutes() + 1);
+  }
+  return null;
+}
+
+function formatNextRun(cronExpr: string | null): string | null {
+  const next = getNextCronRun(cronExpr);
+  if (!next) return null;
+  const now = new Date();
+  const diffMs = next.getTime() - now.getTime();
+  const diffMin = Math.round(diffMs / 60000);
+  const time = next.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+  if (diffMin < 60) return `in ${diffMin} min`;
+
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const sameDay = next.toDateString() === now.toDateString();
+  const isTomorrow = next.toDateString() === tomorrow.toDateString();
+
+  if (sameDay) return `today at ${time}`;
+  if (isTomorrow) return `tomorrow at ${time}`;
+
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  if (diffMs < 7 * 24 * 60 * 60 * 1000) return `${days[next.getDay()]} at ${time}`;
+  return next.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ` at ${time}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1370,7 +1463,7 @@ const DEFAULT_EDGES: Edge[] = [];
 export default function WorkflowsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state, logout } = useAuth();
+  const { state } = useAuth();
 
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
   const [tools, setTools] = React.useState<ToolPublic[]>([]);
@@ -1431,6 +1524,11 @@ export default function WorkflowsPage() {
   const [aiEditing, setAiEditing] = React.useState(false);
   const [aiHistory, setAiHistory] = React.useState<{ role: "user" | "ai"; text: string }[]>([]);
   const aiHistoryEndRef = React.useRef<HTMLDivElement>(null);
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [showUnsavedModal, setShowUnsavedModal] = React.useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = React.useState(false);
+  const [workflowDescription, setWorkflowDescription] = React.useState<string | null>(null);
+  const [generatingDescription, setGeneratingDescription] = React.useState(false);
 
   // Persist AI history to localStorage whenever it changes, keyed by workflow ID
   React.useEffect(() => {
@@ -1461,6 +1559,42 @@ export default function WorkflowsPage() {
     () => nodes.filter((n) => n.type === "agent_call").length,
     [nodes],
   );
+
+  const isWorkflowActive = React.useMemo(() => {
+    if (!selectedWorkflowId) return true;
+    const wf = workflows.find((w) => w.id === selectedWorkflowId);
+    return wf?.enabled !== false;
+  }, [selectedWorkflowId, workflows]);
+
+  const drawerNextRun = React.useMemo(
+    () => (triggerType === "cron" && isWorkflowActive ? formatNextRun(cronExpression) : null),
+    [triggerType, cronExpression, isWorkflowActive],
+  );
+
+  const handleToggleActive = React.useCallback(async () => {
+    if (!selectedWorkflowId) return;
+    const newEnabled = !isWorkflowActive;
+    try {
+      const updated = await updateWorkflow(selectedWorkflowId, { enabled: newEnabled });
+      setWorkflows((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update workflow");
+    }
+  }, [selectedWorkflowId, isWorkflowActive]);
+
+  const handleGenerateDescription = React.useCallback(async () => {
+    if (!selectedWorkflowId || generatingDescription) return;
+    setGeneratingDescription(true);
+    try {
+      const updated = await generateWorkflowDescription(selectedWorkflowId);
+      setWorkflowDescription(updated.description ?? null);
+      setWorkflows((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to generate description");
+    } finally {
+      setGeneratingDescription(false);
+    }
+  }, [selectedWorkflowId, generatingDescription]);
 
   // Auto-select most recent run when switching to Runs view or when history changes
   React.useEffect(() => {
@@ -1533,13 +1667,16 @@ export default function WorkflowsPage() {
         setScheduleSelectedDays([1, 2, 3, 4, 5]);
         setNodes(DEFAULT_NODES);
         setEdges(DEFAULT_EDGES);
-        setSelectedNodeId(null);
-        setLastRun(null);
-        setRightTab("properties");
-        setAiHistory([]);
-        return;
-      }
-      setSelectedWorkflowId(wf.id);
+      setSelectedNodeId(null);
+      setLastRun(null);
+      setRightTab("properties");
+      setAiHistory([]);
+      setHasUnsavedChanges(false);
+      setWorkflowDescription(null);
+      return;
+    }
+    setSelectedWorkflowId(wf.id);
+    setWorkflowDescription(wf.description ?? null);
       setWorkflowName(wf.name);
       try {
         const saved = localStorage.getItem(`wf-ai-history-${wf.id}`);
@@ -1578,6 +1715,7 @@ export default function WorkflowsPage() {
       setSelectedNodeId(null);
       setLastRun(null);
       setRightTab("properties");
+      setHasUnsavedChanges(false);
     },
     [setNodes, setEdges],
   );
@@ -1730,6 +1868,7 @@ export default function WorkflowsPage() {
         setWorkflows((prev) => [created, ...prev]);
         setSelectedWorkflowId(created.id);
       }
+      setHasUnsavedChanges(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save workflow");
     } finally {
@@ -1836,6 +1975,8 @@ export default function WorkflowsPage() {
       await deleteWorkflow(selectedWorkflowId);
       setWorkflows((prev) => prev.filter((w) => w.id !== selectedWorkflowId));
       selectWorkflow(null);
+      setDrawerOpen(false);
+      setHasUnsavedChanges(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete workflow");
     }
@@ -1894,337 +2035,427 @@ export default function WorkflowsPage() {
     }
   }
 
+  const handleDrawerClose = React.useCallback(() => {
+    if (hasUnsavedChanges) {
+      setShowUnsavedModal(true);
+    } else {
+      setDrawerOpen(false);
+    }
+  }, [hasUnsavedChanges]);
+
   if (state.status !== "authenticated") return null;
 
   const nodeData = selectedNode?.data as Record<string, unknown> | undefined;
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      {/* Header */}
-      <header className="flex items-center justify-between border-b px-4 py-2">
-        <div className="flex items-center gap-3">
-          <Link href="/chat" className="text-lg font-bold">← Chat</Link>
-          <span className="text-muted-foreground">|</span>
-          <span className="text-lg font-semibold">Workflows</span>
+    <div className="flex h-full flex-col bg-background text-foreground overflow-hidden">
+      {/* Dashboard header */}
+      <div className="flex items-center justify-between border-b px-6 py-4 shrink-0">
+        <div>
+          <h1 className="text-lg font-semibold">Workflows</h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {workflows.length} workflow{workflows.length !== 1 ? "s" : ""}
+          </p>
         </div>
+        <Button
+          size="sm"
+          onClick={() => {
+            selectWorkflow(null);
+            setViewMode("editor");
+            setDrawerOpen(true);
+          }}
+        >
+          + New Workflow
+        </Button>
+      </div>
 
-        {/* Editor / Runs toggle */}
-        {selectedWorkflowId && (
-          <div className="flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+      {/* Workflow grid */}
+      <ScrollArea className="flex-1">
+        <div className="p-6">
+          {workflows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-24 text-center">
+              <svg className="size-14 text-muted-foreground/25 mb-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25"><rect x="2" y="3" width="20" height="14" rx="2"/><circle cx="8" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="16" cy="10" r="1.5" fill="currentColor" stroke="none"/><path d="M8 21h8M12 17v4"/></svg>
+              <p className="text-sm font-medium">No workflows yet</p>
+              <p className="text-xs text-muted-foreground mt-1 mb-5">Build your first automated workflow to get started</p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  selectWorkflow(null);
+                  setViewMode("editor");
+                  setDrawerOpen(true);
+                }}
+              >
+                + New Workflow
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {workflows.map((wf) => {
+                const latestRun = runHistory.length > 0 && selectedWorkflowId === wf.id ? runHistory[0] : null;
+                const agentCallCount = (wf.graph?.nodes ?? []).filter((n) => n.type === "agent_call").length;
+                const nodeCount = (wf.graph?.nodes?.length ?? 0) - 2;
+                const nextRun = wf.triggerType === "cron" ? formatNextRun(wf.cronExpression) : null;
+                const isActive = wf.enabled !== false;
+                return (
+                  <button
+                    key={wf.id}
+                    className="group text-left rounded-xl border bg-card p-5 hover:border-primary/40 hover:shadow-sm transition-all duration-150"
+                    onClick={() => {
+                      selectWorkflow(wf);
+                      setViewMode("editor");
+                      setDrawerOpen(true);
+                    }}
+                  >
+                    {/* Top row: name + status badges */}
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <h3 className="text-sm font-semibold truncate leading-tight">{wf.name}</h3>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isActive && (
+                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">
+                            Inactive
+                          </span>
+                        )}
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          wf.triggerType === "cron"
+                            ? "bg-amber-500/10 text-amber-500"
+                            : "bg-slate-500/10 text-slate-400"
+                        }`}>
+                          {wf.triggerType === "cron" ? "Scheduled" : "Manual"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Description */}
+                    {wf.description ? (
+                      <p className="text-xs text-muted-foreground mb-3 line-clamp-1 italic">{wf.description}</p>
+                    ) : (
+                      <p className="mb-3" />
+                    )}
+
+                    {/* Meta row: steps + updated */}
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                      {nodeCount > 0 && (
+                        <span className="flex items-center gap-1">
+                          <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                          {nodeCount} step{nodeCount !== 1 ? "s" : ""}
+                        </span>
+                      )}
+                      {agentCallCount > 0 && (
+                        <span className="flex items-center gap-1">
+                          <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a5 5 0 0 1 5 5c0 2.76-2.24 5-5 5S7 9.76 7 7a5 5 0 0 1 5-5z"/><path d="M2 21c0-5 4-8 10-8s10 3 10 8"/></svg>
+                          ~{agentCallCount} credit{agentCallCount !== 1 ? "s" : ""}/run
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Bottom row: last run or next run */}
+                    <div className="mt-3 space-y-1">
+                      {latestRun && (
+                        <div className={`flex items-center gap-1.5 text-[11px] ${
+                          latestRun.status === "completed" ? "text-green-500" : latestRun.status === "failed" ? "text-red-500" : "text-yellow-500"
+                        }`}>
+                          <span className={`inline-block h-1.5 w-1.5 rounded-full shrink-0 ${
+                            latestRun.status === "completed" ? "bg-green-500" : latestRun.status === "failed" ? "bg-red-500" : "bg-yellow-500"
+                          }`} />
+                          Last run {formatLastRunShort(latestRun.startedAt)}
+                        </div>
+                      )}
+                      {nextRun && isActive && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                          Next run {nextRun}
+                        </div>
+                      )}
+                      {nextRun && !isActive && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/50 line-through">
+                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                          Next run {nextRun}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </ScrollArea>
+
+      {/* Workflow drawer */}
+      <Sheet open={drawerOpen} onOpenChange={(open) => { if (!open) handleDrawerClose(); }}>
+        <SheetContent
+          side="right"
+          showCloseButton={false}
+          className="w-[90vw] sm:max-w-none max-w-none p-0 flex flex-col gap-0"
+        >
+          {/* Drawer header — row 1: identity + actions */}
+          <div className="flex items-center gap-3 border-b-0 px-4 pt-3 pb-0 shrink-0">
+            <Input
+              className="w-48 h-8 text-sm"
+              value={workflowName}
+              onChange={(e) => { setWorkflowName(e.target.value); setHasUnsavedChanges(true); }}
+              placeholder="Workflow name"
+            />
+            {/* Active / Inactive toggle switch */}
+            {selectedWorkflowId && (
+              <div className="flex items-center gap-2">
+                <button
+                  role="switch"
+                  aria-checked={isWorkflowActive}
+                  onClick={() => void handleToggleActive()}
+                  title={isWorkflowActive ? "Click to deactivate" : "Click to activate"}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    isWorkflowActive ? "bg-green-500" : "bg-muted-foreground/30"
+                  }`}
+                >
+                  <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    isWorkflowActive ? "translate-x-4" : "translate-x-0.5"
+                  }`} />
+                </button>
+                <span className="text-xs text-muted-foreground select-none">
+                  {isWorkflowActive ? "Active" : "Inactive"}
+                </span>
+                {/* Delete icon button */}
+                <button
+                  className="rounded-md p-1 text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
+                  onClick={() => void handleDelete()}
+                  title="Delete workflow"
+                >
+                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                </button>
+              </div>
+            )}
+            {/* Action buttons */}
+            <div className="ml-auto flex items-center gap-2">
+              {/* Next run badge */}
+              {drawerNextRun && (
+                <span className="flex items-center gap-1 text-xs text-muted-foreground rounded-md border bg-muted/40 px-2.5 py-1">
+                  <svg className="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                  Next run {drawerNextRun}
+                </span>
+              )}
+              {selectedWorkflowId && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const wf = workflows.find((w) => w.id === selectedWorkflowId);
+                    setPublishForm({ name: wf?.name ?? "", description: "", category: "Custom" });
+                    setPublishSuccess(false);
+                    setShowPublishDialog(true);
+                  }}
+                >
+                  Publish
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => {
+                  const vars = workflowVariables;
+                  if (vars && Object.keys(vars).length) {
+                    setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+                    setShowRunVariables(true);
+                  } else {
+                    void handleRun();
+                  }
+                }}
+                disabled={running || !selectedWorkflowId}
+              >
+                {running ? "Running..." : "Run"}
+              </Button>
+              <button
+                className="ml-1 rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                onClick={handleDrawerClose}
+                aria-label="Close"
+              >
+                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Drawer header — description row */}
+          <div className="flex items-center gap-2 px-4 py-1.5">
+            {workflowDescription ? (
+              <>
+                <p className="text-xs text-muted-foreground italic flex-1 truncate">{workflowDescription}</p>
+                <button
+                  className={`shrink-0 flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted ${generatingDescription ? "opacity-50 pointer-events-none" : ""}`}
+                  onClick={() => void handleGenerateDescription()}
+                  title="Regenerate description"
+                >
+                  <svg className={`size-3 ${generatingDescription ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M22 2l-3 3 3 3"/></svg>
+                  {generatingDescription ? "Generating..." : "Regenerate"}
+                </button>
+              </>
+            ) : (
+              <button
+                className={`flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors rounded-md px-2 py-1 hover:bg-muted ${generatingDescription ? "opacity-50 pointer-events-none" : ""}`}
+                onClick={() => void handleGenerateDescription()}
+              >
+                <svg className={`size-3.5 ${generatingDescription ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3c-1 0-2 .5-2 1.5S11 7 12 7s2-.5 2-1.5S13 3 12 3z"/><path d="M19 9c-1 0-1.5.5-1.5 1.5S18 12 19 12s1.5-.5 1.5-1.5S20 9 19 9z"/><path d="M5 9c-1 0-1.5.5-1.5 1.5S4 12 5 12s1.5-.5 1.5-1.5S6 9 5 9z"/><path d="M12 17c-1 0-2 .5-2 1.5S11 21 12 21s2-.5 2-1.5S13 17 12 17z"/><path d="M12 7v10M5 12h14"/></svg>
+                {generatingDescription ? "Generating description..." : "✦ Generate description with AI"}
+              </button>
+            )}
+          </div>
+
+          {/* Drawer header — row 2: prominent tab bar */}
+          <div className="flex items-end border-b shrink-0 px-4">
             <button
-              className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
                 viewMode === "editor"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
               }`}
               onClick={() => setViewMode("editor")}
             >
-              <span className="flex items-center gap-1.5">
-                <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                Editor
-              </span>
+              <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              Editor
             </button>
             <button
-              className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
                 viewMode === "runs"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
               }`}
               onClick={() => setViewMode("runs")}
             >
-              <span className="flex items-center gap-1.5">
-                <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
-                Runs
-                {runHistory.length > 0 && (
-                  <span className="ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted-foreground/15 px-1 text-[10px] font-semibold">
-                    {runHistory.length}
-                  </span>
-                )}
-              </span>
+              <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+              Runs
+              {runHistory.length > 0 && (
+                <span className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground">
+                  {runHistory.length}
+                </span>
+              )}
             </button>
           </div>
-        )}
 
-        <Button variant="outline" size="sm" onClick={() => void logout().then(() => router.replace("/login"))}>
-          Logout
-        </Button>
-      </header>
-
-      <div className="grid flex-1 overflow-hidden" style={{ gridTemplateColumns: viewMode === "editor" ? `240px 1fr ${rightPanelWidth}px` : `240px 1fr` }}>
-        {/* Left sidebar */}
-        <div className="border-r flex flex-col">
-          <div className="p-3 border-b">
-            <Button className="w-full" size="sm" onClick={() => selectWorkflow(null)}>
-              + New Workflow
-            </Button>
-          </div>
-          <ScrollArea className="flex-1">
-            <div className="p-2 space-y-1">
-              {workflows.map((wf) => (
-                <button
-                  key={wf.id}
-                  className={`w-full text-left rounded-md px-3 py-2 text-sm transition-colors ${
-                    selectedWorkflowId === wf.id ? "bg-accent text-accent-foreground" : "hover:bg-muted"
-                  }`}
-                  onClick={() => selectWorkflow(wf)}
-                >
-                  <div className="font-medium truncate">{wf.name}</div>
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>{new Date(wf.updatedAt).toLocaleDateString()}</span>
-                    <span className={wf.triggerType === "cron"
-                      ? "rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500"
-                      : "rounded bg-slate-500/10 px-1.5 py-0.5 text-[10px] font-medium text-slate-400"}>
-                      {wf.triggerType === "cron" ? "Cron" : "Manual"}
-                    </span>
+          {/* Drawer body */}
+          <div className="flex-1 overflow-hidden">
+            {viewMode === "editor" ? (
+              <div className="grid h-full" style={{ gridTemplateColumns: `1fr ${rightPanelWidth}px` }}>
+                {/* Canvas area */}
+                <div className="flex flex-col overflow-hidden">
+                  {/* Canvas sub-toolbar */}
+                  <div className="flex items-center gap-2 border-b px-4 py-2">
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="outline" onClick={() => { addNode("agent_call"); setHasUnsavedChanges(true); }}>+ Agent</Button>
+                      <Button size="sm" variant="outline" onClick={() => { addNode("api_call"); setHasUnsavedChanges(true); }}>+ API Call</Button>
+                      <Button size="sm" variant="outline" onClick={() => { addNode("tool_call"); setHasUnsavedChanges(true); }}>+ Tool</Button>
+                      <Button size="sm" variant="outline" onClick={() => { addNode("condition"); setHasUnsavedChanges(true); }}>+ Condition</Button>
+                    </div>
+                    <div
+                      className="flex cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs hover:bg-muted/70 transition-colors"
+                      title="Click the Start node to change the schedule"
+                      onClick={() => {
+                        const startNode = nodes.find((n) => n.type === "start");
+                        if (startNode) { setSelectedNodeId(startNode.id); setRightTab("properties"); }
+                      }}
+                    >
+                      <span className="text-muted-foreground">Trigger:</span>
+                      <span className="font-medium">
+                        {triggerType === "manual"
+                          ? "▶ Manual"
+                          : `🕐 ${scheduleLabel(schedulePreset, scheduleHour, scheduleInterval, scheduleSelectedDays, cronExpression)}`}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="ml-auto"
+                      onClick={() => void handleSave()}
+                      disabled={saving}
+                    >
+                      {saving ? "Saving..." : "Save"}
+                    </Button>
                   </div>
-                </button>
-              ))}
-              {workflows.length === 0 && (
-                <p className="text-xs text-muted-foreground px-3 py-4 text-center">No workflows yet</p>
-              )}
-            </div>
-          </ScrollArea>
-        </div>
 
-        {viewMode === "editor" ? (
-        <>
-        {/* Center canvas */}
-        <div className="flex flex-col overflow-hidden">
-          {/* Toolbar */}
-          <div className="flex items-center gap-2 border-b px-4 py-2 flex-wrap">
-            <Input
-              className="w-44"
-              value={workflowName}
-              onChange={(e) => setWorkflowName(e.target.value)}
-              placeholder="Workflow name"
-            />
-            <div className="flex gap-1">
-              <Button size="sm" variant="outline" onClick={() => addNode("agent_call")}>+ Agent</Button>
-              <Button size="sm" variant="outline" onClick={() => addNode("api_call")}>+ API Call</Button>
-              <Button size="sm" variant="outline" onClick={() => addNode("tool_call")}>+ Tool</Button>
-              <Button size="sm" variant="outline" onClick={() => addNode("condition")}>+ Condition</Button>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              <div
-                className="flex cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs hover:bg-muted/70 transition-colors"
-                title="Click the Start node to change the schedule"
-                onClick={() => {
-                  const startNode = nodes.find((n) => n.type === "start");
-                  if (startNode) setSelectedNodeId(startNode.id);
-                }}
-              >
-                <span className="text-muted-foreground">Trigger:</span>
-                <span className="font-medium">
-                  {triggerType === "manual"
-                    ? "▶ Manual"
-                    : `🕐 ${scheduleLabel(schedulePreset, scheduleHour, scheduleInterval, scheduleSelectedDays, cronExpression)}`}
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                {selectedWorkflowId && (
-                  <Button size="sm" variant="destructive" onClick={() => void handleDelete()}>Delete</Button>
-                )}
-                {selectedWorkflowId && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const wf = workflows.find((w) => w.id === selectedWorkflowId);
-                      setPublishForm({ name: wf?.name ?? "", description: "", category: "Custom" });
-                      setPublishSuccess(false);
-                      setShowPublishDialog(true);
-                    }}
-                  >
-                    Publish
-                  </Button>
-                )}
-                <Button size="sm" variant="outline" onClick={() => void handleSave()} disabled={saving}>
-                  {saving ? "Saving..." : "Save"}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    const vars = workflowVariables;
-                    if (vars && Object.keys(vars).length) {
-                      setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
-                      setShowRunVariables(true);
-                    } else {
-                      void handleRun();
-                    }
-                  }}
-                  disabled={running || !selectedWorkflowId}
-                >
-                  {running ? "Running..." : "Run"}
-                </Button>
-              </div>
-            </div>
-          </div>
+                  {error && (
+                    <div className="mx-4 mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>
+                  )}
 
-          {error && (
-            <div className="mx-4 mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>
-          )}
+                  {missingSecrets.length > 0 && (
+                    <div className="mx-4 mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400 flex items-start gap-2">
+                      <span className="shrink-0">⚠</span>
+                      <span>
+                        Missing secrets: <span className="font-mono">{missingSecrets.join(", ")}</span>.{" "}
+                        <Link href={`/settings?tab=secrets&prefill=${encodeURIComponent(missingSecrets[0] ?? "")}`} className="underline hover:text-amber-300">
+                          Add in Settings →
+                        </Link>
+                      </span>
+                      <button className="ml-auto shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setMissingSecrets([])}>✕</button>
+                    </div>
+                  )}
 
-          {missingSecrets.length > 0 && (
-            <div className="mx-4 mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400 flex items-start gap-2">
-              <span className="shrink-0">⚠</span>
-              <span>
-                Missing secrets: <span className="font-mono">{missingSecrets.join(", ")}</span>.{" "}
-                <Link href={`/settings?tab=secrets&prefill=${encodeURIComponent(missingSecrets[0] ?? "")}`} className="underline hover:text-amber-300">
-                  Add in Settings →
-                </Link>
-              </span>
-              <button className="ml-auto shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setMissingSecrets([])}>✕</button>
-            </div>
-          )}
+                  {/* Run variables panel */}
+                  {showRunVariables && (
+                    <div className="mx-4 mt-2 rounded-md border bg-muted/50 p-3 space-y-3 max-h-80 overflow-y-auto">
+                      <div className="text-sm font-semibold sticky top-0 bg-muted/80 backdrop-blur-sm pb-1">Workflow Variables</div>
+                      {Object.keys(runVariables).map((k) => (
+                        <div key={k} className="space-y-1">
+                          <Label className="text-xs capitalize">{k.replace(/_/g, " ")}</Label>
+                          <Input
+                            className="text-sm"
+                            value={runVariables[k]}
+                            onChange={(e) => setRunVariables((v) => ({ ...v, [k]: e.target.value }))}
+                            placeholder={`Enter ${k}...`}
+                          />
+                        </div>
+                      ))}
+                      <div className="flex gap-2 sticky bottom-0 pt-1">
+                        <Button size="sm" onClick={() => { setShowRunVariables(false); const isTrial = pendingRunIsTrial; setPendingRunIsTrial(false); void handleRun(runVariables, isTrial); }}>
+                          Run
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setShowRunVariables(false)}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
 
-          {/* Run variables dialog */}
-          {showRunVariables && (
-            <div className="mx-4 mt-2 rounded-md border bg-muted/50 p-3 space-y-3 max-h-80 overflow-y-auto">
-              <div className="text-sm font-semibold sticky top-0 bg-muted/80 backdrop-blur-sm pb-1">Workflow Variables</div>
-              {Object.keys(runVariables).map((k) => (
-                <div key={k} className="space-y-1">
-                  <Label className="text-xs capitalize">{k.replace(/_/g, " ")}</Label>
-                  <Input
-                    className="text-sm"
-                    value={runVariables[k]}
-                    onChange={(e) => setRunVariables((v) => ({ ...v, [k]: e.target.value }))}
-                    placeholder={`Enter ${k}...`}
-                  />
+                  {lastRun && !running && (
+                    <div
+                      className={`mx-4 mt-1 rounded-md px-3 py-1.5 text-xs flex items-center gap-2 cursor-pointer ${
+                        lastRun.status === "completed"
+                          ? "bg-green-500/10 text-green-400"
+                          : lastRun.status === "failed"
+                            ? "bg-red-500/10 text-red-400"
+                            : "bg-yellow-500/10 text-yellow-400"
+                      }`}
+                      onClick={() => { setViewMode("runs"); setSelectedRunId(lastRun.id); }}
+                    >
+                      <span className="font-semibold">Last run:</span>
+                      <span>{lastRun.status}</span>
+                      {lastRun.finishedAt && (
+                        <span className="text-muted-foreground">at {new Date(lastRun.finishedAt).toLocaleTimeString()}</span>
+                      )}
+                      <span className="ml-auto underline">View in Runs →</span>
+                    </div>
+                  )}
+
+                  {/* Canvas */}
+                  <div className="flex-1">
+                    <ReactFlow
+                      nodes={nodes}
+                      edges={edges}
+                      onNodesChange={onNodesChange}
+                      onEdgesChange={onEdgesChange}
+                      onConnect={onConnect}
+                      onNodeClick={(_, node) => {
+                        setSelectedNodeId(node.id);
+                        setRightTab("properties");
+                      }}
+                      onPaneClick={() => setSelectedNodeId(null)}
+                      nodeTypes={nodeTypes}
+                      fitView
+                      className="bg-background"
+                    >
+                      <Background />
+                      <Controls />
+                      <MiniMap nodeStrokeWidth={3} className="!bg-muted!" />
+                    </ReactFlow>
+                  </div>
                 </div>
-              ))}
-              <div className="flex gap-2 sticky bottom-0 pt-1">
-                <Button size="sm" onClick={() => { setShowRunVariables(false); const isTrial = pendingRunIsTrial; setPendingRunIsTrial(false); void handleRun(runVariables, isTrial); }}>
-                  Run
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setShowRunVariables(false)}>Cancel</Button>
-              </div>
-            </div>
-          )}
 
-          {lastRun && !running && (
-            <div
-              className={`mx-4 mt-1 rounded-md px-3 py-1.5 text-xs flex items-center gap-2 cursor-pointer ${
-                lastRun.status === "completed"
-                  ? "bg-green-500/10 text-green-400"
-                  : lastRun.status === "failed"
-                    ? "bg-red-500/10 text-red-400"
-                    : "bg-yellow-500/10 text-yellow-400"
-              }`}
-              onClick={() => { setViewMode("runs"); setSelectedRunId(lastRun.id); }}
-            >
-              <span className="font-semibold">Last run:</span>
-              <span>{lastRun.status}</span>
-              {lastRun.finishedAt && (
-                <span className="text-muted-foreground">at {new Date(lastRun.finishedAt).toLocaleTimeString()}</span>
-              )}
-              <span className="ml-auto underline">View in Runs →</span>
-            </div>
-          )}
-
-          {/* Canvas */}
-          <div className="flex-1">
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onNodeClick={(_, node) => {
-                setSelectedNodeId(node.id);
-                setRightTab("properties");
-              }}
-              onPaneClick={() => setSelectedNodeId(null)}
-              nodeTypes={nodeTypes}
-              fitView
-              className="bg-background"
-            >
-              <Background />
-              <Controls />
-              <MiniMap nodeStrokeWidth={3} className="!bg-muted!" />
-            </ReactFlow>
-          </div>
-        </div>
-
-        {/* Publish dialog */}
-        <Dialog open={showPublishDialog} onOpenChange={(v) => { if (!v) setShowPublishDialog(false); }}>
-          <DialogContent className="max-w-md w-full">
-            <DialogHeader>
-              <DialogTitle>{publishSuccess ? "Published!" : "Publish to Library"}</DialogTitle>
-            </DialogHeader>
-            {publishSuccess ? (
-              <div className="space-y-4 pt-1">
-                <p className="text-sm text-muted-foreground">
-                  Your workflow is now available in the Workflow Library. Other users can add it to their workspace — agents will be automatically mapped to their own agents.
-                </p>
-                <div className="flex justify-end">
-                  <Button size="sm" onClick={() => setShowPublishDialog(false)}>Close</Button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-1">
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Name</Label>
-                  <Input
-                    className="text-sm"
-                    value={publishForm.name}
-                    onChange={(e) => setPublishForm((f) => ({ ...f, name: e.target.value }))}
-                    placeholder="My Workflow"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Description <span className="text-muted-foreground">(optional)</span></Label>
-                  <Textarea
-                    className="text-sm resize-none"
-                    rows={3}
-                    value={publishForm.description}
-                    onChange={(e) => setPublishForm((f) => ({ ...f, description: e.target.value }))}
-                    placeholder="What does this workflow do?"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Category</Label>
-                  <select
-                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                    value={publishForm.category}
-                    onChange={(e) => setPublishForm((f) => ({ ...f, category: e.target.value }))}
-                  >
-                    {["Automation", "Research", "Content", "Development", "Data", "Communication", "Custom"].map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Variable values and agent IDs will be stripped. Each user who adds this workflow will have agents resolved to their own.
-                </p>
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setShowPublishDialog(false)}>Cancel</Button>
-                  <Button
-                    size="sm"
-                    disabled={publishing || !publishForm.name.trim()}
-                    onClick={async () => {
-                      if (!selectedWorkflowId) return;
-                      setPublishing(true);
-                      try {
-                        await publishWorkflowAsTemplate(selectedWorkflowId, publishForm);
-                        setPublishSuccess(true);
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : "Failed to publish");
-                        setShowPublishDialog(false);
-                      } finally {
-                        setPublishing(false);
-                      }
-                    }}
-                  >
-                    {publishing ? "Publishing..." : "Publish"}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
-
-        {/* Right panel */}
-        <div className="border-l flex flex-col overflow-hidden h-full relative">
+                {/* Right panel */}
+                <div className="border-l flex flex-col overflow-hidden h-full relative">
           {/* Drag handle */}
           <div
             className="absolute left-0 top-0 h-full w-1 cursor-col-resize hover:bg-primary/40 active:bg-primary/60 transition-colors z-10 group"
@@ -2797,15 +3028,15 @@ export default function WorkflowsPage() {
                 </>
               )}
 
+                </div>
+              </ScrollArea>
+              </div>
             </div>
-          </ScrollArea>
-        </div>
-        </>
-        ) : (
-        /* ═══════════════════════════════════════════════════════════════════ */
-        /*  RUNS VIEW                                                         */
-        /* ═══════════════════════════════════════════════════════════════════ */
-        <div className="flex overflow-hidden">
+            ) : (
+            /* ═══════════════════════════════════════════════════════════════ */
+            /*  RUNS VIEW                                                     */
+            /* ═══════════════════════════════════════════════════════════════ */
+            <div className="flex overflow-hidden h-full">
           {/* Run list sidebar */}
           <div className="w-[260px] shrink-0 border-r flex flex-col">
             <div className="p-3 border-b flex items-center justify-between">
@@ -3157,20 +3388,124 @@ export default function WorkflowsPage() {
               </div>
             )}
           </div>
-        </div>
-        )}
+            </div>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
 
-        {/* Runs view node detail modal */}
-        {runsModalNode && (
-          <NodeDetailModal
-            nodeId={runsModalNode.nodeId}
-            nodeLabel={runsModalNode.label}
-            output={runsModalNode.output}
-            open={true}
-            onClose={() => setRunsModalNode(null)}
-          />
-        )}
-      </div>
+      {/* Unsaved changes confirmation modal */}
+      <Dialog open={showUnsavedModal} onOpenChange={(open) => { if (!open) setShowUnsavedModal(false); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Unsaved changes</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            You have unsaved changes that will be lost if you close without saving.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" size="sm" onClick={() => setShowUnsavedModal(false)}>
+              Keep editing
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => { setShowUnsavedModal(false); setHasUnsavedChanges(false); setDrawerOpen(false); }}
+            >
+              Discard changes
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Publish dialog */}
+      <Dialog open={showPublishDialog} onOpenChange={(v) => { if (!v) setShowPublishDialog(false); }}>
+        <DialogContent className="max-w-md w-full">
+          <DialogHeader>
+            <DialogTitle>{publishSuccess ? "Published!" : "Publish to Library"}</DialogTitle>
+          </DialogHeader>
+          {publishSuccess ? (
+            <div className="space-y-4 pt-1">
+              <p className="text-sm text-muted-foreground">
+                Your workflow is now available in the Workflow Library. Other users can add it to their workspace — agents will be automatically mapped to their own agents.
+              </p>
+              <div className="flex justify-end">
+                <Button size="sm" onClick={() => setShowPublishDialog(false)}>Close</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4 pt-1">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Name</Label>
+                <Input
+                  className="text-sm"
+                  value={publishForm.name}
+                  onChange={(e) => setPublishForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="My Workflow"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Description <span className="text-muted-foreground">(optional)</span></Label>
+                <Textarea
+                  className="text-sm resize-none"
+                  rows={3}
+                  value={publishForm.description}
+                  onChange={(e) => setPublishForm((f) => ({ ...f, description: e.target.value }))}
+                  placeholder="What does this workflow do?"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Category</Label>
+                <select
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                  value={publishForm.category}
+                  onChange={(e) => setPublishForm((f) => ({ ...f, category: e.target.value }))}
+                >
+                  {["Automation", "Research", "Content", "Development", "Data", "Communication", "Custom"].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Variable values and agent IDs will be stripped. Each user who adds this workflow will have agents resolved to their own.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => setShowPublishDialog(false)}>Cancel</Button>
+                <Button
+                  size="sm"
+                  disabled={publishing || !publishForm.name.trim()}
+                  onClick={async () => {
+                    if (!selectedWorkflowId) return;
+                    setPublishing(true);
+                    try {
+                      await publishWorkflowAsTemplate(selectedWorkflowId, publishForm);
+                      setPublishSuccess(true);
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Failed to publish");
+                      setShowPublishDialog(false);
+                    } finally {
+                      setPublishing(false);
+                    }
+                  }}
+                >
+                  {publishing ? "Publishing..." : "Publish"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Runs view node detail modal */}
+      {runsModalNode && (
+        <NodeDetailModal
+          nodeId={runsModalNode.nodeId}
+          nodeLabel={runsModalNode.label}
+          output={runsModalNode.output}
+          open={true}
+          onClose={() => setRunsModalNode(null)}
+        />
+      )}
     </div>
   );
 }

@@ -309,6 +309,79 @@ def _fallback_questions() -> list[dict[str, Any]]:
     ]
 
 
+async def generate_workflow_description(*, user_id: str, workflow_id: str) -> object:
+    """Use an LLM to generate a concise one-line description for a workflow and persist it."""
+    from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    if wf is None or wf.userId != user_id:
+        raise WorkflowError("Workflow not found")
+
+    graph = _parse_graph(wf.graph)  # type: ignore[arg-type]
+
+    # Build a readable node summary
+    nodes = graph.get("nodes", [])
+    node_summaries = []
+    for n in nodes:
+        ntype = n.get("type", "")
+        label = n.get("data", {}).get("label", ntype)
+        if ntype not in ("start", "end"):
+            node_summaries.append(f"{ntype}: {label}")
+
+    nodes_text = ", ".join(node_summaries) if node_summaries else "no steps yet"
+    trigger = wf.triggerType or "manual"
+
+    system_prompt = (
+        "You are a workflow documentation assistant. "
+        "Given a workflow's name, trigger type, and steps, write a single concise sentence (max 120 chars) "
+        "describing what the workflow does. Be specific and action-oriented. "
+        "Return ONLY the description sentence — no quotes, no punctuation at the end, no extra text."
+    )
+    user_msg = (
+        f"Workflow name: {wf.name}\n"
+        f"Trigger: {trigger}\n"
+        f"Steps: {nodes_text}"
+    )
+
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+    response = await model.ainvoke(
+        [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+    )
+
+    try:
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="workflow",
+            )
+    except Exception:
+        logger.exception("Failed to log token usage for workflow description generation")
+
+    description = (response.content if hasattr(response, "content") else str(response)).strip()
+    # Trim to max 200 chars
+    description = description[:200]
+
+    updated = await prisma.workflow.update(
+        where={"id": workflow_id},
+        data={"description": description},
+    )
+    return updated
+
+
 async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) -> object:
     """Use an LLM to modify a workflow graph based on a natural language instruction."""
     from app.llm.langgraph.model import build_chat_model, resolve_provider_model
