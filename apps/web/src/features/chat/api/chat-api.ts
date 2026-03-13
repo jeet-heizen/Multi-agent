@@ -27,8 +27,23 @@ export async function listMessages(conversationId: string): Promise<MessagePubli
   return apiFetch<MessagePublic[]>(`/conversations/${conversationId}/messages`, { method: "GET" });
 }
 
-export type MentionItem = { type: "page" | "workflow"; id: string; name: string };
+export type MentionItem = { type: "page" | "workflow" | "agent"; id: string; name: string };
+export type MentionSuggestion = MentionItem & { pinned: boolean; recent: boolean };
 export type RunTurnParams = { conversationId: string; content: string; mentions?: MentionItem[]; attachments?: AttachmentItem[] };
+
+export async function getMentionSuggestions(): Promise<MentionSuggestion[]> {
+  return apiFetch<MentionSuggestion[]>("/mentions/suggestions", { method: "GET" });
+}
+
+export async function putMentionFavorites(type: "page" | "workflow" | "agent", ids: string[]): Promise<string[]> {
+  const segment = type === "page" ? "pages" : type === "workflow" ? "workflows" : "agents";
+  return apiFetch<string[]>(`/mentions/${segment}/favorites`, { method: "PUT", body: { ids } });
+}
+
+export async function getMentionFavorites(type: "page" | "workflow" | "agent"): Promise<string[]> {
+  const segment = type === "page" ? "pages" : type === "workflow" ? "workflows" : "agents";
+  return apiFetch<string[]>(`/mentions/${segment}/favorites`, { method: "GET" });
+}
 
 export async function uploadFile(file: File): Promise<AttachmentItem> {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";

@@ -37,3 +37,11 @@ export async function deleteAgent(agentId: string): Promise<void> {
 export async function listProviders(): Promise<ProviderModelsMap> {
   return apiFetch<ProviderModelsMap>("/agents/providers", { method: "GET" });
 }
+
+export async function getFavoriteAgentIds(): Promise<string[]> {
+  return apiFetch<string[]>("/agents/favorites", { method: "GET" });
+}
+
+export async function setFavoriteAgentIds(agentIds: string[]): Promise<string[]> {
+  return apiFetch<string[]>("/agents/favorites", { method: "PUT", body: { agentIds } });
+}

@@ -21,6 +21,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
+import { Heart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -1529,6 +1530,14 @@ export default function WorkflowsPage() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = React.useState(false);
   const [workflowDescription, setWorkflowDescription] = React.useState<string | null>(null);
   const [generatingDescription, setGeneratingDescription] = React.useState(false);
+  const [favoriteWorkflowIds, setFavoriteWorkflowIds] = React.useState<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    try {
+      const stored = localStorage.getItem("favorite-workflow-ids");
+      if (stored) setFavoriteWorkflowIds(new Set(JSON.parse(stored) as string[]));
+    } catch { /* ignore */ }
+  }, []);
 
   // Persist AI history to localStorage whenever it changes, keyed by workflow ID
   React.useEffect(() => {
@@ -1570,6 +1579,31 @@ export default function WorkflowsPage() {
     () => (triggerType === "cron" && isWorkflowActive ? formatNextRun(cronExpression) : null),
     [triggerType, cronExpression, isWorkflowActive],
   );
+
+  function toggleWorkflowFavorite(workflowId: string) {
+    setFavoriteWorkflowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(workflowId)) {
+        next.delete(workflowId);
+      } else {
+        next.add(workflowId);
+      }
+      try {
+        localStorage.setItem("favorite-workflow-ids", JSON.stringify([...next]));
+      } catch { /* ignore */ }
+      return next;
+    });
+  }
+
+  const sortedWorkflows = React.useMemo(() => {
+    return [...workflows].sort((a, b) => {
+      const aFav = favoriteWorkflowIds.has(a.id);
+      const bFav = favoriteWorkflowIds.has(b.id);
+      if (aFav && !bFav) return -1;
+      if (!aFav && bFav) return 1;
+      return 0;
+    });
+  }, [workflows, favoriteWorkflowIds]);
 
   const handleToggleActive = React.useCallback(async () => {
     if (!selectedWorkflowId) return;
@@ -2090,39 +2124,41 @@ export default function WorkflowsPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {workflows.map((wf) => {
+              {sortedWorkflows.map((wf) => {
                 const latestRun = runHistory.length > 0 && selectedWorkflowId === wf.id ? runHistory[0] : null;
                 const agentCallCount = (wf.graph?.nodes ?? []).filter((n) => n.type === "agent_call").length;
                 const nodeCount = (wf.graph?.nodes?.length ?? 0) - 2;
                 const nextRun = wf.triggerType === "cron" ? formatNextRun(wf.cronExpression) : null;
                 const isActive = wf.enabled !== false;
+                const isFav = favoriteWorkflowIds.has(wf.id);
                 return (
-                  <button
+                  <div
                     key={wf.id}
-                    className="group text-left rounded-xl border bg-card p-5 hover:border-primary/40 hover:shadow-sm transition-all duration-150"
+                    className="group relative text-left rounded-xl border bg-card p-5 hover:border-primary/40 hover:shadow-sm transition-all duration-150 cursor-pointer"
                     onClick={() => {
                       selectWorkflow(wf);
                       setViewMode("editor");
                       setDrawerOpen(true);
                     }}
                   >
-                    {/* Top row: name + status badges */}
-                    <div className="flex items-start justify-between gap-2 mb-1">
+                    {/* Favorite button – top right */}
+                    <button
+                      type="button"
+                      className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleWorkflowFavorite(wf.id);
+                      }}
+                      aria-label={isFav ? "Unfavorite" : "Favorite"}
+                    >
+                      <Heart
+                        className={isFav ? "size-4 fill-pink-500 text-pink-500" : "size-4"}
+                      />
+                    </button>
+
+                    {/* Top row: name (padded right to avoid heart overlap) */}
+                    <div className="mb-1 pr-8">
                       <h3 className="text-sm font-semibold truncate leading-tight">{wf.name}</h3>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {!isActive && (
-                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">
-                            Inactive
-                          </span>
-                        )}
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                          wf.triggerType === "cron"
-                            ? "bg-amber-500/10 text-amber-500"
-                            : "bg-slate-500/10 text-slate-400"
-                        }`}>
-                          {wf.triggerType === "cron" ? "Scheduled" : "Manual"}
-                        </span>
-                      </div>
                     </div>
 
                     {/* Description */}
@@ -2132,8 +2168,8 @@ export default function WorkflowsPage() {
                       <p className="mb-3" />
                     )}
 
-                    {/* Meta row: steps + updated */}
-                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    {/* Meta row: steps + credits */}
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground mb-3">
                       {nodeCount > 0 && (
                         <span className="flex items-center gap-1">
                           <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
@@ -2148,8 +2184,9 @@ export default function WorkflowsPage() {
                       )}
                     </div>
 
-                    {/* Bottom row: last run or next run */}
-                    <div className="mt-3 space-y-1">
+                    {/* Bottom left: state + next-run info */}
+                    <div className="space-y-1">
+                      {/* Last run indicator */}
                       {latestRun && (
                         <div className={`flex items-center gap-1.5 text-[11px] ${
                           latestRun.status === "completed" ? "text-green-500" : latestRun.status === "failed" ? "text-red-500" : "text-yellow-500"
@@ -2160,20 +2197,33 @@ export default function WorkflowsPage() {
                           Last run {formatLastRunShort(latestRun.startedAt)}
                         </div>
                       )}
-                      {nextRun && isActive && (
+
+                      {/* Workflow state */}
+                      {!isActive ? (
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-                          Next run {nextRun}
+                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                          Inactive
                         </div>
-                      )}
-                      {nextRun && !isActive && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/50 line-through">
-                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-                          Next run {nextRun}
+                      ) : wf.triggerType === "cron" ? (
+                        <>
+                          <div className="flex items-center gap-1.5 text-[11px] text-amber-500">
+                            <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                            Scheduled
+                          </div>
+                          {nextRun && (
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pl-4">
+                              Next run {nextRun}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <svg className="size-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 3l14 9-14 9V3z"/></svg>
+                          Manual
                         </div>
                       )}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
