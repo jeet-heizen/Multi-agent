@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ReactFlow,
   Background,
+  BackgroundVariant,
   Controls,
   MiniMap,
   addEdge,
@@ -21,7 +22,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { Heart } from "lucide-react";
+import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -212,8 +213,8 @@ function autoLayoutNodes(nodes: Node[], edges: Edge[]): Node[] {
     queue = [...new Set(next)];
   }
 
-  // Assign positions
-  const NODE_WIDTH = 180;
+  // Assign positions — NODE_WIDTH must match the actual rendered width of nodes (w-56 = 224px)
+  const NODE_WIDTH = 224;
   const NODE_HEIGHT = 80;
   const H_GAP = 60;
   const V_GAP = 80;
@@ -242,135 +243,214 @@ function autoLayoutNodes(nodes: Node[], edges: Edge[]): Node[] {
 
 type NodeData = { label: string; executionStatus?: string };
 
-function StatusRing({ status }: { status?: string }) {
+function NodeStatusBadge({ status }: { status?: string }) {
   if (!status) return null;
-  const cls =
-    status === "completed"
-      ? "bg-green-500"
-      : status === "failed"
-        ? "bg-red-500"
-        : status === "evaluated"
-          ? "bg-yellow-500"
-          : "bg-blue-400 animate-pulse";
-  return (
-    <span className={`absolute -top-1.5 -right-1.5 h-3 w-3 rounded-full border border-background ${cls}`} />
+  if (status === "running") return (
+    <span className="ml-auto flex items-center gap-1">
+      <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
+    </span>
   );
+  if (status === "completed" || status === "evaluated") return (
+    <CheckCircle2 className="ml-auto w-3.5 h-3.5 text-emerald-400 shrink-0" />
+  );
+  if (status === "failed") return (
+    <XCircle className="ml-auto w-3.5 h-3.5 text-rose-400 shrink-0" />
+  );
+  return null;
 }
 
 function StartNode({ data }: { data: NodeData }) {
   const executing = data.executionStatus === "running";
+  const completed = data.executionStatus === "completed";
   return (
-    <div
-      className={`relative rounded-lg border-2 px-6 py-3 text-sm font-semibold ${
-        data.executionStatus === "completed"
-          ? "border-green-400 bg-green-500/20 shadow-green-500/30 shadow-md"
-          : executing
-            ? "border-green-300 bg-green-500/10 animate-pulse"
-            : "border-green-500 bg-green-500/10"
-      } text-green-400`}
-    >
-      <StatusRing status={data.executionStatus} />
-      Start
-      <Handle type="source" position={Position.Bottom} className="!bg-green-500!" />
+    <div className="relative w-56 flex flex-col items-center">
+      <div
+        className={`relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-emerald-500 text-white font-semibold text-sm tracking-wide shadow-lg shadow-emerald-500/30 transition-all duration-200${executing ? " animate-pulse shadow-emerald-400/50 shadow-xl" : ""}${completed ? " shadow-emerald-400/50 shadow-xl" : ""}`}
+      >
+        <Play className="w-3.5 h-3.5 fill-white" />
+        <span>Start</span>
+      </div>
+      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-emerald-500 !border-2 !border-background" />
     </div>
   );
 }
 
 function EndNode({ data }: { data: NodeData }) {
+  const completed = data.executionStatus === "completed";
   return (
-    <div
-      className={`relative rounded-lg border-2 px-6 py-3 text-sm font-semibold ${
-        data.executionStatus === "completed"
-          ? "border-red-400 bg-red-500/20 shadow-red-500/30 shadow-md"
-          : "border-red-500 bg-red-500/10"
-      } text-red-400`}
-    >
-      <StatusRing status={data.executionStatus} />
-      <Handle type="target" position={Position.Top} className="!bg-red-500!" />
-      End
+    <div className="relative w-56 flex flex-col items-center">
+      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-rose-500 !border-2 !border-background" />
+      <div
+        className={`relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-rose-500 text-white font-semibold text-sm tracking-wide shadow-lg shadow-rose-500/30 transition-all duration-200${completed ? " shadow-rose-400/50 shadow-xl" : ""}`}
+      >
+        <Square className="w-3 h-3 fill-white" />
+        <span>End</span>
+      </div>
     </div>
   );
 }
 
 function AgentCallNode({ data }: { data: NodeData }) {
   const status = data.executionStatus;
-  const borderCls =
-    status === "completed"
-      ? "border-green-400 shadow-green-500/20 shadow-md"
-      : status === "failed"
-        ? "border-red-400 shadow-red-500/20 shadow-md"
-        : "border-blue-500";
+  const isCompleted = status === "completed";
+  const isFailed = status === "failed";
+  const isRunning = status === "running";
   return (
-    <div className={`relative min-w-[150px] rounded-lg border-2 bg-blue-500/10 px-4 py-3 text-sm ${borderCls}`}>
-      <StatusRing status={status} />
-      <Handle type="target" position={Position.Top} className="!bg-blue-500!" />
-      <div className="font-semibold text-blue-400">Agent Call</div>
-      <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Select agent..."}</div>
-      <Handle type="source" position={Position.Bottom} className="!bg-blue-500!" />
+    <div
+      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+        isCompleted
+          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          : isFailed
+          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
+          : isRunning
+          ? "border-indigo-400/70 shadow-indigo-500/20 shadow-xl"
+          : "border-indigo-500/40 shadow-indigo-500/8"
+      }`}
+    >
+      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-indigo-500 !border-2 !border-background" />
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-indigo-500/8">
+        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-500/20 flex items-center justify-center">
+          <Bot className="w-3.5 h-3.5 text-indigo-400" />
+        </div>
+        <span className="text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">Agent Call</span>
+        <NodeStatusBadge status={status} />
+      </div>
+      <div className="px-3 py-2.5">
+        <p className="text-sm font-medium text-foreground truncate leading-snug">
+          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Select agent...</span>}
+        </p>
+      </div>
+      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-indigo-500 !border-2 !border-background" />
     </div>
   );
 }
 
 function ToolCallNode({ data }: { data: NodeData }) {
   const status = data.executionStatus;
-  const borderCls =
-    status === "completed"
-      ? "border-green-400 shadow-green-500/20 shadow-md"
-      : status === "failed"
-        ? "border-red-400 shadow-red-500/20 shadow-md"
-        : "border-purple-500";
+  const isCompleted = status === "completed";
+  const isFailed = status === "failed";
+  const isRunning = status === "running";
   return (
-    <div className={`relative min-w-[150px] rounded-lg border-2 bg-purple-500/10 px-4 py-3 text-sm ${borderCls}`}>
-      <StatusRing status={status} />
-      <Handle type="target" position={Position.Top} className="!bg-purple-500!" />
-      <div className="font-semibold text-purple-400">Tool Call</div>
-      <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Select tool..."}</div>
-      <Handle type="source" position={Position.Bottom} className="!bg-purple-500!" />
+    <div
+      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+        isCompleted
+          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          : isFailed
+          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
+          : isRunning
+          ? "border-violet-400/70 shadow-violet-500/20 shadow-xl"
+          : "border-violet-500/40 shadow-violet-500/8"
+      }`}
+    >
+      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background" />
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-violet-500/8">
+        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-violet-500/20 flex items-center justify-center">
+          <Wrench className="w-3.5 h-3.5 text-violet-400" />
+        </div>
+        <span className="text-[11px] font-semibold text-violet-400 uppercase tracking-wider">Tool Call</span>
+        <NodeStatusBadge status={status} />
+      </div>
+      <div className="px-3 py-2.5">
+        <p className="text-sm font-medium text-foreground truncate leading-snug">
+          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Select tool...</span>}
+        </p>
+      </div>
+      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background" />
     </div>
   );
 }
 
 function ConditionNode({ data }: { data: NodeData }) {
   const status = data.executionStatus;
-  const borderCls =
-    status === "evaluated"
-      ? "border-yellow-400 shadow-yellow-500/20 shadow-md"
-      : status === "failed"
-        ? "border-red-400"
-        : "border-yellow-500";
+  const isEvaluated = status === "evaluated";
+  const isFailed = status === "failed";
+  const isRunning = status === "running";
   return (
-    <div className={`relative min-w-[150px] rounded-lg border-2 bg-yellow-500/10 px-4 py-3 text-sm ${borderCls}`}>
-      <StatusRing status={status} />
-      <Handle type="target" position={Position.Top} className="!bg-yellow-500!" />
-      <div className="font-semibold text-yellow-400">Condition</div>
-      <div className="mt-1 text-xs text-muted-foreground truncate max-w-[160px]">{data.label || "Set condition..."}</div>
-      <div className="mt-2 flex justify-between text-[10px]">
-        <span className="text-green-400">True</span>
-        <span className="text-red-400">False</span>
+    <div
+      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+        isEvaluated
+          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          : isFailed
+          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
+          : isRunning
+          ? "border-amber-400/70 shadow-amber-500/20 shadow-xl"
+          : "border-amber-500/40 shadow-amber-500/8"
+      }`}
+    >
+      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-amber-500 !border-2 !border-background" />
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-amber-500/8">
+        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-amber-500/20 flex items-center justify-center">
+          <GitBranch className="w-3.5 h-3.5 text-amber-400" />
+        </div>
+        <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">Condition</span>
+        <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} id="true" className="!bg-green-500! !left-[30%]!" />
-      <Handle type="source" position={Position.Bottom} id="false" className="!bg-red-500! !left-[70%]!" />
+      <div className="px-3 pt-2.5 pb-3">
+        <p className="text-sm font-medium text-foreground truncate leading-snug">
+          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Set condition...</span>}
+        </p>
+        <div className="mt-2.5 flex items-center justify-between px-1">
+          <div className="flex items-center gap-1.5">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="text-[10px] text-emerald-400 font-semibold">True</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] text-rose-400 font-semibold">False</span>
+            <div className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+          </div>
+        </div>
+      </div>
+      <Handle type="source" position={Position.Bottom} id="true" className="!w-2.5 !h-2.5 !bg-emerald-500 !border-2 !border-background !left-[30%]!" />
+      <Handle type="source" position={Position.Bottom} id="false" className="!w-2.5 !h-2.5 !bg-rose-500 !border-2 !border-background !left-[70%]!" />
     </div>
   );
 }
 
 function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: string } }) {
   const status = data.executionStatus;
-  const borderCls =
-    status === "completed"
-      ? "border-green-400 shadow-green-500/20 shadow-md"
-      : status === "failed"
-        ? "border-red-400 shadow-red-500/20 shadow-md"
-        : "border-orange-500";
+  const isCompleted = status === "completed";
+  const isFailed = status === "failed";
+  const isRunning = status === "running";
+  const methodColor: Record<string, string> = {
+    GET: "text-emerald-400",
+    POST: "text-sky-400",
+    PUT: "text-amber-400",
+    PATCH: "text-purple-400",
+    DELETE: "text-rose-400",
+  };
   return (
-    <div className={`relative min-w-[150px] rounded-lg border-2 bg-orange-500/10 px-4 py-3 text-sm ${borderCls}`}>
-      <StatusRing status={status} />
-      <Handle type="target" position={Position.Top} className="!bg-orange-500!" />
-      <div className="font-semibold text-orange-400">API Call</div>
-      <div className="mt-1 text-[10px] text-muted-foreground font-mono">
-        {data.method || "GET"} {data.url ? data.url.replace(/^https?:\/\//, "").slice(0, 28) + (data.url.length > 35 ? "…" : "") : "No URL set"}
+    <div
+      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+        isCompleted
+          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          : isFailed
+          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
+          : isRunning
+          ? "border-sky-400/70 shadow-sky-500/20 shadow-xl"
+          : "border-sky-500/40 shadow-sky-500/8"
+      }`}
+    >
+      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-sky-500 !border-2 !border-background" />
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-sky-500/8">
+        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-sky-500/20 flex items-center justify-center">
+          <Globe className="w-3.5 h-3.5 text-sky-400" />
+        </div>
+        <span className="text-[11px] font-semibold text-sky-400 uppercase tracking-wider">API Call</span>
+        <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} className="!bg-orange-500!" />
+      <div className="px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className={`text-[11px] font-bold font-mono shrink-0 ${methodColor[data.method ?? "GET"] ?? "text-sky-400"}`}>
+            {data.method || "GET"}
+          </span>
+          <p className="text-xs text-muted-foreground truncate font-mono">
+            {data.url
+              ? data.url.replace(/^https?:\/\//, "").slice(0, 24) + (data.url.length > 30 ? "…" : "")
+              : "No URL set"}
+          </p>
+        </div>
+      </div>
+      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-sky-500 !border-2 !border-background" />
     </div>
   );
 }
@@ -1738,6 +1818,7 @@ export default function WorkflowsPage() {
         target: e.target,
         sourceHandle: e.sourceHandle ?? undefined,
         label: e.label ?? undefined,
+        type: "smoothstep",
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
 
@@ -1771,6 +1852,7 @@ export default function WorkflowsPage() {
           {
             ...conn,
             label: edgeLabel,
+            type: "smoothstep",
             markerEnd: { type: MarkerType.ArrowClosed },
           },
           eds,
@@ -2038,6 +2120,7 @@ export default function WorkflowsPage() {
         target: e.target,
         sourceHandle: e.sourceHandle ?? undefined,
         label: e.label ?? undefined,
+        type: "smoothstep",
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
       const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
@@ -2496,10 +2579,15 @@ export default function WorkflowsPage() {
                       nodeTypes={nodeTypes}
                       fitView
                       className="bg-background"
+                      defaultEdgeOptions={{
+                        type: "smoothstep",
+                        style: { strokeWidth: 2, stroke: "#475569" },
+                        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#475569" },
+                      }}
                     >
-                      <Background />
-                      <Controls />
-                      <MiniMap nodeStrokeWidth={3} className="!bg-muted!" />
+                      <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#334155" />
+                      <Controls className="!border-border/50 !bg-card !shadow-lg [&>button]:!bg-card [&>button]:!border-border/50 [&>button:hover]:!bg-muted [&>button]:!text-foreground" />
+                      <MiniMap nodeStrokeWidth={3} className="!bg-card! !border-border/50 !border !rounded-xl !shadow-lg" />
                     </ReactFlow>
                   </div>
                 </div>
