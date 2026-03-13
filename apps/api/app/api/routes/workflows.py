@@ -22,6 +22,7 @@ from app.services.workflow_service import (
     _scan_graph_for_secret_refs,
     ai_edit_workflow,
     generate_workflow_clarifications,
+    generate_workflow_description,
     create_workflow,
     delete_workflow,
     get_workflow,
@@ -50,10 +51,12 @@ def _to_public(wf: object) -> WorkflowPublic:
     return WorkflowPublic(
         id=wf.id,  # type: ignore[union-attr]
         name=wf.name,  # type: ignore[union-attr]
+        description=getattr(wf, "description", None) or None,
         graph=_parse_graph_field(wf.graph),  # type: ignore[union-attr]
         enabled=wf.enabled,  # type: ignore[union-attr]
         triggerType=wf.triggerType,  # type: ignore[union-attr]
         cronExpression=wf.cronExpression,  # type: ignore[union-attr]
+        timezone=getattr(wf, "timezone", None),
         createdAt=wf.createdAt,  # type: ignore[union-attr]
         updatedAt=wf.updatedAt,  # type: ignore[union-attr]
     )
@@ -94,6 +97,7 @@ async def post_workflow(
         graph=payload.graph.model_dump(),
         trigger_type=payload.triggerType,
         cron_expression=payload.cronExpression,
+        timezone=payload.timezone,
     )
     return _to_public(wf)
 
@@ -146,6 +150,8 @@ async def put_workflow(
     data: dict[str, Any] = {}
     if payload.name is not None:
         data["name"] = payload.name
+    if payload.description is not None:
+        data["description"] = payload.description
     if payload.graph is not None:
         data["graph"] = payload.graph.model_dump()
     if payload.enabled is not None:
@@ -154,6 +160,8 @@ async def put_workflow(
         data["triggerType"] = payload.triggerType
     if payload.cronExpression is not None:
         data["cronExpression"] = payload.cronExpression
+    if payload.timezone is not None:
+        data["timezone"] = payload.timezone
 
     try:
         wf = await update_workflow(user_id=current_user.id, workflow_id=workflow_id, data=data)
@@ -171,6 +179,21 @@ async def del_workflow(
         await delete_workflow(user_id=current_user.id, workflow_id=workflow_id)
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@router.post("/{workflow_id}/generate-description", response_model=WorkflowPublic)
+async def post_generate_description(
+    workflow_id: str,
+    current_user: User = Depends(get_current_user),
+) -> WorkflowPublic:
+    """Use AI to generate a concise one-line description for the workflow and save it."""
+    try:
+        wf = await generate_workflow_description(
+            user_id=current_user.id, workflow_id=workflow_id
+        )
+    except WorkflowError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return _to_public(wf)
 
 
 class WorkflowRunRequest(BaseModel):

@@ -46,26 +46,32 @@ class WorkflowGraph(BaseModel):
 
 class WorkflowCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
     graph: WorkflowGraph
     triggerType: str = Field(default="manual", min_length=1, max_length=50)
     cronExpression: str | None = Field(default=None, max_length=100)
+    timezone: str | None = Field(default=None, max_length=100)
 
 
 class WorkflowUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
     graph: WorkflowGraph | None = None
     enabled: bool | None = None
     triggerType: str | None = Field(default=None, min_length=1, max_length=50)
     cronExpression: str | None = Field(default=None, max_length=100)
+    timezone: str | None = Field(default=None, max_length=100)
 
 
 class WorkflowPublic(BaseModel):
     id: str
     name: str
+    description: str | None = None
     graph: Any
     enabled: bool
     triggerType: str
     cronExpression: str | None = None
+    timezone: str | None = None
     createdAt: datetime
     updatedAt: datetime
 

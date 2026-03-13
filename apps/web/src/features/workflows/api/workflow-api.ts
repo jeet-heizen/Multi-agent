@@ -43,10 +43,12 @@ export type WorkflowGraph = {
 export type WorkflowPublic = {
   id: string;
   name: string;
+  description: string | null;
   graph: WorkflowGraph;
   enabled: boolean;
   triggerType: string;
   cronExpression: string | null;
+  timezone: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -119,6 +121,7 @@ export async function createWorkflow(values: {
   graph: WorkflowGraph;
   triggerType?: string;
   cronExpression?: string | null;
+  timezone?: string;
 }): Promise<WorkflowPublic> {
   return apiFetch<WorkflowPublic>("/workflows", { method: "POST", body: values });
 }
@@ -127,13 +130,19 @@ export async function updateWorkflow(
   id: string,
   values: {
     name?: string;
+    description?: string | null;
     graph?: WorkflowGraph;
     enabled?: boolean;
     triggerType?: string;
     cronExpression?: string | null;
+    timezone?: string;
   },
 ): Promise<WorkflowPublic> {
   return apiFetch<WorkflowPublic>(`/workflows/${id}`, { method: "PUT", body: values });
+}
+
+export async function generateWorkflowDescription(id: string): Promise<WorkflowPublic> {
+  return apiFetch<WorkflowPublic>(`/workflows/${id}/generate-description`, { method: "POST" });
 }
 
 export async function deleteWorkflow(id: string): Promise<void> {

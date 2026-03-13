@@ -177,14 +177,27 @@ class WorkflowUpdateInput(BaseModel):
         default=None,
         description="Updated workflow graph with 'nodes' and 'edges' arrays.",
     )
+    trigger_type: str | None = Field(
+        default=None,
+        pattern="^(manual|cron)$",
+        description="Change how the workflow triggers: 'manual' (run button) or 'cron' (scheduled). "
+                    "When setting to 'cron', you must also provide cron_expression.",
+    )
+    cron_expression: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Cron expression for scheduled execution (e.g. '0 */8 * * *' = every 8 hours, "
+                    "'0 9 * * 1-5' = weekdays at 9 AM). Required when trigger_type is 'cron'.",
+    )
 
 
 @dataclass(frozen=True)
 class WorkflowUpdateTool:
     name: str = "workflow_update"
     description: str = (
-        "Update an existing workflow's name or graph structure. Use this when the user asks to "
-        "modify, edit, or change a workflow they @mentioned. You can update the name, the graph, or both."
+        "Update an existing workflow's name, graph structure, or trigger schedule. "
+        "Use this when the user asks to modify, edit, rename, or reschedule a workflow they @mentioned. "
+        "You can update the name, the graph, the trigger type (manual vs cron), or the cron schedule, or any combination."
     )
     input_model: type[BaseModel] = WorkflowUpdateInput
 
@@ -198,6 +211,13 @@ class WorkflowUpdateTool:
             data["name"] = p.name
         if p.graph is not None:
             data["graph"] = p.graph
+        if p.trigger_type is not None:
+            data["triggerType"] = p.trigger_type
+            if p.trigger_type == "manual":
+                data["cronExpression"] = None
+        if p.cron_expression is not None:
+            data["cronExpression"] = p.cron_expression
+            data["triggerType"] = "cron"
         if not data:
             return {"error": "No fields to update", "updated": False}
         try:
@@ -213,6 +233,8 @@ class WorkflowUpdateTool:
             "updated": True,
             "workflow_id": updated.id,
             "name": updated.name,
+            "trigger_type": updated.triggerType,
+            "cron_expression": updated.cronExpression,
             "url": f"/workflows?id={updated.id}",
         }
 

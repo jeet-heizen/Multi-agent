@@ -82,6 +82,14 @@ def _sanitize_json_control_chars(raw: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+async def _get_user_timezone(user_id: str) -> str:
+    """Return the user's stored timezone, defaulting to UTC."""
+    user = await prisma.user.find_unique(where={"id": user_id})
+    tz = (user.timezone if user and user.timezone else None) or "UTC"
+    # Reject the old placeholder default so users get UTC until they set a real tz
+    return tz if tz != "Asia/Calcutta" else "UTC"
+
+
 async def _resolve_agent_ids_in_graph(graph: dict[str, Any], user_id: str) -> dict[str, Any]:
     """Walk the graph and resolve placeholder agentIds in agent_call nodes to real DB IDs."""
     nodes = graph.get("nodes", [])
@@ -106,12 +114,15 @@ async def create_workflow(
     graph: dict[str, Any],
     trigger_type: str = "manual",
     cron_expression: str | None = None,
+    timezone: str | None = None,
 ) -> object:
     if trigger_type == "cron":
         if not cron_expression:
             raise WorkflowError("cronExpression is required when triggerType is 'cron'")
         if not validate_cron_expression(cron_expression):
             raise WorkflowError("Invalid cron expression")
+
+    resolved_tz = timezone or await _get_user_timezone(user_id)
 
     # Resolve placeholder agent IDs (e.g. {{MainAgent}}) to real DB IDs before saving
     graph = await _resolve_agent_ids_in_graph(graph, user_id)
@@ -123,6 +134,7 @@ async def create_workflow(
             "graph": json.dumps(graph),
             "triggerType": trigger_type,
             "cronExpression": cron_expression,
+            "timezone": resolved_tz,
         }
     )
 
@@ -164,6 +176,8 @@ async def update_workflow(*, user_id: str, workflow_id: str, data: dict[str, Any
         update_data["triggerType"] = data["triggerType"]
     if "cronExpression" in data:
         update_data["cronExpression"] = data["cronExpression"]
+    if "timezone" in data:
+        update_data["timezone"] = data["timezone"]
 
     # Validate cron settings if applicable
     new_trigger_type = update_data.get("triggerType", wf.triggerType)
@@ -295,6 +309,79 @@ def _fallback_questions() -> list[dict[str, Any]]:
     ]
 
 
+async def generate_workflow_description(*, user_id: str, workflow_id: str) -> object:
+    """Use an LLM to generate a concise one-line description for a workflow and persist it."""
+    from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    if wf is None or wf.userId != user_id:
+        raise WorkflowError("Workflow not found")
+
+    graph = _parse_graph(wf.graph)  # type: ignore[arg-type]
+
+    # Build a readable node summary
+    nodes = graph.get("nodes", [])
+    node_summaries = []
+    for n in nodes:
+        ntype = n.get("type", "")
+        label = n.get("data", {}).get("label", ntype)
+        if ntype not in ("start", "end"):
+            node_summaries.append(f"{ntype}: {label}")
+
+    nodes_text = ", ".join(node_summaries) if node_summaries else "no steps yet"
+    trigger = wf.triggerType or "manual"
+
+    system_prompt = (
+        "You are a workflow documentation assistant. "
+        "Given a workflow's name, trigger type, and steps, write a single concise sentence (max 120 chars) "
+        "describing what the workflow does. Be specific and action-oriented. "
+        "Return ONLY the description sentence — no quotes, no punctuation at the end, no extra text."
+    )
+    user_msg = (
+        f"Workflow name: {wf.name}\n"
+        f"Trigger: {trigger}\n"
+        f"Steps: {nodes_text}"
+    )
+
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+    response = await model.ainvoke(
+        [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+    )
+
+    try:
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="workflow",
+            )
+    except Exception:
+        logger.exception("Failed to log token usage for workflow description generation")
+
+    description = (response.content if hasattr(response, "content") else str(response)).strip()
+    # Trim to max 200 chars
+    description = description[:200]
+
+    updated = await prisma.workflow.update(
+        where={"id": workflow_id},
+        data={"description": description},
+    )
+    return updated
+
+
 async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) -> object:
     """Use an LLM to modify a workflow graph based on a natural language instruction."""
     from app.llm.langgraph.model import build_chat_model, resolve_provider_model
@@ -335,6 +422,21 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
 
     system_prompt = f"""You are a workflow graph editor. The user will give you a natural language instruction to modify a workflow graph.
 
+## TRIGGER / SCHEDULE CHANGES — READ THIS FIRST
+If the user wants to change WHEN the workflow runs (e.g. "run every Monday at 9am", "trigger every 8 hours", "set to manual", "schedule at 10am daily"), you MUST:
+- Set "triggerType" to "manual" or "cron" in your response
+- Set "cronExpression" to the correct cron string when triggerType is "cron"
+- Do NOT add any nodes for this — the Start node handles it automatically
+- Leave the nodes and edges UNCHANGED unless the user also asked to change the graph
+
+Common cron expressions:
+- Every N minutes: */N * * * *  (e.g. */15 * * * * = every 15 min)
+- Every N hours: 0 */N * * *  (e.g. 0 */8 * * * = every 8 hours)
+- Every day at H am: 0 H * * *  (e.g. 0 9 * * * = 9am daily)
+- Weekdays at H am: 0 H * * 1-5  (e.g. 0 9 * * 1-5 = weekdays 9am)
+- Specific day at H am: 0 H * * D  (D: 0=Sun,1=Mon,2=Tue,3=Wed,4=Thu,5=Fri,6=Sat)
+- Specific days (comma): 0 H * * D,D  (e.g. 0 9 * * 1,3,5 = Mon/Wed/Fri)
+
 ## Node types
 - "start" — entry point. data: variables (dict of {{name: default_value}})
 - "end" — terminal node
@@ -359,13 +461,15 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 {json.dumps(graph, indent=2)}
 
 ## Rules
-1. Return ONLY a valid JSON object {{ "nodes": [...], "edges": [...] }} — no markdown fences, no explanation.
-2. Preserve existing node IDs unless explicitly asked to change.
-3. New node IDs: "<type>-1001", "<type>-1002", etc.
-4. Every node needs: id, type, position ({{x, y}}), data (with at least "label").
-5. Every edge needs: id (format "e-<source>-<target>"), source, target.
-6. For tool_call nodes: set toolName to EXACTLY one of the names from the catalog above. Fill args with the correct keys.
-7. Keep existing nodes/edges unless the instruction says to remove or replace them."""
+1. Return ONLY a valid JSON object — no markdown fences, no explanation.
+2. For trigger/schedule changes: return {{ "nodes": [...], "edges": [...], "triggerType": "cron", "cronExpression": "0 9 * * 1" }}. Keep nodes/edges unchanged unless also asked to modify them.
+3. For graph-only changes: return {{ "nodes": [...], "edges": [...] }}.
+4. Preserve existing node IDs unless explicitly asked to change.
+5. New node IDs: "<type>-1001", "<type>-1002", etc.
+6. Every node needs: id, type, position ({{x, y}}), data (with at least "label").
+7. Every edge needs: id (format "e-<source>-<target>"), source, target.
+8. For tool_call nodes: set toolName to EXACTLY one of the names from the catalog above. Fill args with the correct keys.
+9. Keep existing nodes/edges unless the instruction says to remove or replace them."""
 
     user_msg = f"Instruction: {instruction}"
 
@@ -415,13 +519,36 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
     if not isinstance(new_graph, dict) or "nodes" not in new_graph:
         raise WorkflowError("AI returned unexpected graph structure")
 
+    # Extract optional trigger fields before resolving the graph
+    new_trigger_type: str | None = new_graph.pop("triggerType", None)
+    new_cron_expression: str | None = new_graph.pop("cronExpression", None)
+
     # Resolve agent name placeholders
     resolved = await _resolve_agent_ids_in_graph(new_graph, user_id)
 
+    update_data: dict[str, Any] = {"graph": json.dumps(resolved)}
+
+    if new_trigger_type in ("manual", "cron"):
+        update_data["triggerType"] = new_trigger_type
+        if new_trigger_type == "manual":
+            update_data["cronExpression"] = None
+        elif new_cron_expression:
+            if not validate_cron_expression(new_cron_expression):
+                raise WorkflowError(f"AI returned invalid cron expression: {new_cron_expression}")
+            update_data["cronExpression"] = new_cron_expression
+
     updated = await prisma.workflow.update(
         where={"id": workflow_id},
-        data={"graph": json.dumps(resolved)},
+        data=update_data,
     )
+
+    # Update scheduler registration if trigger changed
+    if new_trigger_type is not None:
+        if updated.triggerType == "cron" and updated.enabled:
+            await register_workflow_cron(updated.id)  # type: ignore[arg-type]
+        else:
+            await unregister_workflow_cron(updated.id)  # type: ignore[arg-type]
+
     return updated
 
 

@@ -290,9 +290,11 @@ model Workflow {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   userId         String   @db.ObjectId
   name           String
+  description    String?  @default("")
   graph          Json
   triggerType    String   @default("manual")
   cronExpression String?
+  timezone       String?  @default("UTC")
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
