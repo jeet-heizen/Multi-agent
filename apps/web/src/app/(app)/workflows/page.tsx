@@ -1191,6 +1191,169 @@ function ApiCallPanel({
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Schedule helpers                                                           */
+/* -------------------------------------------------------------------------- */
+
+type SchedulePreset =
+  | "every_n_min"
+  | "every_n_hours"
+  | "every_day"
+  | "every_weekday"
+  | "specific_days"
+  | "custom";
+
+interface DetectedSchedule {
+  preset: SchedulePreset;
+  hour: number;
+  interval: number;
+  selectedDays: number[];
+}
+
+function detectSchedulePreset(expr: string): DetectedSchedule {
+  // Every N minutes: */N * * * *  or  * * * * *
+  if (expr === "* * * * *") return { preset: "every_n_min", hour: 9, interval: 1, selectedDays: [] };
+  const everyMin = expr.match(/^\*\/(\d+) \* \* \* \*$/);
+  if (everyMin) return { preset: "every_n_min", hour: 9, interval: parseInt(everyMin[1]), selectedDays: [] };
+  // Every hour: 0 * * * *
+  if (expr === "0 * * * *") return { preset: "every_n_hours", hour: 9, interval: 1, selectedDays: [] };
+  // Every N hours: 0 */N * * *
+  const everyHour = expr.match(/^0 \*\/(\d+) \* \* \*$/);
+  if (everyHour) return { preset: "every_n_hours", hour: 9, interval: parseInt(everyHour[1]), selectedDays: [] };
+  // Every day: 0 H * * *
+  const dayMatch = expr.match(/^0 (\d{1,2}) \* \* \*$/);
+  if (dayMatch) return { preset: "every_day", hour: parseInt(dayMatch[1]), interval: 1, selectedDays: [] };
+  // Weekdays: 0 H * * 1-5
+  const weekdayMatch = expr.match(/^0 (\d{1,2}) \* \* 1-5$/);
+  if (weekdayMatch) return { preset: "every_weekday", hour: parseInt(weekdayMatch[1]), interval: 1, selectedDays: [] };
+  // Specific days (comma-separated or single): 0 H * * D  or  0 H * * D,D,D
+  const specificMatch = expr.match(/^0 (\d{1,2}) \* \* ([\d,]+)$/);
+  if (specificMatch) {
+    const days = specificMatch[2].split(",").map(Number).filter((d) => d >= 0 && d <= 6);
+    return { preset: "specific_days", hour: parseInt(specificMatch[1]), interval: 1, selectedDays: days };
+  }
+  return { preset: "custom", hour: 9, interval: 5, selectedDays: [] };
+}
+
+function presetToCron(preset: SchedulePreset, hour: number, interval: number, selectedDays: number[]): string {
+  switch (preset) {
+    case "every_n_min": return interval <= 1 ? "* * * * *" : `*/${interval} * * * *`;
+    case "every_n_hours": return interval <= 1 ? "0 * * * *" : `0 */${interval} * * *`;
+    case "every_day": return `0 ${hour} * * *`;
+    case "every_weekday": return `0 ${hour} * * 1-5`;
+    case "specific_days": {
+      if (selectedDays.length === 0) return `0 ${hour} * * *`;
+      const sorted = [...selectedDays].sort((a, b) => a - b);
+      return `0 ${hour} * * ${sorted.join(",")}`;
+    }
+    case "custom": return "";
+  }
+}
+
+function scheduleLabel(preset: SchedulePreset, hour: number, interval: number, selectedDays: number[], customExpr: string): string {
+  const h = hour % 12 || 12;
+  const ampm = hour < 12 ? "AM" : "PM";
+  const timeStr = `${h}:00 ${ampm}`;
+  const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  switch (preset) {
+    case "every_n_min": return interval <= 1 ? "Every minute" : `Every ${interval} minutes`;
+    case "every_n_hours": return interval <= 1 ? "Every hour" : `Every ${interval} hours`;
+    case "every_day": return `Every day at ${timeStr}`;
+    case "every_weekday": return `Weekdays (Mon–Fri) at ${timeStr}`;
+    case "specific_days": {
+      if (selectedDays.length === 0) return `At ${timeStr} (no days selected)`;
+      const sorted = [...selectedDays].sort((a, b) => a - b);
+      return `${sorted.map((d) => SHORT_DAYS[d]).join(", ")} at ${timeStr}`;
+    }
+    case "custom": return customExpr ? describeCron(customExpr) : "Custom schedule";
+  }
+}
+
+/** Parse any 5-field cron expression into a plain English description. */
+function describeCron(expr: string): string {
+  if (!expr.trim()) return "";
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return `Runs on schedule: ${expr}`;
+  const [min, hour, dom, , dow] = parts;
+
+  const fmtTime = (h: string, m: string) => {
+    const hNum = parseInt(h);
+    const mNum = parseInt(m);
+    if (isNaN(hNum) || isNaN(mNum)) return null;
+    const hDisp = hNum % 12 || 12;
+    const ampm = hNum < 12 ? "AM" : "PM";
+    return mNum === 0 ? `${hDisp}:00 ${ampm}` : `${hDisp}:${String(mNum).padStart(2, "0")} ${ampm}`;
+  };
+
+  const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  // Every minute
+  if (expr === "* * * * *") return "Every minute";
+
+  // Every N minutes: */N * * * *
+  const everyMin = min.match(/^\*\/(\d+)$/);
+  if (everyMin && hour === "*" && dom === "*") {
+    const n = parseInt(everyMin[1]);
+    return n === 1 ? "Every minute" : `Every ${n} minutes`;
+  }
+
+  // Every hour: 0 * * * *  or  M * * * *
+  if (hour === "*" && dom === "*" && dow === "*") {
+    const minNum = parseInt(min);
+    if (!isNaN(minNum) && minNum === 0) return "Every hour";
+    if (!isNaN(minNum)) return `Every hour at ${minNum} minutes past`;
+  }
+
+  // Every N hours: 0 */N * * *  or  0 */N * * *
+  const everyHour = hour.match(/^\*\/(\d+)$/);
+  if (everyHour && dom === "*" && dow === "*") {
+    const n = parseInt(everyHour[1]);
+    const minNum = parseInt(min);
+    const suffix = !isNaN(minNum) && minNum === 0 ? "" : ` at ${min} min past`;
+    return n === 1 ? `Every hour${suffix}` : `Every ${n} hours${suffix}`;
+  }
+
+  // Fixed hour patterns (hour and min are plain numbers)
+  const hNum = parseInt(hour);
+  const mNum = parseInt(min);
+  const timeStr = !isNaN(hNum) && !isNaN(mNum) ? fmtTime(hour, min) : null;
+
+  if (timeStr) {
+    // Every day: M H * * *
+    if (dom === "*" && dow === "*") return `Every day at ${timeStr}`;
+
+    // Weekdays: M H * * 1-5
+    if (dom === "*" && dow === "1-5") return `Every weekday (Mon–Fri) at ${timeStr}`;
+    if (dom === "*" && dow === "MON-FRI") return `Every weekday (Mon–Fri) at ${timeStr}`;
+
+    // Weekends: M H * * 0,6  or  6,0
+    if (dom === "*" && (dow === "0,6" || dow === "6,0" || dow === "SAT,SUN")) return `Every weekend at ${timeStr}`;
+
+    // Comma-separated days of week: M H * * D,D,D
+    if (dom === "*" && dow.includes(",")) {
+      const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const days = dow.split(",").map(Number).filter((d) => !isNaN(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
+      if (days.length > 0) return `${days.map((d) => SHORT[d]).join(", ")} at ${timeStr}`;
+    }
+
+    // Specific day of week: M H * * D
+    const dowNum = parseInt(dow);
+    if (dom === "*" && !isNaN(dowNum) && dowNum >= 0 && dowNum <= 6) {
+      return `Every ${DAY_NAMES[dowNum]} at ${timeStr}`;
+    }
+
+    // Specific day of month: M H D * *
+    const domNum = parseInt(dom);
+    if (dow === "*" && !isNaN(domNum)) {
+      const suffix = domNum === 1 ? "st" : domNum === 2 ? "nd" : domNum === 3 ? "rd" : "th";
+      return `On the ${domNum}${suffix} of each month at ${timeStr}`;
+    }
+  }
+
+  // Fallback
+  return `Runs on schedule: ${expr}`;
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Default graph                                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -1216,6 +1379,10 @@ export default function WorkflowsPage() {
   const [workflowName, setWorkflowName] = React.useState("New Workflow");
   const [triggerType, setTriggerType] = React.useState<"manual" | "cron">("manual");
   const [cronExpression, setCronExpression] = React.useState<string>("");
+  const [schedulePreset, setSchedulePreset] = React.useState<SchedulePreset>("every_n_hours");
+  const [scheduleHour, setScheduleHour] = React.useState<number>(9);
+  const [scheduleInterval, setScheduleInterval] = React.useState<number>(1);
+  const [scheduleSelectedDays, setScheduleSelectedDays] = React.useState<number[]>([1, 2, 3, 4, 5]);
   const [nodes, setNodes, onNodesChange] = useNodesState(DEFAULT_NODES);
   const [edges, setEdges, onEdgesChange] = useEdgesState(DEFAULT_EDGES);
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null);
@@ -1264,6 +1431,16 @@ export default function WorkflowsPage() {
   const [aiEditing, setAiEditing] = React.useState(false);
   const [aiHistory, setAiHistory] = React.useState<{ role: "user" | "ai"; text: string }[]>([]);
   const aiHistoryEndRef = React.useRef<HTMLDivElement>(null);
+
+  // Persist AI history to localStorage whenever it changes, keyed by workflow ID
+  React.useEffect(() => {
+    if (!selectedWorkflowId) return;
+    try {
+      localStorage.setItem(`wf-ai-history-${selectedWorkflowId}`, JSON.stringify(aiHistory));
+    } catch {
+      // ignore storage errors (quota exceeded, private mode, etc.)
+    }
+  }, [aiHistory, selectedWorkflowId]);
 
   const selectedNode = React.useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -1350,17 +1527,33 @@ export default function WorkflowsPage() {
         setWorkflowName("New Workflow");
         setTriggerType("manual");
         setCronExpression("");
+        setSchedulePreset("every_n_hours");
+        setScheduleHour(9);
+        setScheduleInterval(1);
+        setScheduleSelectedDays([1, 2, 3, 4, 5]);
         setNodes(DEFAULT_NODES);
         setEdges(DEFAULT_EDGES);
         setSelectedNodeId(null);
         setLastRun(null);
         setRightTab("properties");
+        setAiHistory([]);
         return;
       }
       setSelectedWorkflowId(wf.id);
       setWorkflowName(wf.name);
+      try {
+        const saved = localStorage.getItem(`wf-ai-history-${wf.id}`);
+        setAiHistory(saved ? (JSON.parse(saved) as { role: "user" | "ai"; text: string }[]) : []);
+      } catch {
+        setAiHistory([]);
+      }
       setTriggerType((wf.triggerType as "manual" | "cron") ?? "manual");
       setCronExpression(wf.cronExpression ?? "");
+      const detected = detectSchedulePreset(wf.cronExpression ?? "");
+      setSchedulePreset(detected.preset);
+      setScheduleHour(detected.hour);
+      setScheduleInterval(detected.interval);
+      setScheduleSelectedDays(detected.selectedDays);
       const g = wf.graph;
       const rawNodes = g.nodes.map((n) => ({
         id: n.id,
@@ -1515,12 +1708,15 @@ export default function WorkflowsPage() {
         })),
       };
 
+      const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
       if (selectedWorkflowId) {
         const updated = await updateWorkflow(selectedWorkflowId, {
           name: workflowName,
           graph,
           triggerType,
           cronExpression: triggerType === "cron" ? cronExpression || null : null,
+          timezone: browserTimezone,
         });
         setWorkflows((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
       } else {
@@ -1529,6 +1725,7 @@ export default function WorkflowsPage() {
           graph,
           triggerType,
           cronExpression: triggerType === "cron" ? cronExpression || null : null,
+          timezone: browserTimezone,
         });
         setWorkflows((prev) => [created, ...prev]);
         setSelectedWorkflowId(created.id);
@@ -1671,7 +1868,24 @@ export default function WorkflowsPage() {
       const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
       setNodes(allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes);
       setEdges(rawEdges);
-      setAiHistory((h) => [...h, { role: "ai", text: "Done! The workflow has been updated. Review the canvas and save when ready." }]);
+
+      // Apply trigger/schedule changes if the AI updated them
+      if (updated.triggerType) {
+        setTriggerType(updated.triggerType as "manual" | "cron");
+        setCronExpression(updated.cronExpression ?? "");
+        const detected = detectSchedulePreset(updated.cronExpression ?? "");
+        setSchedulePreset(detected.preset);
+        setScheduleHour(detected.hour);
+        setScheduleInterval(detected.interval);
+        setScheduleSelectedDays(detected.selectedDays);
+      }
+
+      const triggerNote = updated.triggerType === "cron" && updated.cronExpression
+        ? ` Trigger set to: ${describeCron(updated.cronExpression)}.`
+        : updated.triggerType === "manual"
+          ? " Trigger set to manual."
+          : "";
+      setAiHistory((h) => [...h, { role: "ai", text: `Done! The workflow has been updated.${triggerNote} Review and save when ready.` }]);
     } catch (e) {
       setAiHistory((h) => [...h, { role: "ai", text: `Error: ${e instanceof Error ? e.message : "Failed to edit workflow"}` }]);
     } finally {
@@ -1791,28 +2005,20 @@ export default function WorkflowsPage() {
               <Button size="sm" variant="outline" onClick={() => addNode("condition")}>+ Condition</Button>
             </div>
             <div className="ml-auto flex items-center gap-2">
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted-foreground">Trigger</span>
-                <select
-                  className="rounded-md border bg-background px-2 py-1 text-xs"
-                  value={triggerType}
-                  onChange={(e) => {
-                    const next = e.target.value === "cron" ? "cron" : "manual";
-                    setTriggerType(next);
-                    if (next === "manual") setCronExpression("");
-                  }}
-                >
-                  <option value="manual">Manual</option>
-                  <option value="cron">Cron</option>
-                </select>
-                {triggerType === "cron" && (
-                  <Input
-                    className="w-36 text-xs"
-                    placeholder="*/5 * * * *"
-                    value={cronExpression}
-                    onChange={(e) => setCronExpression(e.target.value)}
-                  />
-                )}
+              <div
+                className="flex cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs hover:bg-muted/70 transition-colors"
+                title="Click the Start node to change the schedule"
+                onClick={() => {
+                  const startNode = nodes.find((n) => n.type === "start");
+                  if (startNode) setSelectedNodeId(startNode.id);
+                }}
+              >
+                <span className="text-muted-foreground">Trigger:</span>
+                <span className="font-medium">
+                  {triggerType === "manual"
+                    ? "▶ Manual"
+                    : `🕐 ${scheduleLabel(schedulePreset, scheduleHour, scheduleInterval, scheduleSelectedDays, cronExpression)}`}
+                </span>
               </div>
               <div className="flex gap-1.5">
                 {selectedWorkflowId && (
@@ -2143,33 +2349,222 @@ export default function WorkflowsPage() {
                       </div>
 
                       {selectedNode.type === "start" && (
-                        <div className="space-y-3">
+                        <div className="space-y-4">
+                          {/* Trigger mode toggle */}
                           <div className="space-y-1.5">
-                            <Label className="text-xs">Trigger Type</Label>
-                            <select
-                              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                              value={triggerType}
-                              onChange={(e) => {
-                                const next = e.target.value === "cron" ? "cron" : "manual";
-                                setTriggerType(next);
-                                if (next === "manual") setCronExpression("");
-                              }}
-                            >
-                              <option value="manual">Manual (Run button)</option>
-                              <option value="cron">Cron Schedule</option>
-                            </select>
+                            <Label className="text-xs">When should this run?</Label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                className={`rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
+                                  triggerType === "manual"
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                }`}
+                                onClick={() => { setTriggerType("manual"); setCronExpression(""); }}
+                              >
+                                ▶ Manually
+                              </button>
+                              <button
+                                className={`rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
+                                  triggerType === "cron"
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                }`}
+                                onClick={() => {
+                                  setTriggerType("cron");
+                                  setCronExpression(presetToCron(schedulePreset, scheduleHour, scheduleInterval, scheduleSelectedDays));
+                                }}
+                              >
+                                🕐 On a Schedule
+                              </button>
+                            </div>
+                            {triggerType === "manual" && (
+                              <p className="text-[10px] text-muted-foreground">
+                                Click the Run button to trigger this workflow whenever you want.
+                              </p>
+                            )}
                           </div>
+
+                          {/* Schedule builder */}
                           {triggerType === "cron" && (
-                            <div className="space-y-1.5">
-                              <Label className="text-xs">Cron Expression</Label>
-                              <Input
-                                className="text-sm"
-                                placeholder="*/5 * * * *"
-                                value={cronExpression}
-                                onChange={(e) => setCronExpression(e.target.value)}
-                              />
+                            <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+                              <div className="space-y-1.5">
+                                <Label className="text-xs">How often?</Label>
+                                <select
+                                  className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                  value={schedulePreset}
+                                  onChange={(e) => {
+                                    const p = e.target.value as SchedulePreset;
+                                    setSchedulePreset(p);
+                                    if (p !== "custom") {
+                                      setCronExpression(presetToCron(p, scheduleHour, scheduleInterval, scheduleSelectedDays));
+                                    }
+                                  }}
+                                >
+                                  <option value="every_n_min">Every X minutes</option>
+                                  <option value="every_n_hours">Every X hours</option>
+                                  <option value="every_day">Every day at a specific time</option>
+                                  <option value="every_weekday">Every weekday (Mon–Fri)</option>
+                                  <option value="specific_days">Specific days of the week</option>
+                                  <option value="custom">Custom (advanced)</option>
+                                </select>
+                              </div>
+
+                              {/* Interval picker for minutes */}
+                              {schedulePreset === "every_n_min" && (
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Every how many minutes?</Label>
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      type="number"
+                                      min={1}
+                                      max={59}
+                                      className="w-24 text-sm"
+                                      value={scheduleInterval}
+                                      onChange={(e) => {
+                                        const v = Math.max(1, Math.min(59, parseInt(e.target.value) || 1));
+                                        setScheduleInterval(v);
+                                        setCronExpression(presetToCron(schedulePreset, scheduleHour, v, scheduleSelectedDays));
+                                      }}
+                                    />
+                                    <span className="text-xs text-muted-foreground">minutes (1–59)</span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Interval picker for hours */}
+                              {schedulePreset === "every_n_hours" && (
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Every how many hours?</Label>
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      type="number"
+                                      min={1}
+                                      max={23}
+                                      className="w-24 text-sm"
+                                      value={scheduleInterval}
+                                      onChange={(e) => {
+                                        const v = Math.max(1, Math.min(23, parseInt(e.target.value) || 1));
+                                        setScheduleInterval(v);
+                                        setCronExpression(presetToCron(schedulePreset, scheduleHour, v, scheduleSelectedDays));
+                                      }}
+                                    />
+                                    <span className="text-xs text-muted-foreground">hours (1–23)</span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Day checkboxes for specific_days */}
+                              {schedulePreset === "specific_days" && (
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Which days?</Label>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                      { label: "Mon", value: 1 },
+                                      { label: "Tue", value: 2 },
+                                      { label: "Wed", value: 3 },
+                                      { label: "Thu", value: 4 },
+                                      { label: "Fri", value: 5 },
+                                      { label: "Sat", value: 6 },
+                                      { label: "Sun", value: 0 },
+                                    ].map(({ label, value }) => {
+                                      const selected = scheduleSelectedDays.includes(value);
+                                      return (
+                                        <button
+                                          key={value}
+                                          className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                            selected
+                                              ? "border-primary bg-primary text-primary-foreground"
+                                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                          }`}
+                                          onClick={() => {
+                                            const next = selected
+                                              ? scheduleSelectedDays.filter((d) => d !== value)
+                                              : [...scheduleSelectedDays, value];
+                                            setScheduleSelectedDays(next);
+                                            setCronExpression(presetToCron(schedulePreset, scheduleHour, scheduleInterval, next));
+                                          }}
+                                        >
+                                          {label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Time picker — for day/weekday/specific_days */}
+                              {(schedulePreset === "every_day" || schedulePreset === "every_weekday" || schedulePreset === "specific_days") && (
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">At what time?</Label>
+                                  <select
+                                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                    value={scheduleHour}
+                                    onChange={(e) => {
+                                      const h = parseInt(e.target.value);
+                                      setScheduleHour(h);
+                                      setCronExpression(presetToCron(schedulePreset, h, scheduleInterval, scheduleSelectedDays));
+                                    }}
+                                  >
+                                    {Array.from({ length: 24 }, (_, i) => {
+                                      const h = i % 12 || 12;
+                                      const ampm = i < 12 ? "AM" : "PM";
+                                      return <option key={i} value={i}>{`${h}:00 ${ampm}`}</option>;
+                                    })}
+                                  </select>
+                                </div>
+                              )}
+
+                              {/* Custom cron expression input */}
+                              {schedulePreset === "custom" && (
+                                <div className="space-y-2">
+                                  <Label className="text-xs">Cron expression</Label>
+                                  <Input
+                                    className="font-mono text-sm"
+                                    placeholder="0 */8 * * *"
+                                    value={cronExpression}
+                                    onChange={(e) => setCronExpression(e.target.value)}
+                                  />
+                                  <div className="rounded-md border bg-background p-2 space-y-1">
+                                    <p className="text-[10px] font-medium text-muted-foreground">Format: <code>minute  hour  day-of-month  month  day-of-week</code></p>
+                                    <div className="text-[10px] text-muted-foreground space-y-0.5">
+                                      <p><code className="text-foreground">*/5 * * * *</code> — every 5 minutes</p>
+                                      <p><code className="text-foreground">0 */8 * * *</code> — every 8 hours</p>
+                                      <p><code className="text-foreground">0 9 * * *</code> — every day at 9:00 AM</p>
+                                      <p><code className="text-foreground">0 9 * * 1-5</code> — weekdays at 9:00 AM</p>
+                                      <p><code className="text-foreground">0 9 * * 1,3,5</code> — Mon, Wed, Fri at 9:00 AM</p>
+                                      <p><code className="text-foreground">0 9 1 * *</code> — 1st of each month at 9:00 AM</p>
+                                    </div>
+                                  </div>
+                                  {cronExpression && (
+                                    <div className="flex items-center gap-1.5 rounded-md bg-primary/10 px-3 py-2">
+                                      <span className="text-[11px] font-medium text-primary">
+                                        ✓ {describeCron(cronExpression)}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Human-readable summary for non-custom presets */}
+                              {schedulePreset !== "custom" && (
+                                <div className="rounded-md bg-primary/10 px-3 py-2 space-y-0.5">
+                                  <span className="text-[11px] font-medium text-primary block">
+                                    ✓ {scheduleLabel(schedulePreset, scheduleHour, scheduleInterval, scheduleSelectedDays, cronExpression)}
+                                  </span>
+                                  <span className="text-[10px] text-primary/70 block">
+                                    Timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                                  </span>
+                                </div>
+                              )}
+                              {schedulePreset === "custom" && cronExpression && (
+                                <p className="text-[10px] text-muted-foreground">
+                                  Timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                                </p>
+                              )}
                             </div>
                           )}
+
                           <div className="space-y-1.5">
                             <Label className="text-xs">Input Variables</Label>
                             <p className="text-[10px] text-muted-foreground">

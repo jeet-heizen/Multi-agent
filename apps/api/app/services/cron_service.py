@@ -45,16 +45,34 @@ def get_scheduler() -> AsyncIOScheduler:
     return _scheduler
 
 
+def _user_tz(user: object | None) -> str:
+    """Extract timezone from a User record, falling back to UTC."""
+    tz = getattr(user, "timezone", None) or "UTC"
+    return tz if tz != "Asia/Calcutta" else "UTC"
+
+
 async def init_scheduler() -> None:
     scheduler = get_scheduler()
-    jobs = await prisma.cronjob.find_many(where={"enabled": True})
+
+    # Load all cron jobs with their user timezone
+    jobs = await prisma.cronjob.find_many(
+        where={"enabled": True},
+        include={"user": True},  # type: ignore[arg-type]
+    )
     for job in jobs:
-        _add_job_to_scheduler(scheduler, job)
+        _add_job_to_scheduler(scheduler, job, tz=_user_tz(getattr(job, "user", None)))
+
+    # Load all workflow crons with their stored timezone (falls back to user tz)
     workflows = await prisma.workflow.find_many(
-        where={"enabled": True, "triggerType": "cron"}  # type: ignore[arg-type]
+        where={"enabled": True, "triggerType": "cron"},  # type: ignore[arg-type]
+        include={"user": True},  # type: ignore[arg-type]
     )
     for wf in workflows:
-        _add_workflow_job_to_scheduler(scheduler, wf)
+        wf_tz = getattr(wf, "timezone", None) or _user_tz(getattr(wf, "user", None))
+        if wf_tz == "Asia/Calcutta":
+            wf_tz = "UTC"
+        _add_workflow_job_to_scheduler(scheduler, wf, tz=wf_tz)
+
     scheduler.start()
     logger.info(
         "Cron scheduler started with %d cron jobs and %d workflow crons",
@@ -79,10 +97,10 @@ def validate_cron_expression(expr: str) -> bool:
         return False
 
 
-def _add_job_to_scheduler(scheduler: AsyncIOScheduler, job: object) -> None:
+def _add_job_to_scheduler(scheduler: AsyncIOScheduler, job: object, tz: str = "UTC") -> None:
     try:
-        trigger = CronTrigger.from_crontab(job.cronExpression)  # type: ignore[union-attr]
-    except ValueError:
+        trigger = CronTrigger.from_crontab(job.cronExpression, timezone=tz)  # type: ignore[union-attr]
+    except (ValueError, Exception):
         logger.warning("Invalid cron expression for job %s: %s", job.id, job.cronExpression)  # type: ignore[union-attr]
         return
     scheduler.add_job(
@@ -98,14 +116,14 @@ def _workflow_job_id(workflow_id: str) -> str:
     return f"workflow:{workflow_id}"
 
 
-def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object) -> None:
+def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object, tz: str = "UTC") -> None:
     expr = wf.cronExpression  # type: ignore[union-attr]
     if not expr:
         logger.warning("No cron expression for workflow %s", wf.id)  # type: ignore[union-attr]
         return
     try:
-        trigger = CronTrigger.from_crontab(expr)
-    except ValueError:
+        trigger = CronTrigger.from_crontab(expr, timezone=tz)
+    except Exception:
         logger.warning(
             "Invalid cron expression for workflow %s: %s",
             wf.id,
@@ -123,10 +141,13 @@ def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object) -> N
 
 async def register_cron_job(job_id: str) -> None:
     scheduler = get_scheduler()
-    job = await prisma.cronjob.find_unique(where={"id": job_id})
+    job = await prisma.cronjob.find_unique(
+        where={"id": job_id},
+        include={"user": True},  # type: ignore[arg-type]
+    )
     if job is None or not job.enabled:
         return
-    _add_job_to_scheduler(scheduler, job)
+    _add_job_to_scheduler(scheduler, job, tz=_user_tz(getattr(job, "user", None)))
 
 
 async def unregister_cron_job(job_id: str) -> None:
@@ -139,10 +160,16 @@ async def unregister_cron_job(job_id: str) -> None:
 
 async def register_workflow_cron(workflow_id: str) -> None:
     scheduler = get_scheduler()
-    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    wf = await prisma.workflow.find_unique(
+        where={"id": workflow_id},
+        include={"user": True},  # type: ignore[arg-type]
+    )
     if wf is None or not wf.enabled or wf.triggerType != "cron" or not wf.cronExpression:
         return
-    _add_workflow_job_to_scheduler(scheduler, wf)
+    wf_tz = getattr(wf, "timezone", None) or _user_tz(getattr(wf, "user", None))
+    if wf_tz == "Asia/Calcutta":
+        wf_tz = "UTC"
+    _add_workflow_job_to_scheduler(scheduler, wf, tz=wf_tz)
 
 
 async def unregister_workflow_cron(workflow_id: str) -> None:

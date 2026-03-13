@@ -293,6 +293,7 @@ model Workflow {
   graph          Json
   triggerType    String   @default("manual")
   cronExpression String?
+  timezone       String?  @default("UTC")
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
