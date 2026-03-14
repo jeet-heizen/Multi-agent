@@ -628,7 +628,7 @@ async def rerun_workflow_node(
                 variables = {**node_vars, **variables}
 
     result = await _execute_single_node(
-        user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables
+        user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables, workflow_name=wf.name
     )
     return result
 
@@ -680,6 +680,7 @@ async def run_workflow(
                             node=node,
                             node_outputs=node_outputs,
                             variables=variables,
+                            workflow_name=workflow_name,
                         )
                     except Exception as exc:
                         logger.exception("Node %s execution failed", nid)
@@ -833,6 +834,7 @@ async def stream_workflow_run(
                             node=node,
                             node_outputs=node_outputs,
                             variables=variables,
+                            workflow_name=workflow_name,
                         )
                     except Exception as exc:
                         logger.exception("Node %s execution failed (stream)", nid)
@@ -986,13 +988,14 @@ async def _execute_single_node(
     node: dict[str, Any],
     node_outputs: dict[str, Any],
     variables: dict[str, Any],
+    workflow_name: str | None = None,
 ) -> dict[str, Any]:
     node_type = node.get("type", "")
     if node_type in ("start", "end"):
         return {"status": "completed"}
     if node_type == "agent_call":
         return await _execute_agent_node(
-            user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
+            user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables, workflow_name=workflow_name
         )
     if node_type == "tool_call":
         return await _execute_tool_node(
@@ -1075,6 +1078,16 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
                 if val is not None:
                     str_val = json.dumps(val) if not isinstance(val, str) else val
                     rendered = rendered.replace(match.group(0), str_val)
+
+        # Resolve {{anyNodeId.variables.varName}} — AI sometimes generates this anti-pattern
+        # instead of the correct {{varName}} syntax. Start nodes are never in previous_outputs
+        # so the dot-pattern above can't handle this. Resolve from the variables dict directly.
+        node_vars_pattern = re.compile(r"\{\{[a-zA-Z0-9_-]+\.variables\.([a-zA-Z0-9_]+)\}\}")
+        for match in node_vars_pattern.finditer(rendered):
+            var_name = match.group(1)
+            if var_name in variables:
+                str_val = str(variables[var_name]) if not isinstance(variables[var_name], str) else variables[var_name]
+                rendered = rendered.replace(match.group(0), str_val)
 
         # Replace user-defined variables: {{variableName}}
         for var_name, var_value in variables.items():
@@ -1229,6 +1242,7 @@ async def _execute_agent_node(
     node: dict[str, Any],
     previous_outputs: dict[str, Any],
     variables: dict[str, Any] | None = None,
+    workflow_name: str | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     raw_agent_id = data.get("agentId")
@@ -1265,7 +1279,7 @@ async def _execute_agent_node(
             data={
                 "userId": user_id,
                 "agentId": agent_id,
-                "title": f"[Workflow] {node.get('id', 'step')}",
+                "title": f"[Workflow] {workflow_name or node.get('id', 'step')}",
                 "channel": "workflow",
             }
         )
