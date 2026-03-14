@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, cast
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from prisma.errors import DataError
 
 from app.services.workflow_service import WorkflowError, ai_edit_workflow, create_workflow, update_workflow
 from app.tools.types import ToolContext
 from app.db.client import prisma
+
+_OBJECT_ID_RE = re.compile(r"^[0-9a-fA-F]{24}$")
 
 
 class WorkflowCreateInput(BaseModel):
@@ -74,11 +78,21 @@ class WorkflowCreateTool:
 
 
 class WorkflowRunInput(BaseModel):
-    workflow_id: str = Field(description="The ID of the workflow to run.")
+    workflow_id: str = Field(description="The ID of the workflow to run. Must be the 24-character hex ObjectID, NOT the workflow name.")
     variables: dict[str, str] | None = Field(
         default=None,
         description="Optional variable values for the workflow's start node.",
     )
+
+    @field_validator("workflow_id")
+    @classmethod
+    def validate_object_id(cls, v: str) -> str:
+        if not _OBJECT_ID_RE.match(v):
+            raise ValueError(
+                f"Invalid workflow_id '{v}'. The workflow_id must be the 24-character hex database ID, "
+                "not the workflow name. Use workflow_list_runs or check the workflow URL to find the correct ID."
+            )
+        return v
 
 
 @dataclass(frozen=True)
@@ -94,7 +108,10 @@ class WorkflowRunTool:
         from app.services.workflow_service import run_workflow
 
         p = cast(WorkflowRunInput, payload)
-        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        try:
+            wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        except DataError as exc:
+            return {"error": f"Invalid workflow ID: {exc}", "ran": False}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found", "ran": False}
         try:
@@ -115,13 +132,23 @@ class WorkflowRunTool:
 
 
 class WorkflowListRunsInput(BaseModel):
-    workflow_id: str = Field(description="The ID of the workflow to fetch runs for.")
+    workflow_id: str = Field(description="The ID of the workflow to fetch runs for. Must be the 24-character hex ObjectID, NOT the workflow name.")
     limit: int = Field(
         default=5,
         ge=1,
         le=20,
         description="Maximum number of recent runs to return (default 5, max 20).",
     )
+
+    @field_validator("workflow_id")
+    @classmethod
+    def validate_object_id(cls, v: str) -> str:
+        if not _OBJECT_ID_RE.match(v):
+            raise ValueError(
+                f"Invalid workflow_id '{v}'. The workflow_id must be the 24-character hex database ID, "
+                "not the workflow name."
+            )
+        return v
 
 
 @dataclass(frozen=True)
@@ -138,7 +165,10 @@ class WorkflowListRunsTool:
         import json
 
         p = cast(WorkflowListRunsInput, payload)
-        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        try:
+            wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        except DataError as exc:
+            return {"error": f"Invalid workflow ID: {exc}"}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found"}
 
@@ -171,8 +201,18 @@ class WorkflowListRunsTool:
 
 
 class WorkflowUpdateInput(BaseModel):
-    workflow_id: str = Field(description="The ID of the workflow to update.")
+    workflow_id: str = Field(description="The ID of the workflow to update. Must be the 24-character hex ObjectID, NOT the workflow name.")
     name: str | None = Field(default=None, max_length=200, description="New name for the workflow.")
+
+    @field_validator("workflow_id")
+    @classmethod
+    def validate_object_id(cls, v: str) -> str:
+        if not _OBJECT_ID_RE.match(v):
+            raise ValueError(
+                f"Invalid workflow_id '{v}'. The workflow_id must be the 24-character hex database ID, "
+                "not the workflow name."
+            )
+        return v
     graph: dict[str, Any] | None = Field(
         default=None,
         description="Updated workflow graph with 'nodes' and 'edges' arrays.",
@@ -203,7 +243,10 @@ class WorkflowUpdateTool:
 
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         p = cast(WorkflowUpdateInput, payload)
-        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        try:
+            wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        except DataError as exc:
+            return {"error": f"Invalid workflow ID: {exc}", "updated": False}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found", "updated": False}
         data: dict[str, Any] = {}
@@ -236,6 +279,57 @@ class WorkflowUpdateTool:
             "trigger_type": updated.triggerType,
             "cron_expression": updated.cronExpression,
             "url": f"/workflows?id={updated.id}",
+        }
+
+
+class WorkflowListInput(BaseModel):
+    name_filter: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Optional substring to filter workflows by name (case-insensitive).",
+    )
+    limit: int = Field(
+        default=20,
+        ge=1,
+        le=50,
+        description="Maximum number of workflows to return (default 20, max 50).",
+    )
+
+
+@dataclass(frozen=True)
+class WorkflowListTool:
+    name: str = "workflow_list"
+    description: str = (
+        "List the user's workflows to find their IDs. "
+        "Use this when you need the workflow_id for another tool and only have the workflow name. "
+        "Returns workflow IDs, names, and trigger types."
+    )
+    input_model: type[BaseModel] = WorkflowListInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        p = cast(WorkflowListInput, payload)
+        where: dict[str, Any] = {"userId": ctx.user_id}
+        workflows = await prisma.workflow.find_many(
+            where=where,
+            order={"updatedAt": "desc"},
+            take=p.limit,
+        )
+        if p.name_filter:
+            name_lower = p.name_filter.lower()
+            workflows = [wf for wf in workflows if name_lower in wf.name.lower()]
+
+        return {
+            "total": len(workflows),
+            "workflows": [
+                {
+                    "id": wf.id,
+                    "name": wf.name,
+                    "trigger_type": wf.triggerType,
+                    "enabled": wf.enabled,
+                    "url": f"/workflows?id={wf.id}",
+                }
+                for wf in workflows
+            ],
         }
 
 
