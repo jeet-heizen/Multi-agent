@@ -46,6 +46,7 @@ from app.services.title_service import generate_title
 from app.services.browser_session_service import get_or_create_session
 from app.llm.langgraph.usage_tracker import RunUsageTracker
 from app.services.usage_service import log_usage
+from app.services.usage_event_service import log_usage_event_best_effort
 
 router = APIRouter()
 
@@ -187,6 +188,22 @@ async def _build_mention_context(mentions: list[MentionItem], user_id: str) -> t
                     "title": mention.name or page.title or "Page",
                     "view_url": view_url,
                 })
+        elif mention.type == "agent":
+            agent = await prisma.agent.find_unique(where={"id": mention.id})
+            if agent and agent.userId == user_id:
+                agent_parts = [
+                    f"--- AGENT: \"{mention.name}\" (id: {mention.id}) ---\n"
+                ]
+                if agent.description:
+                    agent_parts.append(f"Description: {agent.description}\n")
+                if agent.systemPrompt:
+                    agent_parts.append(f"System Prompt: {agent.systemPrompt}\n")
+                agent_parts.append(
+                    f"The user has explicitly requested that \"{mention.name}\" handles this task. "
+                    f"You MUST delegate this request to the \"{mention.name}\" sub-agent immediately. "
+                    f"Do not handle it yourself — pass it directly to \"{mention.name}\".\n"
+                )
+                parts.append("".join(agent_parts))
         elif mention.type == "workflow":
             wf = await prisma.workflow.find_unique(where={"id": mention.id})
             if wf and wf.userId == user_id:
@@ -406,6 +423,21 @@ async def run_chat_turn(
 
     mention_context, referenced_pages = await _build_mention_context(payload.mentions, user_id=current_user.id)
     mention_names = [m.name for m in payload.mentions] if payload.mentions else None
+
+    # Log each @mention as a UsageEvent so the suggestions endpoint can surface
+    # recently-used items. Fire-and-forget — never block the chat response.
+    for mention in (payload.mentions or []):
+        await log_usage_event_best_effort(
+            user_id=current_user.id,
+            conversation_id=conversation_id,
+            agent_id=None,
+            kind="mention",
+            target_type=mention.type,
+            name=mention.name,
+            target_id=mention.id,
+            status="ok",
+            meta=None,
+        )
 
     chat_usage = RunUsageTracker()
 

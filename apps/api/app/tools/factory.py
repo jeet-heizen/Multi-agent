@@ -33,7 +33,7 @@ from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTo
 from app.tools.builtin.telegram_tools import TelegramSendMessageTool
 from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.scraping_tools import SerperSearchTool, FirecrawlScrapeTool, FirecrawlCrawlTool
-from app.tools.builtin.workflows_tools import WorkflowBuildTool, WorkflowCreateTool, WorkflowListRunsTool, WorkflowRunTool, WorkflowUpdateTool
+from app.tools.builtin.workflows_tools import WorkflowBuildTool, WorkflowCreateTool, WorkflowListRunsTool, WorkflowListTool, WorkflowRunTool, WorkflowUpdateTool
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.builtin.connectors_tools import ConnectorsStatusTool
 from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool
@@ -93,6 +93,7 @@ def _builtin_tool_instances() -> list:
             WorkflowBuildTool(),
             WorkflowCreateTool(),
             WorkflowListRunsTool(),
+            WorkflowListTool(),
             WorkflowRunTool(),
             WorkflowUpdateTool(),
             PageCreateTool(),

@@ -34,7 +34,7 @@ def parse_metadata(raw: Any) -> dict[str, Any] | None:
 
 
 class MentionItem(BaseModel):
-    type: Literal["page", "workflow"]
+    type: Literal["page", "workflow", "agent"]
     id: str
     name: str
 

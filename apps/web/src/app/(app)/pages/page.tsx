@@ -2,16 +2,30 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, Loader2, LayoutDashboard } from "lucide-react";
+import { Plus, Loader2, LayoutDashboard, Heart, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { createPage, deletePage, listPages } from "@/features/pages/api/pages-api";
+import { createPage, listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
+
+function formatUpdatedAt(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return "Updated just now";
+  if (diffMin < 60) return `Updated ${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs < 24) return `Updated ${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  if (diffDays === 1) return "Updated yesterday";
+  if (diffDays < 7) return `Updated ${diffDays}d ago`;
+  return `Updated ${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+}
 
 export default function PagesPage(): React.JSX.Element {
   const router = useRouter();
@@ -22,6 +36,14 @@ export default function PagesPage(): React.JSX.Element {
   const [description, setDescription] = React.useState("");
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [favoritePageIds, setFavoritePageIds] = React.useState<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    const stored = localStorage.getItem("favorite-page-ids");
+    if (stored) {
+      try { setFavoritePageIds(new Set(JSON.parse(stored) as string[])); } catch { /* ignore */ }
+    }
+  }, []);
 
   React.useEffect(() => {
     listPages()
@@ -29,6 +51,26 @@ export default function PagesPage(): React.JSX.Element {
       .catch((e) => setError(String(e)))
       .finally(() => setIsLoading(false));
   }, []);
+
+  function toggleFavorite(pageId: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    setFavoritePageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pageId)) { next.delete(pageId); } else { next.add(pageId); }
+      localStorage.setItem("favorite-page-ids", JSON.stringify([...next]));
+      return next;
+    });
+  }
+
+  const sortedPages = React.useMemo(() => {
+    return [...pages].sort((a, b) => {
+      const aFav = favoritePageIds.has(a.id);
+      const bFav = favoritePageIds.has(b.id);
+      if (aFav && !bFav) return -1;
+      if (!aFav && bFav) return 1;
+      return 0;
+    });
+  }, [pages, favoritePageIds]);
 
   async function handleCreate() {
     if (!title.trim() || isGenerating) return;
@@ -47,17 +89,6 @@ export default function PagesPage(): React.JSX.Element {
       setError(String(e));
     } finally {
       setIsGenerating(false);
-    }
-  }
-
-  async function handleDelete(pageId: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    setPages((prev) => prev.filter((p) => p.id !== pageId));
-    try {
-      await deletePage(pageId);
-    } catch {
-      // Re-fetch on failure
-      listPages().then(setPages).catch(() => null);
     }
   }
 
@@ -98,35 +129,48 @@ export default function PagesPage(): React.JSX.Element {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {pages.map((page) => (
-              <Card
-                key={page.id}
-                className="cursor-pointer transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-muted/50"
-                onClick={() => router.push(`/pages/${page.id}`)}
-              >
-                <CardContent className="flex items-start justify-between p-4">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{page.title}</p>
-                    {page.description && (
-                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                        {page.description}
-                      </p>
-                    )}
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {new Date(page.updatedAt).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="ml-2 shrink-0 text-muted-foreground hover:text-destructive"
-                    onClick={(e) => void handleDelete(page.id, e)}
+            {sortedPages.map((page) => {
+              const isFav = favoritePageIds.has(page.id);
+              return (
+                <div
+                  key={page.id}
+                  className="group relative cursor-pointer rounded-xl border border-border bg-card p-4 transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                  onClick={() => router.push(`/pages/${page.id}`)}
+                >
+                  {/* Favorite button – top right */}
+                  <button
+                    type="button"
+                    className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                    onClick={(e) => toggleFavorite(page.id, e)}
+                    aria-label={isFav ? "Unfavorite" : "Favorite"}
                   >
-                    <Trash2 className="size-4" />
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
+                    <Heart
+                      className={isFav ? "size-4 fill-pink-500 text-pink-500" : "size-4"}
+                    />
+                  </button>
+
+                  {/* Title */}
+                  <div className="mb-1 pr-8">
+                    <p className="truncate text-sm font-semibold leading-tight">{page.title}</p>
+                  </div>
+
+                  {/* Description */}
+                  {page.description ? (
+                    <p className="mb-3 line-clamp-2 text-xs text-muted-foreground italic">
+                      {page.description}
+                    </p>
+                  ) : (
+                    <div className="mb-3" />
+                  )}
+
+                  {/* Bottom left: last updated */}
+                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <Clock className="size-3 shrink-0" />
+                    {formatUpdatedAt(page.updatedAt)}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
         {error && (

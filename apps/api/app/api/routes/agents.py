@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from prisma import Json
 from prisma.models import User
 
 from app.api.deps import get_current_user
+from app.db.client import prisma
 from app.llm.langgraph.model import PROVIDER_MODELS
 from app.schemas.agents import AgentCreateRequest, AgentPublic, AgentUpdateRequest, coerce_agent_kind
 from app.services.agent_library.service import get_template
@@ -10,11 +13,56 @@ from app.services.agent_tooling_service import get_agent_tooling
 
 router = APIRouter()
 
+_FAVORITES_KEY = "favoriteAgentIds"
+
+
+class FavoritesPayload(BaseModel):
+    agentIds: list[str]
+
 
 @router.get("/providers", response_model=dict[str, list[str]])
 async def get_providers(current_user: User = Depends(get_current_user)) -> dict[str, list[str]]:
     """Returns the map of supported providers to their available model names."""
     return PROVIDER_MODELS
+
+
+@router.get("/favorites", response_model=list[str])
+async def get_favorites(current_user: User = Depends(get_current_user)) -> list[str]:
+    """Returns the list of agent IDs the current user has favorited."""
+    record = await prisma.userconfig.find_unique(
+        where={"userId_key": {"userId": current_user.id, "key": _FAVORITES_KEY}}
+    )
+    if record is None:
+        return []
+    value = record.valueJson
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    return []
+
+
+@router.put("/favorites", response_model=list[str])
+async def put_favorites(
+    payload: FavoritesPayload,
+    current_user: User = Depends(get_current_user),
+) -> list[str]:
+    """Replaces the current user's favorited agent IDs."""
+    existing = await prisma.userconfig.find_unique(
+        where={"userId_key": {"userId": current_user.id, "key": _FAVORITES_KEY}}
+    )
+    if existing is None:
+        await prisma.userconfig.create(
+            data={
+                "userId": current_user.id,
+                "key": _FAVORITES_KEY,
+                "valueJson": Json(payload.agentIds),
+            }
+        )
+    else:
+        await prisma.userconfig.update(
+            where={"id": existing.id},
+            data={"valueJson": Json(payload.agentIds)},
+        )
+    return payload.agentIds
 
 
 @router.get("", response_model=list[AgentPublic])

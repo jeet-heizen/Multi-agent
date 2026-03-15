@@ -15,13 +15,14 @@ import {
   createConversation,
   deleteConversation,
   getUploadUrl,
+  getMentionSuggestions,
   listConversations,
   listMessages,
   renameConversation,
   runTurnStream,
   uploadFile,
 } from "@/features/chat/api/chat-api";
-import type { MentionItem } from "@/features/chat/api/chat-api";
+import type { MentionItem, MentionSuggestion } from "@/features/chat/api/chat-api";
 import type { ActivityItemRaw, AttachmentItem, Artifact, ConversationChannel, ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 import { ArtifactCard } from "./artifact-card";
 import { listPages } from "@/features/pages/api/pages-api";
@@ -392,6 +393,7 @@ function formatRunTimestamp(dateStr: string): string {
 }
 
 function renderContentWithMentionPills(content: string, variant: "user" | "assistant" = "user") {
+  // Support encoded type prefix: <@page:Name>, <@workflow:Name>, <@agent:Name>, or legacy <@Name>
   const parts = content.split(/(<@[^>]+>)/g);
   if (parts.length === 1) return <span className="whitespace-pre-wrap">{content}</span>;
   return (
@@ -399,18 +401,28 @@ function renderContentWithMentionPills(content: string, variant: "user" | "assis
       {parts.map((part, i) => {
         const match = part.match(/^<@(.+)>$/);
         if (match) {
+          const raw = match[1];
+          const typeMatch = raw.match(/^(page|workflow|agent):(.+)$/);
+          const mentionType = typeMatch ? typeMatch[1] : "workflow";
+          const mentionName = typeMatch ? typeMatch[2] : raw;
+          const isAgent = mentionType === "agent";
           return (
             <span
               key={i}
               className={[
                 "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium align-middle mx-0.5",
                 variant === "user"
-                  ? "bg-primary-foreground/20 text-primary-foreground"
-                  : "border border-primary/30 bg-primary/10 text-primary",
+                  ? isAgent ? "bg-purple-500/20 text-purple-200" : "bg-primary-foreground/20 text-primary-foreground"
+                  : isAgent ? "border border-purple-500/30 bg-purple-500/10 text-purple-400" : "border border-primary/30 bg-primary/10 text-primary",
               ].join(" ")}
             >
-              <GitBranch className="size-3 inline" />
-              {match[1]}
+              {mentionType === "page"
+                ? <FileText className="size-3 inline" />
+                : mentionType === "workflow"
+                ? <GitBranch className="size-3 inline" />
+                : <Bot className="size-3 inline" />
+              }
+              {mentionName}
             </span>
           );
         }
@@ -565,6 +577,8 @@ function ChatInner(): React.JSX.Element {
   const [mentionIndex, setMentionIndex] = React.useState(0);
   const [pages, setPages] = React.useState<PagePublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
+  const [mentionAgents, setMentionAgents] = React.useState<AgentPublic[]>([]);
+  const [mentionSuggestions, setMentionSuggestions] = React.useState<MentionSuggestion[]>([]);
 
   const [pendingAttachments, setPendingAttachments] = React.useState<AttachmentItem[]>([]);
   const [uploading, setUploading] = React.useState(false);
@@ -741,22 +755,45 @@ function ChatInner(): React.JSX.Element {
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
-    Promise.all([listPages(), listWorkflows()]).then(([p, w]) => {
+    Promise.all([listPages(), listWorkflows(), listAgents(), getMentionSuggestions()]).then(([p, w, a, s]) => {
       setPages(p);
       setWorkflows(w);
+      setMentionAgents(a.filter((ag) => ag.kind === "sub"));
+      setMentionSuggestions(s);
     }).catch(() => {/* silently ignore */});
   }, [state.status]);
 
-  const mentionItems = React.useMemo(() => {
-    const q = (mentionQuery ?? "").toLowerCase();
+  const { mentionItems, mentionHiddenCount } = React.useMemo(() => {
+    const q = (mentionQuery ?? "").toLowerCase().trim();
+
+    if (!q) {
+      // No query — show the server-curated suggestions (pinned + recent, diversity-balanced).
+      // Validate each suggestion still exists in the locally-loaded lists so stale IDs don't appear.
+      const validPageIds = new Set(pages.map((p) => p.id));
+      const validWfIds = new Set(workflows.map((w) => w.id));
+      const validAgentIds = new Set(mentionAgents.map((a) => a.id));
+      const visible = mentionSuggestions.filter((s) =>
+        s.type === "page" ? validPageIds.has(s.id)
+        : s.type === "workflow" ? validWfIds.has(s.id)
+        : validAgentIds.has(s.id)
+      );
+      const totalAll = pages.length + workflows.length + mentionAgents.length;
+      return { mentionItems: visible, mentionHiddenCount: Math.max(0, totalAll - visible.length) };
+    }
+
+    // Query typed — full type-ahead search across all items, no cap.
     const pageItems = pages
       .filter((p) => p.title.toLowerCase().includes(q))
-      .map((p) => ({ type: "page" as const, id: p.id, name: p.title }));
+      .map((p) => ({ type: "page" as const, id: p.id, name: p.title, pinned: false, recent: false }));
     const wfItems = workflows
       .filter((w) => w.name.toLowerCase().includes(q))
-      .map((w) => ({ type: "workflow" as const, id: w.id, name: w.name }));
-    return [...pageItems, ...wfItems].slice(0, 8);
-  }, [mentionQuery, pages, workflows]);
+      .map((w) => ({ type: "workflow" as const, id: w.id, name: w.name, pinned: false, recent: false }));
+    const agentItems = mentionAgents
+      .filter((a) => a.name.toLowerCase().includes(q))
+      .map((a) => ({ type: "agent" as const, id: a.id, name: a.name, pinned: false, recent: false }));
+    const all = [...pageItems, ...wfItems, ...agentItems];
+    return { mentionItems: all, mentionHiddenCount: 0 };
+  }, [mentionQuery, pages, workflows, mentionAgents, mentionSuggestions]);
 
   React.useEffect(() => {
     setMentionIndex(mentionItems.length - 1);
@@ -933,7 +970,7 @@ function ChatInner(): React.JSX.Element {
     setError(null);
 
     const mentionPrefix = sentMentions.length > 0
-      ? sentMentions.map((m) => `<@${m.name}>`).join(" ") + " "
+      ? sentMentions.map((m) => `<@${m.type}:${m.name}>`).join(" ") + " "
       : "";
     const displayContent = (mentionPrefix + content).trim();
 
@@ -1561,10 +1598,16 @@ function ChatInner(): React.JSX.Element {
                 {mentionQuery !== null && mentionItems.length > 0 && (
                   <div className="absolute bottom-full left-0 mb-1 w-72 overflow-hidden rounded-lg border border-border bg-popover shadow-lg z-50">
                     <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground border-b border-border">
-                      Pages &amp; Workflows
+                      Pages, Workflows &amp; Agents
                     </div>
                     {mentionItems.map((item, i) => {
                       const active = i === mentionIndex;
+                      const iconBg = active
+                        ? item.type === "page" ? "bg-blue-500/20" : item.type === "workflow" ? "bg-orange-500/20" : "bg-purple-500/20"
+                        : "bg-muted";
+                      const iconColor = active
+                        ? item.type === "page" ? "text-blue-400" : item.type === "workflow" ? "text-orange-400" : "text-purple-400"
+                        : "text-muted-foreground";
                       return (
                         <button
                           key={item.id}
@@ -1577,22 +1620,33 @@ function ChatInner(): React.JSX.Element {
                           onMouseDown={(e) => { e.preventDefault(); selectMention(item); }}
                           onMouseEnter={() => setMentionIndex(i)}
                         >
-                          <div className={[
-                            "flex size-6 items-center justify-center rounded-md shrink-0",
-                            active
-                              ? item.type === "page" ? "bg-blue-500/20" : "bg-orange-500/20"
-                              : "bg-muted",
-                          ].join(" ")}>
+                          <div className={`flex size-6 items-center justify-center rounded-md shrink-0 ${iconBg}`}>
                             {item.type === "page"
-                              ? <FileText className={`size-3.5 ${active ? "text-blue-400" : "text-muted-foreground"}`} />
-                              : <GitBranch className={`size-3.5 ${active ? "text-orange-400" : "text-muted-foreground"}`} />
+                              ? <FileText className={`size-3.5 ${iconColor}`} />
+                              : item.type === "workflow"
+                              ? <GitBranch className={`size-3.5 ${iconColor}`} />
+                              : <Bot className={`size-3.5 ${iconColor}`} />
                             }
                           </div>
-                          <span className="truncate">{item.name}</span>
-                          <span className={`ml-auto text-[10px] shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`}>{item.type}</span>
+                          <span className="truncate flex-1">{item.name}</span>
+                          <span className="flex items-center gap-1 shrink-0 ml-1">
+                            {"pinned" in item && item.pinned && (
+                              <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-400">pinned</span>
+                            )}
+                            {"recent" in item && item.recent && !("pinned" in item && item.pinned) && (
+                              <span className="text-[9px] font-semibold uppercase tracking-wide text-emerald-400">recent</span>
+                            )}
+                            <span className={`text-[10px] ${active ? "text-primary" : "text-muted-foreground"}`}>{item.type}</span>
+                          </span>
                         </button>
                       );
                     })}
+                    {mentionHiddenCount > 0 && (
+                      <div className="px-3 py-1.5 text-[10px] text-muted-foreground border-t border-border bg-muted/30 flex items-center gap-1">
+                        <Search className="size-3 shrink-0" />
+                        {mentionHiddenCount} more — type to search
+                      </div>
+                    )}
                   </div>
                 )}
                 <input
@@ -1646,9 +1700,14 @@ function ChatInner(): React.JSX.Element {
                     {mentions.map((m) => (
                       <span
                         key={m.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-xs text-primary select-none whitespace-nowrap shrink-0"
+                        className={[
+                          "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs select-none whitespace-nowrap shrink-0",
+                          m.type === "agent"
+                            ? "border-purple-500/30 bg-purple-500/10 text-purple-400"
+                            : "border-primary/30 bg-primary/10 text-primary",
+                        ].join(" ")}
                       >
-                        {m.type === "page" ? <FileText className="size-3" /> : <GitBranch className="size-3" />}
+                        {m.type === "page" ? <FileText className="size-3" /> : m.type === "workflow" ? <GitBranch className="size-3" /> : <Bot className="size-3" />}
                         {m.name}
                         <button
                           onClick={(e) => { e.stopPropagation(); removeMention(m.id); }}

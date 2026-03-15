@@ -47,6 +47,8 @@ import {
   listProviders,
   updateAgent,
   deleteAgent,
+  getFavoriteAgentIds,
+  setFavoriteAgentIds,
 } from "@/features/agents/api/agents-api";
 import type { ProviderModelsMap } from "@/features/agents/api/agents-api";
 import { listBuiltinTools } from "@/features/agents/api/tools-api";
@@ -195,19 +197,21 @@ export default function TeamPage(): React.JSX.Element {
     async function load() {
       setIsLoading(true);
       try {
-        const [a, t, u, s, p, r] = await Promise.all([
+        const [a, t, u, s, p, r, favIds] = await Promise.all([
           listAgents(),
           listBuiltinTools(),
           listUserTools(),
           listSkills(),
           listProviders(),
           getUsageRankings({ days: 30 }).catch(() => null),
+          getFavoriteAgentIds().catch(() => [] as string[]),
         ]);
         setAgents(a);
         setBuiltinTools(t);
         setCustomTools(u);
         setSkills(s);
         setProviders(p);
+        setFavoriteIds(new Set(favIds));
         if (r) {
           const toolMap = new Map<string, number>();
           for (const item of r.tools) {
@@ -375,6 +379,7 @@ export default function TeamPage(): React.JSX.Element {
       } else {
         next.add(agentId);
       }
+      setFavoriteAgentIds([...next]).catch(() => null);
       return next;
     });
   }

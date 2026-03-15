@@ -440,10 +440,32 @@ Common cron expressions:
 ## Node types
 - "start" — entry point. data: variables (dict of {{name: default_value}})
 - "end" — terminal node
-- "agent_call" — calls an AI agent. data: agentId (string), label, prompt (string, may use {{{{nodeId.output}}}} refs)
+- "agent_call" — calls an AI agent. data: agentId (string), label, prompt (string, may use {{{{nodeId.output}}}} or {{{{variableName}}}} refs)
 - "tool_call" — calls a built-in tool. data: toolName (MUST match exactly from catalog below), label, args (object matching the tool's schema). Use args keys exactly as listed in the schema.
 - "condition" — branching. data: condition (expression like `{{{{node1.output}}}} == "success"`), label. Outgoing edges use sourceHandle "true" or "false".
 - "api_call" — HTTP request. data: url, method (GET/POST/PUT/DELETE/PATCH), apiHeaders ([{{key,value}}]), bodyType (none/json/text), bodyContent, label
+
+## Template variables — CRITICAL, READ CAREFULLY
+The template engine supports two reference syntaxes in any prompt, arg, url, or condition field:
+- `{{{{variableName}}}}` — resolves a start-node variable by its name (e.g. `{{{{domain}}}}`)
+- `{{{{nodeId.field}}}}` — resolves a previous node's output field (e.g. `{{{{agent-1001.output}}}}`)
+
+NEVER write `{{{{start-1.variables.domain}}}}` or any other dot-path through the start node — start nodes do NOT appear in node outputs, so that pattern will NEVER resolve.
+
+### Handling concrete values the user provides
+If the user mentions a specific value (domain, URL, email, name, etc.):
+- EITHER embed it directly as a literal string in the prompt/args (simplest, always correct)
+- OR define it as a start-node variable WITH that value as the default, then reference it as `{{{{variableName}}}}`
+
+Example — user says "look up pags.ai keywords":
+CORRECT option A (hardcoded): prompt contains "...the domain pags.ai..."
+CORRECT option B (variable): start node has `{{"variables": {{"domain": "pags.ai"}}}}`, prompt uses `{{{{domain}}}}`
+WRONG: start node has `{{"variables": {{"domain": ""}}}}` and prompt uses `{{{{start-1.variables.domain}}}}`
+
+### When to use variables vs. literals
+- Use a start-node variable when the value is something the user will want to change between runs (e.g. a domain to research, a recipient email, a search query).
+- Always set the default_value to the concrete value the user mentioned — never leave it blank.
+- Use a literal when the value is fixed and will never change.
 
 ## Edge format
 {{ id, source, target, sourceHandle? ("true"/"false" for condition branches) }}
@@ -469,7 +491,9 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 6. Every node needs: id, type, position ({{x, y}}), data (with at least "label").
 7. Every edge needs: id (format "e-<source>-<target>"), source, target.
 8. For tool_call nodes: set toolName to EXACTLY one of the names from the catalog above. Fill args with the correct keys.
-9. Keep existing nodes/edges unless the instruction says to remove or replace them."""
+9. Keep existing nodes/edges unless the instruction says to remove or replace them.
+10. NEVER use `{{{{nodeId.variables.key}}}}` — always use `{{{{variableName}}}}` for start-node variables.
+11. When the user provides a concrete value, ALWAYS set it as the variable's default_value — never leave defaults blank."""
 
     user_msg = f"Instruction: {instruction}"
 
@@ -604,7 +628,7 @@ async def rerun_workflow_node(
                 variables = {**node_vars, **variables}
 
     result = await _execute_single_node(
-        user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables
+        user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables, workflow_name=wf.name
     )
     return result
 
@@ -656,6 +680,7 @@ async def run_workflow(
                             node=node,
                             node_outputs=node_outputs,
                             variables=variables,
+                            workflow_name=workflow_name,
                         )
                     except Exception as exc:
                         logger.exception("Node %s execution failed", nid)
@@ -809,6 +834,7 @@ async def stream_workflow_run(
                             node=node,
                             node_outputs=node_outputs,
                             variables=variables,
+                            workflow_name=workflow_name,
                         )
                     except Exception as exc:
                         logger.exception("Node %s execution failed (stream)", nid)
@@ -962,13 +988,14 @@ async def _execute_single_node(
     node: dict[str, Any],
     node_outputs: dict[str, Any],
     variables: dict[str, Any],
+    workflow_name: str | None = None,
 ) -> dict[str, Any]:
     node_type = node.get("type", "")
     if node_type in ("start", "end"):
         return {"status": "completed"}
     if node_type == "agent_call":
         return await _execute_agent_node(
-            user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
+            user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables, workflow_name=workflow_name
         )
     if node_type == "tool_call":
         return await _execute_tool_node(
@@ -1051,6 +1078,16 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
                 if val is not None:
                     str_val = json.dumps(val) if not isinstance(val, str) else val
                     rendered = rendered.replace(match.group(0), str_val)
+
+        # Resolve {{anyNodeId.variables.varName}} — AI sometimes generates this anti-pattern
+        # instead of the correct {{varName}} syntax. Start nodes are never in previous_outputs
+        # so the dot-pattern above can't handle this. Resolve from the variables dict directly.
+        node_vars_pattern = re.compile(r"\{\{[a-zA-Z0-9_-]+\.variables\.([a-zA-Z0-9_]+)\}\}")
+        for match in node_vars_pattern.finditer(rendered):
+            var_name = match.group(1)
+            if var_name in variables:
+                str_val = str(variables[var_name]) if not isinstance(variables[var_name], str) else variables[var_name]
+                rendered = rendered.replace(match.group(0), str_val)
 
         # Replace user-defined variables: {{variableName}}
         for var_name, var_value in variables.items():
@@ -1205,6 +1242,7 @@ async def _execute_agent_node(
     node: dict[str, Any],
     previous_outputs: dict[str, Any],
     variables: dict[str, Any] | None = None,
+    workflow_name: str | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     raw_agent_id = data.get("agentId")
@@ -1241,7 +1279,7 @@ async def _execute_agent_node(
             data={
                 "userId": user_id,
                 "agentId": agent_id,
-                "title": f"[Workflow] {node.get('id', 'step')}",
+                "title": f"[Workflow] {workflow_name or node.get('id', 'step')}",
                 "channel": "workflow",
             }
         )
