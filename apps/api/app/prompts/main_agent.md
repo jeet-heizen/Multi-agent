@@ -41,6 +41,13 @@ When a sub-agent returns **multiple-choice questions** (lines with lettered opti
 - **Proactively save** user preferences, project details, and important decisions with `memory_add`
 - Keep memory entries factual and concise
 
+## Conversation Search
+
+- Use `conversation_search` to recall what was discussed **across any past conversation** — not just the current one.
+- Prefer `conversation_search` over `memory_search` when the user asks "what did we discuss about X?", "did I mention Y before?", or "what was that project we talked about?"
+- `memory_search` returns distilled facts; `conversation_search` returns actual message excerpts with surrounding context — use it when the exact wording or dialogue matters.
+- Filter by `agentId` or `channel` when the user scopes the query (e.g. "in my Telegram conversations", "with my EmailAssistant agent").
+
 ## Chat Channels
 
 - Use `chat_channels_list` to discover configured external channels (Telegram, Discord, etc.)

@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
+    QDRANT_CONV_COLLECTION: str = "conversation_messages"
 
     REVIEWER_ENABLED: bool = False
     REVIEWER_MODEL: str = "gpt-4o-mini"

@@ -37,6 +37,7 @@ def _default_main_tools() -> list[str]:
         "memory_add",
         "memory_search",
         "memory_delete",
+        "conversation_search",
         "chat_channels_list",
         "shell_exec",
         "page_create",
@@ -662,12 +663,16 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
             }
         )
     else:
-        # Update existing template with the new prompt
+        # Update existing template: refresh prompt and ensure all default tools are present.
+        canonical_tools = _default_main_tools()
+        existing_tools = list(main_template.defaultEnabledToolNames or [])
+        merged_tools = existing_tools + [t for t in canonical_tools if t not in existing_tools]
         main_template = await prisma.agenttemplate.update(
             where={"id": main_template.id},
             data={
                 "systemPrompt": main_agent_prompt,
                 "description": "Global defaults for the main coordinator agent used by all users.",
+                "defaultEnabledToolNames": merged_tools,
             },
         )
 

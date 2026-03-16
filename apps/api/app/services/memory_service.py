@@ -109,3 +109,38 @@ def delete_memory(*, user_id: str, memory_id: str) -> dict[str, object]:
         _check_connection_error(exc)
         raise
 
+
+def get_all_memories(*, user_id: str) -> list[dict[str, object]]:
+    try:
+        m = _get_memory()
+        result = m.get_all(user_id=user_id)
+        # mem0 returns {"results": [...]} or a list directly depending on version
+        if isinstance(result, dict):
+            items = result.get("results", [])
+        elif isinstance(result, list):
+            items = result
+        else:
+            items = []
+        return cast(list[dict[str, object]], items)
+    except MemoryUnavailableError:
+        logger.warning("memory_get_all skipped: Qdrant unavailable")
+        return []
+    except Exception as exc:
+        _check_connection_error(exc)
+        raise
+
+
+def update_memory(*, memory_id: str, text: str) -> dict[str, object]:
+    try:
+        m = _get_memory()
+        result = m.update(memory_id=memory_id, data=text)
+        if isinstance(result, dict):
+            return cast(dict[str, object], result)
+        return {"result": result}
+    except MemoryUnavailableError:
+        logger.warning("memory_update skipped: Qdrant unavailable")
+        return {"result": "skipped", "reason": "Memory service unavailable (Qdrant not running)"}
+    except Exception as exc:
+        _check_connection_error(exc)
+        raise
+

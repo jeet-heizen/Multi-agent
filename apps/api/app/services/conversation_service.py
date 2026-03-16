@@ -51,3 +51,6 @@ async def delete_conversation(*, user_id: str, conversation_id: str) -> None:
     await prisma.message.delete_many(where={"conversationId": conversation_id})
     await prisma.conversation.delete(where={"id": conversation_id})
 
+    from app.services.conversation_index_service import delete_conversation_from_index
+    await delete_conversation_from_index(conversation_id=conversation_id)
+
