@@ -566,9 +566,7 @@ Return [] if nothing needs research."""
 
     web_research_text = "\n".join(web_research[:15]) if web_research else "None"
 
-    system_prompt = f"""You are a workflow planner for an AI automation platform.
-
-Your task: write a comprehensive build specification that will be fed into an AI workflow builder (similar to Cursor AI).
+    system_prompt = f"""You are a workflow planner for an AI automation platform. Your goal is a MINIMAL, working workflow — use the fewest nodes, agents, and tools that get the job done.
 
 {main_agent_info}
 
@@ -585,16 +583,19 @@ OUTPUT: Return ONLY valid JSON with no markdown fences:
     "workflow_name": "<short descriptive name, 3-5 words>",
     "trigger_type": "manual" | "cron",
     "cron_expression": "<cron string or null>",
-    "workflow_description": "<DETAILED natural language description for the AI workflow builder — this is the most important field. Include: exact trigger, every step in order with specific tool names and what data they use, any conditions/branching, what the final notification says, how outputs from one step feed into the next. Be as specific as possible — the more detail here, the better the generated workflow.>"
+    "workflow_description": "<Step-by-step spec for the AI workflow builder. List every node in order: node type (tool_call/agent_call/condition/api_call), what it does, which tool or agent it uses, and how its output feeds the next step. Include the trigger and the final notification. Be specific about tool names and data flow.>"
   }}
 }}
 
 RULES:
-1. workflow_description must be a thorough step-by-step spec — not vague. Name exact tools, data flows, conditions.
-2. The Q&A answers MUST directly shape the workflow_description (trigger, tools, outputs).
-3. NEVER include raw JSON in notification bodies — always plain English summaries.
-4. Agents must respond with plain English/markdown, never raw JSON.
-5. Use existing tools from the catalog. Only suggest api_call/script as last resort."""
+1. MINIMAL FIRST — use the fewest nodes possible. Prefer tool_call nodes over agent_call nodes. Only add an agent_call when reasoning/summarisation is genuinely needed that a tool cannot provide.
+2. Combine steps where possible — one tool_call can search AND return results; there is no need to split into two nodes.
+3. Prefer the main agent over creating new sub-agents. Only specify a new sub-agent if the task is clearly specialised and cannot be handled by the main agent.
+4. Avoid redundant fetch/store steps — only persist data if a later step actually needs it from storage.
+5. The Q&A answers MUST directly shape the workflow_description (trigger, tools, outputs).
+6. NEVER include raw JSON in notification bodies — always plain English summaries.
+7. Agents must respond with plain English/markdown, never raw JSON.
+8. Use tools from the catalog above. Only fall back to api_call if no catalog tool covers the need."""
 
     user_msg = f"""What to build:
 {analysis}
@@ -717,14 +718,50 @@ Admin feedback: {feedback}"""
 # Step 5: Execute plan (SSE streaming)
 # ---------------------------------------------------------------------------
 
+def _repair_graph(graph: dict[str, Any]) -> dict[str, Any]:
+    """If the LLM produced multiple disconnected start nodes, keep only the first
+    and redirect its orphan edges so the graph stays connected."""
+    nodes: list[dict] = graph.get("nodes", [])
+    edges: list[dict] = graph.get("edges", [])
+
+    start_nodes = [n for n in nodes if n.get("type") == "start"]
+    if len(start_nodes) <= 1:
+        return graph
+
+    # Keep the first start node; remove the rest
+    keeper = start_nodes[0]
+    remove_ids = {n["id"] for n in start_nodes[1:]}
+
+    # Find what the extra start nodes connected to
+    rerouted_targets: list[str] = []
+    kept_edges: list[dict] = []
+    for e in edges:
+        if e.get("source") in remove_ids:
+            rerouted_targets.append(e["target"])
+        elif e.get("target") in remove_ids:
+            pass  # drop incoming edges to removed starts
+        else:
+            kept_edges.append(e)
+
+    # Add edges from keeper to the rerouted targets (avoid duplicates)
+    existing_targets = {e["target"] for e in kept_edges if e.get("source") == keeper["id"]}
+    for tgt in rerouted_targets:
+        if tgt not in existing_targets and tgt not in remove_ids:
+            kept_edges.append({"id": f"e-{keeper['id']}-{tgt}", "source": keeper["id"], "target": tgt})
+            existing_targets.add(tgt)
+
+    kept_nodes = [n for n in nodes if n["id"] not in remove_ids]
+    return {**graph, "nodes": kept_nodes, "edges": kept_edges}
+
+
 async def execute_plan(
     *,
     admin_user_id: str,
     target_user_id: str,
     plan_json: dict[str, Any],
 ) -> AsyncGenerator[dict[str, Any], None]:
-    """Create agents then workflow. Yields SSE event dicts."""
-    from app.services.workflow_service import create_workflow, ai_edit_workflow
+    """Create workflow directly: create_workflow + ai_edit_workflow. Yields SSE event dicts."""
+    from app.services.workflow_service import WorkflowError, ai_edit_workflow, create_workflow
 
     workflow_name = plan_json.get("workflow_name", "Generated Workflow")
     workflow_description = plan_json.get("workflow_description", "")
@@ -736,8 +773,10 @@ async def execute_plan(
         return
 
     yield {"type": "workflow_start", "name": workflow_name}
+    yield {"type": "progress", "message": f'Creating workflow record "{workflow_name}"...'}
 
     try:
+        # Step 1: create empty workflow record
         wf = await create_workflow(
             user_id=target_user_id,
             name=workflow_name,
@@ -745,16 +784,50 @@ async def execute_plan(
             trigger_type=trigger_type,
             cron_expression=cron_expression,
         )
-        wf_id: str = wf.id  # type: ignore[attr-defined]
+        wf_id: str = wf.id
+        yield {"type": "progress", "message": "Running AI to build workflow nodes and edges..."}
 
-        # Use the AI workflow builder (same engine as the workflow editor "Build with AI" button)
-        await ai_edit_workflow(
-            user_id=target_user_id,
-            workflow_id=wf_id,
-            instruction=workflow_description,
+        # Step 2: build the instruction — append single-graph constraint to prevent dual starts
+        instruction = (
+            f"{workflow_description}\n\n"
+            "GRAPH CONSTRAINT: The graph MUST have EXACTLY ONE start node. "
+            "All steps must be connected in a single graph flowing from that one start node. "
+            "Do NOT produce multiple disconnected subgraphs."
         )
 
-        workflow_url = f"/workflows/{wf_id}"
+        try:
+            await ai_edit_workflow(
+                user_id=target_user_id,
+                workflow_id=wf_id,
+                instruction=instruction,
+            )
+            yield {"type": "progress", "message": "AI nodes generated. Validating graph structure..."}
+
+            # Step 3: repair graph if multiple start nodes slipped through
+            updated_wf = await prisma.workflow.find_unique(where={"id": wf_id})
+            if updated_wf and updated_wf.graph:
+                raw_graph = updated_wf.graph
+                if isinstance(raw_graph, str):
+                    try:
+                        raw_graph = json.loads(raw_graph)
+                    except Exception:
+                        raw_graph = None
+                if isinstance(raw_graph, dict):
+                    fixed = _repair_graph(raw_graph)
+                    start_count = sum(1 for n in fixed.get("nodes", []) if n.get("type") == "start")
+                    if start_count != sum(1 for n in raw_graph.get("nodes", []) if n.get("type") == "start"):
+                        await prisma.workflow.update(
+                            where={"id": wf_id},
+                            data={"graph": json.dumps(fixed)},
+                        )
+                        yield {"type": "progress", "message": "Graph repaired: merged multiple start nodes into one."}
+
+            yield {"type": "progress", "message": "Workflow built successfully."}
+        except Exception as ai_exc:
+            logger.warning("ai_edit_workflow failed (non-fatal): %s", ai_exc)
+            yield {"type": "progress", "message": f"Warning: AI node generation had an issue — workflow skeleton saved. ({ai_exc})"}
+
+        workflow_url = f"/workflows?id={wf_id}"
         yield {
             "type": "workflow_done",
             "name": workflow_name,
@@ -767,6 +840,8 @@ async def execute_plan(
             "createdWorkflowId": wf_id,
             "workflowUrl": workflow_url,
         }
-    except Exception as exc:
-        logger.exception("Failed to create/build workflow '%s'", workflow_name)
+    except WorkflowError as exc:
         yield {"type": "error", "message": f"Failed to create workflow: {exc}"}
+    except Exception as exc:
+        logger.exception("Failed to build workflow '%s'", workflow_name)
+        yield {"type": "error", "message": f"Failed to build workflow: {exc}"}

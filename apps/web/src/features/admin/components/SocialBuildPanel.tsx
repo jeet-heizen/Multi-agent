@@ -558,10 +558,10 @@ export function SocialBuildPanel(): React.JSX.Element {
       {state.step === "building" && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Building...</CardTitle>
+            <CardTitle className="text-base">Building workflow...</CardTitle>
           </CardHeader>
           <CardContent>
-            <BuildEventFeed events={state.buildEvents} />
+            <BuildEventFeed events={state.buildEvents} isBuilding />
           </CardContent>
         </Card>
       )}
@@ -579,7 +579,7 @@ export function SocialBuildPanel(): React.JSX.Element {
               <BuildEventFeed events={state.buildEvents} />
               {state.finalResult.createdWorkflowId && (
                 <Link
-                  href={state.finalResult.workflowUrl ?? `/workflows/${state.finalResult.createdWorkflowId}`}
+                  href={state.finalResult.workflowUrl ?? `/workflows?id=${state.finalResult.createdWorkflowId}`}
                   className="inline-flex items-center gap-1 text-sm text-primary underline underline-offset-2"
                 >
                   Open workflow →
@@ -615,46 +615,58 @@ export function SocialBuildPanel(): React.JSX.Element {
 
 // ── Build event feed ──────────────────────────────────────────────────────────
 
-function BuildEventFeed({ events }: { events: BuildStreamEvent[] }) {
-  const pendingItems: { label: string; done: boolean }[] = [];
-  const seen = new Set<string>();
+function BuildEventFeed({ events, isBuilding = false }: { events: BuildStreamEvent[]; isBuilding?: boolean }) {
+  const rows: { icon: "spin" | "check" | "warn" | "info"; label: string }[] = [];
+  let workflowDone = false;
 
   for (const ev of events) {
     if (ev.type === "workflow_start") {
-      if (!seen.has(`workflow:${ev.name}`)) {
-        seen.add(`workflow:${ev.name}`);
-        pendingItems.push({ label: `Creating workflow: ${ev.name}`, done: false });
-      }
-    }
-    if (ev.type === "workflow_done") {
-      const idx = pendingItems.findIndex((x) => x.label === `Creating workflow: ${ev.name}`);
-      if (idx !== -1) pendingItems[idx].done = true;
+      rows.push({ icon: "spin", label: `Creating workflow: ${ev.name}` });
+    } else if (ev.type === "workflow_done") {
+      // Mark the last spin item as done
+      const lastSpin = [...rows].reverse().find((r) => r.icon === "spin");
+      if (lastSpin) lastSpin.icon = "check";
+      workflowDone = true;
+    } else if (ev.type === "progress") {
+      rows.push({ icon: workflowDone ? "info" : "info", label: ev.message });
+    } else if (ev.type === "build_complete") {
+      rows.push({ icon: "check", label: "Build complete!" });
     }
   }
 
-  if (pendingItems.length === 0) {
+  if (rows.length === 0) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <div className="h-3 w-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        Starting...
+        Starting build...
       </div>
     );
   }
 
   return (
     <ul className="grid gap-2">
-      {pendingItems.map((item, i) => (
-        <li key={i} className="flex items-center gap-3 text-sm">
-          {item.done ? (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-500/15 text-green-600 text-xs">✓</span>
-          ) : (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-              <span className="h-3 w-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      {rows.map((item, i) => {
+        const isLast = i === rows.length - 1;
+        return (
+          <li key={i} className="flex items-center gap-3 text-sm">
+            {item.icon === "check" ? (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-500/15 text-green-600 text-xs font-bold">✓</span>
+            ) : item.icon === "spin" ? (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+              </span>
+            ) : (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground text-xs">→</span>
+            )}
+            <span className={item.icon === "check" ? "font-medium" : "text-muted-foreground"}>
+              {item.label}
             </span>
-          )}
-          {item.label}
-        </li>
-      ))}
+            {isLast && isBuilding && item.icon !== "check" && (
+              <span className="ml-1 h-3 w-3 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

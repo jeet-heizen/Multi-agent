@@ -30,8 +30,7 @@ export type PlanResponse = {
 };
 
 export type BuildStreamEvent =
-  | { type: "agent_start"; name: string; index: number }
-  | { type: "agent_done"; name: string; agentId: string }
+  | { type: "progress"; message: string }
   | { type: "workflow_start"; name: string }
   | { type: "workflow_done"; name: string; workflowId: string; workflowUrl: string }
   | { type: "build_complete"; createdAgentIds: string[]; createdWorkflowId: string | null; workflowUrl: string | null }
