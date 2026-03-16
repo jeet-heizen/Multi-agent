@@ -13,6 +13,7 @@ from app.llm.langgraph.model import (
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
 from app.prompts import build_supervisor_prompt, _agent_one_liner
+from app.services.agent_prompt_cache_service import get_cached_routing
 from app.services.secrets_service import get_secret
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
@@ -178,10 +179,12 @@ async def build_conversation_turn_app(
                 )
             )
 
+        cached_routing = await get_cached_routing(user_id=user_id)
         supervisor_prompt = build_supervisor_prompt(
             base_prompt=None,
             registry=supervisor_registry,
             sub_agents=sub_agents,
+            cached_routing=cached_routing,
         )
         supervisor_prompt += await _google_context_snippet(user_id, is_supervisor=True)
 
