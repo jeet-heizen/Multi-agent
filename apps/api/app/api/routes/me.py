@@ -2,14 +2,21 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, status
 from prisma.models import User
+from pydantic import BaseModel
 
 from app.api.deps import get_current_user
 from app.schemas.secrets import SecretKeyItem, SecretUpsertRequest
 from app.schemas.user import UserProfileUpdateRequest, UserPublic
 from app.services import calendar_service
 from app.services.secrets_service import delete_secret, list_secrets, upsert_secret
+from app.services.agent_prompt_cache_service import get_cache_info, rebuild_main_prompt_cache
 
 router = APIRouter()
+
+
+class AgentRoutingCacheInfo(BaseModel):
+    builtAt: str | None
+    agentCount: int | None
 
 
 @router.get("", response_model=UserPublic)
@@ -78,3 +85,30 @@ async def upsert_secret_endpoint(
 @router.delete("/secrets/{key}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_secret_endpoint(key: str, current_user: User = Depends(get_current_user)) -> None:
     await delete_secret(user_id=current_user.id, key=key)
+
+
+@router.get("/agent-routing-cache", response_model=AgentRoutingCacheInfo)
+async def get_agent_routing_cache_info(
+    current_user: User = Depends(get_current_user),
+) -> AgentRoutingCacheInfo:
+    """Return metadata about the user's pre-built agent routing cache."""
+    info = await get_cache_info(user_id=current_user.id)
+    if info is None:
+        return AgentRoutingCacheInfo(builtAt=None, agentCount=None)
+    return AgentRoutingCacheInfo(
+        builtAt=info.get("builtAt"),
+        agentCount=info.get("agentCount"),
+    )
+
+
+@router.post("/agent-routing-cache/rebuild", response_model=AgentRoutingCacheInfo)
+async def rebuild_agent_routing_cache(
+    current_user: User = Depends(get_current_user),
+) -> AgentRoutingCacheInfo:
+    """Manually trigger a rebuild of the agent routing cache for the current user."""
+    built_at = await rebuild_main_prompt_cache(user_id=current_user.id)
+    info = await get_cache_info(user_id=current_user.id)
+    return AgentRoutingCacheInfo(
+        builtAt=built_at.isoformat(),
+        agentCount=info.get("agentCount") if info else None,
+    )

@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     TUNNEL_URL: str | None = None
     google_api_key: str | None = None
 
+    # X (Twitter) API
+    X_BEARER_TOKEN: str | None = None
+
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900
