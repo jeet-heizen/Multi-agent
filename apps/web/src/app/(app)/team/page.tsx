@@ -19,6 +19,7 @@ import {
   ExternalLink,
   Calendar,
   Heart,
+  Users,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -557,7 +558,7 @@ export default function TeamPage(): React.JSX.Element {
                         </div>
                       );
 
-                      // Insert Calendar Agent card right after the main agent
+                      // Insert Calendar Agent and Meeting Agent cards right after the main agent
                       if (agent.kind === "main") {
                         return [
                           card,
@@ -596,6 +597,45 @@ export default function TeamPage(): React.JSX.Element {
                               >
                                 <Calendar className="size-3.5" />
                                 Open Calendar
+                                <ExternalLink className="size-3" />
+                              </Button>
+                            </div>
+                          </div>,
+                          <div
+                            key="meeting-agent"
+                            className="group rounded-xl border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                            onClick={() => router.push("/meeting")}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white text-sm font-bold">
+                                <Users className="size-5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="truncate text-sm font-semibold">
+                                    Meeting Agent
+                                  </span>
+                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-400">
+                                    active
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  Deploy the meeting bot, track recordings, and review transcripts and summaries.
+                                </p>
+                              </div>
+                            </div>
+                            <div className="mt-4">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 w-full"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  router.push("/meeting");
+                                }}
+                              >
+                                <Users className="size-3.5" />
+                                Open Meeting Agent
                                 <ExternalLink className="size-3" />
                               </Button>
                             </div>

@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+
+from app.db.client import prisma
+from app.services import calendar_service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+@router.post("/transcription")
+async def meeting_transcription_webhook(request: Request) -> dict[str, Any]:
+    """Webhook endpoint to receive meeting transcription results.
+
+    Expected payload (example, flexible keys):
+    {
+      "deploymentId": "123",
+      "bookingId": "abc",           # optional
+      "meetingId": "123",           # optional alias for deploymentId
+      "transcript": "full text",
+      "segments": [ { ... } ]       # optional speaker-segment list
+    }
+    """
+    payload = await request.json()
+
+    deployment_id = str(
+        payload.get("deploymentId")
+        or payload.get("meetingId")
+        or ""
+    ).strip()
+    booking_id = payload.get("bookingId")
+
+    booking = None
+    deployment = None
+    if booking_id:
+        booking = await prisma.booking.find_first(where={"id": str(booking_id)})
+    elif deployment_id:
+        booking = await prisma.booking.find_first(
+            where={"meetingDeploymentId": deployment_id}
+        )
+        if booking is None:
+            deployment = await prisma.meetingdeployment.find_first(
+                where={"deploymentId": deployment_id}
+            )
+
+    if booking is None and deployment is None:
+        logger.warning(
+            "Meeting transcription webhook: target not found (deploymentId=%r, bookingId=%r)",
+            deployment_id,
+            booking_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Target not found"
+        )
+
+    transcript = payload.get("transcript")
+    segments = payload.get("segments") or payload.get("whisperSegments")
+
+    if booking is not None:
+        await calendar_service.store_transcript_for_booking(
+            booking_id=booking.id,
+            transcript=transcript,
+            segments=segments,
+        )
+    elif deployment is not None:
+        await calendar_service.store_transcript_for_deployment(
+            deployment_id=deployment.id,
+            transcript=transcript,
+            segments=segments,
+        )
+
+    # Summary generation is wired in a separate helper; it can be triggered here
+    # once the LLM-based summarizer is implemented.
+
+    return {"status": "ok"}
+

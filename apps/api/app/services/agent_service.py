@@ -326,6 +326,57 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             },
         )
 
+    # Meeting Summarizer: generates concise bullet-point summaries from transcripts.
+    meeting_summarizer_name = "Meeting Summarizer"
+    existing_meeting_summarizer = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": meeting_summarizer_name}
+    )
+    meeting_summarizer_prompt = (
+        "You are Meeting Summarizer, a specialist in turning raw meeting transcripts into clear, "
+        "concise bullet-point summaries.\n\n"
+        "You will be given the full transcript and (optionally) speaker-attributed segments for a single meeting.\n"
+        "Your job is to produce:\n"
+        "- A short high-level summary of what was discussed.\n"
+        "- Key points grouped logically.\n"
+        "- Explicit decisions (who decided what).\n"
+        "- Action items with owners when possible.\n\n"
+        "Always respond in structured JSON with the following shape:\n"
+        "{\n"
+        '  \"summary\": [\"...\"],\n'
+        '  \"keyPoints\": [\"...\"],\n'
+        '  \"decisions\": [\"...\"],\n'
+        '  \"actionItems\": [\n'
+        '    {\"owner\": \"name or null\", \"text\": \"action description\"}\n'
+        "  ]\n"
+        "}\n"
+        "Do not include any prose outside this JSON structure."
+    )
+    meeting_summarizer_tools = _default_sub_tools()
+    meeting_summarizer_skills = _default_sub_skills() + ["summarize"]
+
+    if existing_meeting_summarizer is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": meeting_summarizer_name,
+                "kind": "sub",
+                "description": "Generates concise bullet-point summaries, decisions, and action items from meeting transcripts.",
+                "systemPrompt": meeting_summarizer_prompt,
+                "enabledToolNames": meeting_summarizer_tools,
+                "enabledSkillNames": meeting_summarizer_skills,
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_meeting_summarizer.id},
+            data={
+                "systemPrompt": meeting_summarizer_prompt,
+                "description": "Generates concise bullet-point summaries, decisions, and action items from meeting transcripts.",
+                "enabledToolNames": meeting_summarizer_tools,
+                "enabledSkillNames": meeting_summarizer_skills,
+            },
+        )
+
     # Page Builder: creates AI-generated HTML dashboards, websites, and kanban boards.
     page_builder_name = "Page Builder"
     existing_page_builder = await prisma.agent.find_first(

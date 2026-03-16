@@ -12,6 +12,9 @@ from app.api.routes.me import router as me_router
 from app.api.routes.usage import router as usage_router
 from app.api.routes.chat_channels import router as chat_channels_router
 from app.api.routes.webhooks_telegram import router as webhooks_telegram_router
+from app.api.routes.webhooks_meeting_transcription import (
+    router as webhooks_meeting_router,
+)
 from app.api.routes.skills import router as skills_router
 from app.api.routes.tools import router as tools_router
 from app.api.routes.user_tools import router as user_tools_router
@@ -35,6 +38,7 @@ api_router.include_router(me_router, prefix="/me", tags=["me"])
 api_router.include_router(usage_router, prefix="/me/usage", tags=["usage"])
 api_router.include_router(chat_channels_router, prefix="/settings/chat-channels", tags=["settings"])
 api_router.include_router(webhooks_telegram_router, prefix="/webhooks/telegram", tags=["webhooks"])
+api_router.include_router(webhooks_meeting_router, prefix="/webhooks/meeting", tags=["webhooks"])
 api_router.include_router(agents_router, prefix="/agents", tags=["agents"])
 api_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
 api_router.include_router(skills_router, prefix="/skills", tags=["skills"])

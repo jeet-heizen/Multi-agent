@@ -45,6 +45,7 @@ model User {
   availabilities    Availability[]
   eventTypes        EventType[]
   bookings          Booking[]
+  meetingDeployments MeetingDeployment[]
 }
 
 model CreditLog {
@@ -465,6 +466,9 @@ model EventType {
   durationMinutes Int      @default(30)
   minNoticeHours  Int      @default(1)
   location        String   @default("video")
+  // Meeting Agent configuration for this event type
+  meetingBotEnabled Boolean @default(false)
+  meetingBotConfig  Json?
   availabilityId  String?  @db.ObjectId
   isActive        Boolean  @default(true)
   createdAt       DateTime @default(now())
@@ -506,6 +510,17 @@ model Booking {
   status          String    @default("confirmed")
   customFieldData Json?
   gcalEventId     String?
+  // Meeting Agent / meeting-bot integration fields
+  meetingDeploymentId String?   // external deployment id from meeting-bot service
+  meetingBotName      String?   // bot display name used for this meeting
+  meetingBotStatus    String?   // e.g. deployed | joined | completed | failed
+  recordingStatus     String?   // e.g. pending | available | failed
+  recordingUrl        String?   // S3 or proxy URL for the recording
+  recordingDurationMs Int?      // duration of the recording in milliseconds
+  recordingParticipants Json?   // array of participants as returned by meeting-bot
+  transcriptStatus    String?   // pending | processing | completed | failed
+  transcriptJson      Json?     // raw transcript + optional segments
+  summaryJson         Json?     // structured summary (bullets, decisions, action items)
   cancelledAt     DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -516,4 +531,25 @@ model Booking {
   @@index([hostUserId])
   @@index([eventTypeId])
   @@index([hostUserId, status])
+}
+
+model MeetingDeployment {
+  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId             String   @db.ObjectId
+  deploymentId       String
+  meetingUrl         String
+  botName            String?
+  status             String?   // deployed | completed | failed
+  recordingStatus    String?   // pending | available | failed
+  recordingUrl       String?
+  recordingDurationMs Int?
+  transcriptJson     Json?
+  summaryJson        Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([deploymentId])
 }

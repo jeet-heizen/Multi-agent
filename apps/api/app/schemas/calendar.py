@@ -52,6 +52,8 @@ class EventTypeCreateRequest(BaseModel):
     minNoticeHours: int = Field(default=1, ge=0, le=168)
     location: str = "video"
     availabilityId: str | None = None
+    meetingBotEnabled: bool = False
+    meetingBotConfig: dict | None = None
 
 
 class EventTypeUpdateRequest(BaseModel):
@@ -62,6 +64,8 @@ class EventTypeUpdateRequest(BaseModel):
     minNoticeHours: int | None = Field(default=None, ge=0, le=168)
     location: str | None = None
     availabilityId: str | None = None
+    meetingBotEnabled: bool | None = None
+    meetingBotConfig: dict | None = None
     isActive: bool | None = None
 
 
@@ -92,6 +96,8 @@ class EventTypePublic(BaseModel):
     location: str
     availabilityId: str | None
     isActive: bool
+    meetingBotEnabled: bool
+    meetingBotConfig: dict | None = None
     customFields: list[CustomFieldPublic] = []
     createdAt: datetime
     updatedAt: datetime
@@ -121,6 +127,16 @@ class BookingPublic(BaseModel):
     status: str
     customFieldData: dict | None
     gcalEventId: str | None
+    meetingDeploymentId: str | None
+    meetingBotName: str | None
+    meetingBotStatus: str | None
+    recordingStatus: str | None
+    recordingUrl: str | None
+    recordingDurationMs: int | None
+    recordingParticipants: list[dict] | None = None
+    transcriptStatus: str | None
+    transcriptJson: dict | None = None
+    summaryJson: dict | None = None
     cancelledAt: datetime | None
     createdAt: datetime
     updatedAt: datetime

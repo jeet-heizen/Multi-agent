@@ -13,6 +13,7 @@ import type {
   EventTypePublic,
   EventTypeUpdatePayload,
   PublicUserProfile,
+  MeetingDeploymentPublic,
 } from "../types/calendar-types";
 
 // ── Dashboard ─────────────────────────────────────────────────────────
@@ -118,6 +119,66 @@ export function cancelBooking(id: string) {
   return apiFetch<BookingPublic>(`/calendar/bookings/${id}/cancel`, {
     method: "POST",
   });
+}
+
+// ── Meeting Agent / Meeting-bot helpers ───────────────────────────────
+
+export function deployMeeting(bookingId: string, meetingUrl: string, botName?: string) {
+  const params = new URLSearchParams({ meetingUrl });
+  if (botName) params.set("botName", botName);
+  return apiFetch<BookingPublic>(
+    `/calendar/bookings/${bookingId}/deploy-meeting?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
+export function syncMeeting(bookingId: string) {
+  return apiFetch<BookingPublic>(`/calendar/bookings/${bookingId}/sync-meeting`, {
+    method: "POST",
+  });
+}
+
+export interface BookingTranscriptResponse {
+  bookingId: string;
+  status: string;
+  transcript: string | null;
+  segments: unknown[] | null;
+}
+
+export interface BookingSummaryResponse {
+  bookingId: string;
+  summary: Record<string, unknown>;
+}
+
+export function getMeetingTranscript(bookingId: string) {
+  return apiFetch<BookingTranscriptResponse>(`/calendar/bookings/${bookingId}/transcript`);
+}
+
+export function getMeetingSummary(bookingId: string) {
+  return apiFetch<BookingSummaryResponse>(`/calendar/bookings/${bookingId}/summary`);
+}
+
+// Standalone meeting deployments (no booking attached)
+
+export function deployStandaloneMeeting(meetingUrl: string, botName?: string) {
+  return apiFetch<MeetingDeploymentPublic>("/calendar/meeting-deployments/manual", {
+    method: "POST",
+    body: {
+      meetingUrl,
+      botName: botName ?? null,
+    },
+  });
+}
+
+export function listMeetingDeployments() {
+  return apiFetch<MeetingDeploymentPublic[]>("/calendar/meeting-deployments");
+}
+
+export function syncMeetingDeployment(deploymentId: string) {
+  return apiFetch<MeetingDeploymentPublic>(
+    `/calendar/meeting-deployments/${deploymentId}/sync`,
+    { method: "POST" },
+  );
 }
 
 // ── Public API (no auth) ─────────────────────────────────────────────

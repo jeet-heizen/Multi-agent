@@ -4,9 +4,11 @@ import base64
 import logging
 import re
 from datetime import UTC, datetime, timedelta
+import os
 from zoneinfo import ZoneInfo
 
 import anyio
+import httpx
 
 from prisma import Json
 
@@ -14,6 +16,14 @@ from app.db.client import prisma
 from app.services.google_oauth_service import get_credentials
 
 logger = logging.getLogger(__name__)
+
+
+def _meeting_bot_base_url() -> str:
+    return os.getenv("MEETING_BOT_API_URL", "https://meeting.pags.ai")
+
+
+def _transcription_base_url() -> str:
+    return os.getenv("TRANSCRIPTION_API_URL", "").rstrip("/")
 
 
 # ── Slug helper ───────────────────────────────────────────────────────
@@ -155,9 +165,21 @@ async def create_event_type(user_id: str, title: str, slug: str | None = None, *
         "title": title,
         "slug": final_slug,
     }
-    for key in ("description", "durationMinutes", "minNoticeHours", "location", "availabilityId"):
+    for key in (
+        "description",
+        "durationMinutes",
+        "minNoticeHours",
+        "location",
+        "availabilityId",
+        "meetingBotEnabled",
+        "meetingBotConfig",
+    ):
         if key in kwargs and kwargs[key] is not None:
-            data[key] = kwargs[key]
+            value = kwargs[key]
+            if key == "meetingBotConfig" and value is not None:
+                data[key] = Json(value)
+            else:
+                data[key] = value
 
     # Auto-assign default availability if none specified
     if "availabilityId" not in data or not data["availabilityId"]:
@@ -203,9 +225,24 @@ async def update_event_type(event_type_id: str, user_id: str, **kwargs: object):
     if not et:
         raise ValueError("Event type not found")
     data: dict[str, object] = {}
-    for key in ("title", "slug", "description", "durationMinutes", "minNoticeHours", "location", "availabilityId", "isActive"):
+    for key in (
+        "title",
+        "slug",
+        "description",
+        "durationMinutes",
+        "minNoticeHours",
+        "location",
+        "availabilityId",
+        "isActive",
+        "meetingBotEnabled",
+        "meetingBotConfig",
+    ):
         if key in kwargs and kwargs[key] is not None:
-            data[key] = kwargs[key]
+            value = kwargs[key]
+            if key == "meetingBotConfig" and value is not None:
+                data[key] = Json(value)
+            else:
+                data[key] = value
     return await prisma.eventtype.update(
         where={"id": event_type_id},
         data=data,
@@ -433,18 +470,20 @@ async def create_booking(
             location=_format_location(et.location, guest_phone),
         )
 
-    booking = await prisma.booking.create(data={
-        "eventTypeId": event_type_id,
-        "hostUserId": et.userId,
-        "guestName": guest_name,
-        "guestEmail": guest_email,
-        "guestPhone": guest_phone,
-        "guestTimezone": guest_timezone,
-        "startTime": start_time,
-        "endTime": end_time,
-        "customFieldData": Json(custom_field_data) if custom_field_data else None,
-        "gcalEventId": gcal_event_id,
-    })
+    booking = await prisma.booking.create(
+        data={
+            "eventTypeId": event_type_id,
+            "hostUserId": et.userId,
+            "guestName": guest_name,
+            "guestEmail": guest_email,
+            "guestPhone": guest_phone,
+            "guestTimezone": guest_timezone,
+            "startTime": start_time,
+            "endTime": end_time,
+            "customFieldData": Json(custom_field_data) if custom_field_data else None,
+            "gcalEventId": gcalEventId if (gcalEventId := gcal_event_id) else None,
+        }
+    )
 
     # Send confirmation email
     try:
@@ -644,6 +683,432 @@ async def cancel_booking(booking_id: str, user_id: str | None = None, guest_emai
         where={"id": booking_id},
         data={"status": "cancelled", "cancelledAt": datetime.now(UTC)},
     )
+
+
+# ── Meeting Agent helpers ────────────────────────────────────────────
+
+
+async def deploy_meeting_for_booking(
+    booking_id: str,
+    *,
+    meeting_url: str,
+    bot_name: str | None = None,
+    force: bool = False,
+) -> object:
+    """Trigger meeting-bot deployment for a specific booking."""
+    booking = await prisma.booking.find_first(
+        where={"id": booking_id},
+        include={"hostUser": True},
+    )
+    if not booking:
+        raise ValueError("Booking not found")
+
+    if booking.meetingDeploymentId and not force:
+        return booking
+
+    base_url = _meeting_bot_base_url().rstrip("/")
+    if not base_url:
+        raise ValueError("Meeting bot API URL not configured")
+
+    host = booking.hostUser
+    if host and getattr(host, "displayName", None):
+        first_name = str(host.displayName).split()[0]
+    elif host:
+        first_name = host.email.split("@")[0]
+    else:
+        first_name = "Pags"
+
+    resolved_bot_name = bot_name or f"{first_name} Pags Notetaker"
+
+    payload = {"link": meeting_url, "botDisplayName": resolved_bot_name}
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.post(f"{base_url}/api/trigger-bot-simple", json=payload)
+    if resp.status_code >= 400:
+        raise ValueError(f"Failed to deploy meeting bot: {resp.status_code} {resp.text}")
+
+    data = resp.json()
+    deployment_id = str(data.get("deploymentId") or data.get("id") or "")
+    if not deployment_id:
+        raise ValueError("Meeting bot API did not return a deploymentId")
+
+    updated = await prisma.booking.update(
+        where={"id": booking_id},
+        data={
+            "meetingDeploymentId": deployment_id,
+            "meetingBotName": resolved_bot_name,
+            "meetingBotStatus": "deployed",
+            "recordingStatus": booking.recordingStatus or "pending",
+        },
+    )
+    return updated
+
+
+async def sync_meeting_recording_status(booking_id: str) -> object:
+    """Check recording details for a booking's deployment and update fields."""
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+    if not booking.meetingDeploymentId:
+        raise ValueError("Meeting bot not deployed for this booking")
+
+    base_url = _meeting_bot_base_url().rstrip("/")
+    if not base_url:
+        raise ValueError("Meeting bot API URL not configured")
+
+    deployment_id = booking.meetingDeploymentId
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.get(
+            f"{base_url}/api/recording-details/{deployment_id}",
+            headers={
+                "Accept": "application/json",
+                "ngrok-skip-browser-warning": "true",
+            },
+        )
+
+    if resp.status_code == 404:
+        # No recording yet; keep existing status.
+        return booking
+    if resp.status_code >= 400:
+        raise ValueError(f"Failed to check recording details: {resp.status_code} {resp.text}")
+
+    body = resp.json()
+    recording = body.get("recording") or {}
+    participants = recording.get("participants") or []
+
+    recording_url = recording.get("s3Url") or recording.get("url")
+    duration = recording.get("recordingDuration") or recording.get("durationMs") or 0
+    if isinstance(duration, (int, float)) and duration < 1000:
+        # Assume seconds → convert to ms
+        duration_ms = int(duration * 1000)
+    else:
+        duration_ms = int(duration or 0)
+
+    has_participants = bool(participants)
+    recording_status = "available" if recording_url else booking.recordingStatus or "pending"
+    meeting_status = "completed" if has_participants else booking.meetingBotStatus or "deployed"
+
+    updated = await prisma.booking.update(
+        where={"id": booking_id},
+        data={
+            "recordingStatus": recording_status,
+            "recordingUrl": recording_url,
+            "recordingDurationMs": duration_ms or None,
+            "recordingParticipants": Json(participants) if participants else None,
+            "meetingBotStatus": meeting_status,
+        },
+    )
+    return updated
+
+
+async def create_standalone_meeting_deployment(
+    *,
+    user_id: str,
+    meeting_url: str,
+    bot_name: str | None = None,
+) -> object:
+    """Create a standalone meeting-bot deployment not attached to any booking."""
+    base_url = _meeting_bot_base_url().rstrip("/")
+    if not base_url:
+        raise ValueError("Meeting bot API URL not configured")
+
+    host = await prisma.user.find_unique(where={"id": user_id})
+    if host and getattr(host, "displayName", None):
+        first_name = str(host.displayName).split()[0]
+    elif host:
+        first_name = host.email.split("@")[0]
+    else:
+        first_name = "Pags"
+
+    resolved_bot_name = bot_name or f"{first_name} Pags Notetaker"
+
+    payload = {"link": meeting_url, "botDisplayName": resolved_bot_name}
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.post(f"{base_url}/api/trigger-bot-simple", json=payload)
+    if resp.status_code >= 400:
+        raise ValueError(f"Failed to deploy meeting bot: {resp.status_code} {resp.text}")
+
+    data = resp.json()
+    deployment_id = str(data.get("deploymentId") or data.get("id") or "")
+    if not deployment_id:
+        raise ValueError("Meeting bot API did not return a deploymentId")
+
+    deployment = await prisma.meetingdeployment.create(
+        data={
+            "userId": user_id,
+            "deploymentId": deployment_id,
+            "meetingUrl": meeting_url,
+            "botName": resolved_bot_name,
+            "status": "deployed",
+            "recordingStatus": "pending",
+        }
+    )
+    return deployment
+
+
+async def list_meeting_deployments(user_id: str) -> list:
+    return await prisma.meetingdeployment.find_many(
+        where={"userId": user_id},
+        order={"createdAt": "desc"},
+    )
+
+
+async def sync_standalone_meeting_deployment(
+    *,
+    user_id: str,
+    deployment_id: str,
+) -> object:
+    deployment = await prisma.meetingdeployment.find_first(
+        where={"id": deployment_id, "userId": user_id},
+    )
+    if not deployment:
+        raise ValueError("Meeting deployment not found")
+
+    base_url = _meeting_bot_base_url().rstrip("/")
+    if not base_url:
+        raise ValueError("Meeting bot API URL not configured")
+
+    external_id = deployment.deploymentId
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.get(
+            f"{base_url}/api/recording-details/{external_id}",
+            headers={
+                "Accept": "application/json",
+                "ngrok-skip-browser-warning": "true",
+            },
+        )
+
+    if resp.status_code == 404:
+        return deployment
+    if resp.status_code >= 400:
+        raise ValueError(f"Failed to check recording details: {resp.status_code} {resp.text}")
+
+    body = resp.json()
+    recording = body.get("recording") or {}
+    recording_url = recording.get("s3Url") or recording.get("url")
+    duration = recording.get("recordingDuration") or recording.get("durationMs") or 0
+    if isinstance(duration, (int, float)) and duration < 1000:
+        duration_ms = int(duration * 1000)
+    else:
+        duration_ms = int(duration or 0)
+
+    updated = await prisma.meetingdeployment.update(
+        where={"id": deployment.id},
+        data={
+            "recordingStatus": "available" if recording_url else deployment.recordingStatus or "pending",
+            "recordingUrl": recording_url,
+            "recordingDurationMs": duration_ms or None,
+            "status": "completed" if recording_url else deployment.status or "deployed",
+        },
+    )
+    return updated
+
+
+async def store_transcript_for_booking(
+    *,
+    booking_id: str,
+    transcript: str | None,
+    segments: list[dict] | None = None,
+) -> object:
+    """Persist transcript payload on a booking."""
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+
+    payload: dict[str, object] = {}
+    if transcript is not None:
+        payload["transcript"] = transcript
+    if segments is not None:
+        payload["segments"] = segments
+
+    updated = await prisma.booking.update(
+        where={"id": booking_id},
+        data={
+            "transcriptStatus": "completed",
+            "transcriptJson": Json(payload) if payload else None,
+        },
+    )
+    return updated
+
+
+async def store_transcript_for_deployment(
+    *,
+    deployment_id: str,
+    transcript: str | None,
+    segments: list[dict] | None = None,
+) -> object:
+    deployment = await prisma.meetingdeployment.find_unique(where={"id": deployment_id})
+    if not deployment:
+        raise ValueError("Meeting deployment not found")
+
+    payload: dict[str, object] = {}
+    if transcript is not None:
+        payload["transcript"] = transcript
+    if segments is not None:
+        payload["segments"] = segments
+
+    updated = await prisma.meetingdeployment.update(
+        where={"id": deployment_id},
+        data={"transcriptJson": Json(payload) if payload else None},
+    )
+    return updated
+
+
+async def get_booking_transcript(booking_id: str) -> dict:
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+    return {
+        "bookingId": booking.id,
+        "status": booking.transcriptStatus or "pending",
+        "transcript": (booking.transcriptJson or {}).get("transcript") if booking.transcriptJson else None,
+        "segments": (booking.transcriptJson or {}).get("segments") if booking.transcriptJson else None,
+    }
+
+
+async def get_booking_summary(booking_id: str) -> dict:
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+    return {
+        "bookingId": booking.id,
+        "summary": booking.summaryJson or {},
+    }
+
+
+async def generate_meeting_summary_for_booking(
+    booking_id: str,
+    *,
+    user_id: str,
+) -> dict:
+    """Use the Meeting Summarizer agent to generate a structured summary for a booking."""
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+    if not booking.transcriptJson:
+        raise ValueError("Transcript not available yet for this booking")
+
+    # Find or create the Meeting Summarizer sub-agent for this user.
+    from app.services.agent_service import ensure_default_sub_agents
+    from app.services.chat_run_service import build_conversation_turn_app
+    from app.db.client import prisma as prisma_client
+    from app.llm.langgraph.messages import history_to_langgraph_messages
+    from app.tools.types import ToolContext
+    from app.llm.langgraph.model import build_chat_model
+
+    await ensure_default_sub_agents(user_id=user_id)
+
+    agent = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": "Meeting Summarizer"}
+    )
+    if not agent:
+        raise ValueError("Meeting Summarizer agent not found")
+
+    # Build a minimal one-off conversation containing just the transcript.
+    transcript_text = (booking.transcriptJson or {}).get("transcript") or ""
+    segments = (booking.transcriptJson or {}).get("segments") or []
+
+    prompt = (
+        "You are Meeting Summarizer. Given the following meeting transcript and optional "
+        "speaker-attributed segments, produce a JSON summary as described in your system prompt.\n\n"
+        "Full transcript:\n"
+        f"{transcript_text}\n\n"
+        "Segments:\n"
+        f"{segments}"
+    )
+
+    # For now, call the global chat model directly with the agent's provider/model
+    # configuration, without creating a new Conversation row.
+    from app.llm.langgraph.model import ModelConfig, resolve_provider_model
+    from app.services.secrets_service import get_secret
+    from app.llm.langgraph.model import KEY_NAME_FOR_PROVIDER
+
+    provider = getattr(agent, "provider", None)
+    model_name = getattr(agent, "model", None)
+    model_config: ModelConfig | None = None
+    if provider and model_name:
+        secret_key = KEY_NAME_FOR_PROVIDER.get(provider)
+        if secret_key:
+            api_key = await get_secret(user_id=user_id, key=secret_key)
+            if api_key:
+                model_config = ModelConfig(provider=provider, model=model_name, api_key=api_key)
+
+    model = build_chat_model(streaming=False, config=model_config)
+    response = await model.ainvoke(prompt)
+    content = getattr(response, "content", "") if response is not None else ""
+
+    # Best-effort JSON parsing; fall back to empty structure on error.
+    import json
+
+    summary_payload: dict
+    try:
+        summary_payload = json.loads(content)
+        if not isinstance(summary_payload, dict):
+            raise ValueError("summary is not a JSON object")
+    except Exception:
+        summary_payload = {
+            "summary": [content] if content else [],
+            "keyPoints": [],
+            "decisions": [],
+            "actionItems": [],
+        }
+
+    updated = await prisma.booking.update(
+        where={"id": booking_id},
+        data={"summaryJson": Json(summary_payload)},
+    )
+    return {"bookingId": updated.id, "summary": summary_payload}
+
+
+async def sync_todays_meetings_for_user(user_id: str) -> dict:
+    """Sync recording status for all of today's deployments for a given host user.
+
+    Intended to be called from a cron job or workflow once every few minutes.
+    """
+    now = datetime.now(UTC)
+    today = now.date()
+    start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=UTC)
+    end_of_day = datetime.combine(today, datetime.max.time(), tzinfo=UTC)
+
+    bookings = await prisma.booking.find_many(
+        where={
+            "hostUserId": user_id,
+            "meetingDeploymentId": {"not": None},
+            "startTime": {"gte": start_of_day, "lte": end_of_day},
+        },
+        order={"startTime": "asc"},
+    )
+
+    updated_ids: list[str] = []
+    for b in bookings:
+        try:
+            updated = await sync_meeting_recording_status(b.id)
+            updated_ids.append(updated.id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to sync meeting recording for booking %s: %s", b.id, e)
+
+    # Also sync standalone deployments created today.
+    deployments = await prisma.meetingdeployment.find_many(
+        where={
+            "userId": user_id,
+            "createdAt": {"gte": start_of_day, "lte": end_of_day},
+        },
+        order={"createdAt": "asc"},
+    )
+    deployment_ids: list[str] = []
+    for d in deployments:
+        try:
+            updated = await sync_standalone_meeting_deployment(
+                user_id=user_id,
+                deployment_id=d.id,
+            )
+            deployment_ids.append(updated.id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to sync standalone meeting deployment %s: %s", d.id, e)
+
+    return {"count": len(updated_ids) + len(deployment_ids), "bookingIds": updated_ids, "deploymentIds": deployment_ids}
 
 
 # ── Dashboard Stats ──────────────────────────────────────────────────

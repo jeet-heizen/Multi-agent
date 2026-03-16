@@ -58,6 +58,8 @@ export interface EventTypePublic {
   location: string;
   availabilityId: string | null;
   isActive: boolean;
+  meetingBotEnabled?: boolean;
+  meetingBotConfig?: Record<string, unknown> | null;
   customFields: CustomFieldPublic[];
   createdAt: string;
   updatedAt: string;
@@ -71,6 +73,8 @@ export interface EventTypeCreatePayload {
   minNoticeHours?: number;
   location?: string;
   availabilityId?: string;
+  meetingBotEnabled?: boolean;
+  meetingBotConfig?: Record<string, unknown> | null;
 }
 
 export interface EventTypeUpdatePayload {
@@ -82,6 +86,8 @@ export interface EventTypeUpdatePayload {
   location?: string;
   availabilityId?: string;
   isActive?: boolean;
+  meetingBotEnabled?: boolean;
+  meetingBotConfig?: Record<string, unknown> | null;
 }
 
 // ── Booking ───────────────────────────────────────────────────────────
@@ -99,6 +105,16 @@ export interface BookingPublic {
   status: string;
   customFieldData: Record<string, unknown> | null;
   gcalEventId: string | null;
+  meetingDeploymentId?: string | null;
+  meetingBotName?: string | null;
+  meetingBotStatus?: string | null;
+  recordingStatus?: string | null;
+  recordingUrl?: string | null;
+  recordingDurationMs?: number | null;
+  recordingParticipants?: Record<string, unknown>[] | null;
+  transcriptStatus?: string | null;
+  transcriptJson?: Record<string, unknown> | null;
+  summaryJson?: Record<string, unknown> | null;
   cancelledAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -135,6 +151,22 @@ export interface CalendarDashboardStats {
   totalBookings: number;
   upcoming: number;
   completed: number;
+}
+
+// ── Meeting Deployments (standalone) ───────────────────────────────────
+
+export interface MeetingDeploymentPublic {
+  id: string;
+  userId: string;
+  deploymentId: string;
+  meetingUrl: string;
+  botName: string | null;
+  status: string | null;
+  recordingStatus: string | null;
+  recordingUrl: string | null;
+  recordingDurationMs: number | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ── Public Profile ────────────────────────────────────────────────────

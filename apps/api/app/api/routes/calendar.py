@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from prisma.models import User
 
 from app.api.deps import get_current_user
@@ -232,6 +233,182 @@ async def cancel_booking(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return _booking_to_public(booking)
+
+
+@router.post("/bookings/{booking_id}/deploy-meeting", response_model=BookingPublic)
+async def deploy_meeting(
+    booking_id: str,
+    meetingUrl: str = Query(..., alias="meetingUrl"),
+    botName: str | None = Query(None, alias="botName"),
+    current_user: User = Depends(get_current_user),
+) -> BookingPublic:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    try:
+        updated = await calendar_service.deploy_meeting_for_booking(
+            booking_id=booking_id,
+            meeting_url=meetingUrl,
+            bot_name=botName,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _booking_to_public(updated)
+
+
+@router.post("/bookings/{booking_id}/sync-meeting", response_model=BookingPublic)
+async def sync_meeting(
+    booking_id: str,
+    current_user: User = Depends(get_current_user),
+) -> BookingPublic:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    try:
+        updated = await calendar_service.sync_meeting_recording_status(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _booking_to_public(updated)
+
+
+@router.get("/bookings/{booking_id}/transcript")
+async def get_booking_transcript(
+    booking_id: str,
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    try:
+        return await calendar_service.get_booking_transcript(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/bookings/{booking_id}/summary")
+async def get_booking_summary(
+    booking_id: str,
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    try:
+        return await calendar_service.get_booking_summary(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/bookings/sync-meetings-today")
+async def sync_meetings_today(
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Sync recording status for all of today's deployments for the current user.
+
+    This endpoint is intended to be called periodically from a cron job or workflow.
+    """
+    try:
+        return await calendar_service.sync_todays_meetings_for_user(current_user.id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Standalone Meeting Deployments ─────────────────────────────────────
+
+
+class ManualDeploymentRequest(BaseModel):
+  meetingUrl: str
+  botName: str | None = None
+
+
+@router.post("/meeting-deployments/manual")
+async def create_manual_meeting_deployment(
+    payload: ManualDeploymentRequest,
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    try:
+        deployment = await calendar_service.create_standalone_meeting_deployment(
+            user_id=current_user.id,
+            meeting_url=payload.meetingUrl,
+            bot_name=payload.botName,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "id": deployment.id,
+        "userId": deployment.userId,
+        "deploymentId": deployment.deploymentId,
+        "meetingUrl": deployment.meetingUrl,
+        "botName": deployment.botName,
+        "status": deployment.status,
+        "recordingStatus": deployment.recordingStatus,
+        "recordingUrl": deployment.recordingUrl,
+        "recordingDurationMs": deployment.recordingDurationMs,
+        "createdAt": deployment.createdAt,
+        "updatedAt": deployment.updatedAt,
+    }
+
+
+@router.get("/meeting-deployments")
+async def list_meeting_deployments_route(
+    current_user: User = Depends(get_current_user),
+) -> list[dict]:
+    deployments = await calendar_service.list_meeting_deployments(current_user.id)
+    return [
+        {
+            "id": d.id,
+            "userId": d.userId,
+            "deploymentId": d.deploymentId,
+            "meetingUrl": d.meetingUrl,
+            "botName": d.botName,
+            "status": d.status,
+            "recordingStatus": d.recordingStatus,
+            "recordingUrl": d.recordingUrl,
+            "recordingDurationMs": d.recordingDurationMs,
+            "createdAt": d.createdAt,
+            "updatedAt": d.updatedAt,
+        }
+        for d in deployments
+    ]
+
+
+@router.post("/meeting-deployments/{deployment_id}/sync")
+async def sync_meeting_deployment_route(
+    deployment_id: str,
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    try:
+        deployment = await calendar_service.sync_standalone_meeting_deployment(
+            user_id=current_user.id,
+            deployment_id=deployment_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "id": deployment.id,
+        "userId": deployment.userId,
+        "deploymentId": deployment.deploymentId,
+        "meetingUrl": deployment.meetingUrl,
+        "botName": deployment.botName,
+        "status": deployment.status,
+        "recordingStatus": deployment.recordingStatus,
+        "recordingUrl": deployment.recordingUrl,
+        "recordingDurationMs": deployment.recordingDurationMs,
+        "createdAt": deployment.createdAt,
+        "updatedAt": deployment.updatedAt,
+    }
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
