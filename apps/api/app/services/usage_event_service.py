@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -44,7 +45,7 @@ async def log_usage_event(
             "name": name,
             "targetId": target_id,
             "status": status,
-            "meta": meta,
+            "meta": json.dumps(meta) if meta is not None else None,
             "createdAt": datetime.now(UTC),
         }
     )

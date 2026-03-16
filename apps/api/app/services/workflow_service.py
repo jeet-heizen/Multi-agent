@@ -1304,15 +1304,32 @@ async def _execute_agent_node(
                 acc.append(ev["value"])
 
         result = "".join(acc).strip()
-        if result:
-            await prisma.message.create(
-                data={
-                    "conversationId": conversation.id,
-                    "role": "assistant",
-                    "content": result,
-                }
+
+        # If streaming produced no tokens, fall back to reading the last assistant message
+        # that the agent wrote to the conversation (some providers/models don't stream)
+        if not result:
+            last_msg = await prisma.message.find_first(
+                where={"conversationId": conversation.id, "role": "assistant"},
+                order={"createdAt": "desc"},
             )
-        return {"output": result, "status": "completed"}
+            if last_msg and last_msg.content:
+                result = last_msg.content
+
+        if result:
+            # Only persist the message if it wasn't already saved by the agent itself
+            existing = await prisma.message.find_first(
+                where={"conversationId": conversation.id, "role": "assistant"},
+                order={"createdAt": "desc"},
+            )
+            if not existing or existing.content != result:
+                await prisma.message.create(
+                    data={
+                        "conversationId": conversation.id,
+                        "role": "assistant",
+                        "content": result,
+                    }
+                )
+        return {"output": result or "(no output)", "status": "completed"}
     except Exception as exc:
         logger.exception("Agent call failed for node %s", node.get("id"))
         return {"error": str(exc), "status": "failed"}

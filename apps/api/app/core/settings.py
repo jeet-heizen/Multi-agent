@@ -113,5 +113,8 @@ class Settings(BaseSettings):
     BROWSER_USE_MODEL: str = "gpt-4o"
     BROWSER_TASK_TIMEOUT_SECONDS: int = 120
 
+    MEETING_BOT_API_URL: str = "https://meeting.pags.ai"
+    TRANSCRIPTION_API_URL: str | None = None
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]
