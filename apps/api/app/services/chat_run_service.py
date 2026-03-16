@@ -12,7 +12,7 @@ from app.llm.langgraph.model import (
 )
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
-from app.prompts import build_supervisor_prompt, _agent_one_liner
+from app.prompts import build_supervisor_prompt, _agent_one_liner, load_effective_main_prompt
 from app.services.agent_prompt_cache_service import get_cached_routing
 from app.services.secrets_service import get_secret
 from app.tools.agent_registry import build_registry_for_agent
@@ -181,7 +181,7 @@ async def build_conversation_turn_app(
 
         cached_routing = await get_cached_routing(user_id=user_id)
         supervisor_prompt = build_supervisor_prompt(
-            base_prompt=None,
+            base_prompt=load_effective_main_prompt(user_id),
             registry=supervisor_registry,
             sub_agents=sub_agents,
             cached_routing=cached_routing,

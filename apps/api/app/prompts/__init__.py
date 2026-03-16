@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from app.tools.registry import ToolRegistry
 
 _PROMPTS_DIR = Path(__file__).parent
+_USERS_PROMPTS_DIR = _PROMPTS_DIR / "users"
 
 
 def _read_base_prompt() -> str:
@@ -17,6 +18,31 @@ def _read_base_prompt() -> str:
 
 
 def load_main_agent_prompt() -> str:
+    return _read_base_prompt()
+
+
+def get_user_prompt_path(user_id: str) -> Path:
+    return _USERS_PROMPTS_DIR / f"{user_id}.md"
+
+
+def save_user_main_prompt(user_id: str, content: str) -> None:
+    """Write a user-specific main agent prompt to the prompts/users/ directory."""
+    _USERS_PROMPTS_DIR.mkdir(exist_ok=True)
+    get_user_prompt_path(user_id).write_text(content)
+
+
+def delete_user_main_prompt(user_id: str) -> None:
+    """Remove the user-specific main agent prompt file if it exists."""
+    path = get_user_prompt_path(user_id)
+    if path.exists():
+        path.unlink()
+
+
+def load_effective_main_prompt(user_id: str) -> str:
+    """Return the user-specific prompt if one exists, otherwise the default main_agent.md."""
+    path = get_user_prompt_path(user_id)
+    if path.exists():
+        return path.read_text()
     return _read_base_prompt()
 
 

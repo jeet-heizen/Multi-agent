@@ -4,6 +4,7 @@ import logging
 from prisma.models import Agent
 
 from app.db.client import prisma
+from app.prompts import save_user_main_prompt, delete_user_main_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -672,11 +673,19 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
 
     existing = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
     if existing is not None:
-        # If this main agent is not yet linked to the global template, link it.
+        from app.prompts import get_user_prompt_path
+        update_data: dict = {}
+        # Link to global template if not already linked.
         if existing.templateId is None:
+            update_data["templateId"] = main_template.id
+        # Clear stale hardcoded systemPrompt from DB unless the user has a
+        # custom .md file, in which case systemPrompt serves as the flag.
+        if existing.systemPrompt is not None and not get_user_prompt_path(user_id).exists():
+            update_data["systemPrompt"] = None
+        if update_data:
             existing = await prisma.agent.update(
                 where={"id": existing.id},
-                data={"templateId": main_template.id},
+                data=update_data,
             )
         await ensure_default_sub_agents(user_id=user_id)
         return existing
@@ -795,6 +804,14 @@ async def update_agent(
             data["model"] = model
 
     updated = await prisma.agent.update(where={"id": agent_id}, data=data)
+
+    # For main agents: keep a user-specific .md file in sync with the stored prompt.
+    if agent.kind == "main":
+        if system_prompt is not None:
+            save_user_main_prompt(user_id, system_prompt)
+        elif "systemPrompt" in data and data["systemPrompt"] is None:
+            delete_user_main_prompt(user_id)
+
     _schedule_routing_cache_rebuild(user_id)
     return updated
 
