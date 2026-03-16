@@ -3,11 +3,11 @@
 import * as React from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Send, PenLine } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Pencil, PenLine, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { getPage, streamPageEdit } from "@/features/pages/api/pages-api";
+import { getPage, streamPageEdit, updatePage } from "@/features/pages/api/pages-api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 import type { PageDetailPublic } from "@/features/pages/types/pages-types";
 
@@ -35,6 +35,10 @@ export default function PageViewerPage(): React.JSX.Element {
   const [instruction, setInstruction] = React.useState("");
   const [chatMessages, setChatMessages] = React.useState<ChatMessage[]>([]);
   const [error, setError] = React.useState<string | null>(null);
+  const [isTitleEditing, setIsTitleEditing] = React.useState(false);
+  const [titleValue, setTitleValue] = React.useState("");
+  const [isSavingTitle, setIsSavingTitle] = React.useState(false);
+  const titleInputRef = React.useRef<HTMLInputElement>(null);
   const chatEndRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -94,6 +98,37 @@ export default function PageViewerPage(): React.JSX.Element {
     }
   }
 
+  function startTitleEdit() {
+    if (!page) return;
+    setTitleValue(page.title);
+    setIsTitleEditing(true);
+    setTimeout(() => titleInputRef.current?.select(), 0);
+  }
+
+  function cancelTitleEdit() {
+    setIsTitleEditing(false);
+    setTitleValue("");
+  }
+
+  async function saveTitleEdit() {
+    const newTitle = titleValue.trim();
+    if (!newTitle || !pageId || !page) return;
+    if (newTitle === page.title) {
+      cancelTitleEdit();
+      return;
+    }
+    setIsSavingTitle(true);
+    try {
+      const updated = await updatePage(pageId, { title: newTitle });
+      setPage((prev) => (prev ? { ...prev, title: updated.title } : prev));
+      setIsTitleEditing(false);
+    } catch {
+      // keep the edit open on failure
+    } finally {
+      setIsSavingTitle(false);
+    }
+  }
+
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -120,8 +155,53 @@ export default function PageViewerPage(): React.JSX.Element {
           </Button>
         </Link>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{page?.title}</p>
-          {page?.description && (
+          {isTitleEditing ? (
+            <div className="flex items-center gap-1.5">
+              <Input
+                ref={titleInputRef}
+                value={titleValue}
+                onChange={(e) => setTitleValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void saveTitleEdit();
+                  if (e.key === "Escape") cancelTitleEdit();
+                }}
+                disabled={isSavingTitle}
+                className="h-7 text-sm font-medium"
+              />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                onClick={() => void saveTitleEdit()}
+                disabled={isSavingTitle || !titleValue.trim()}
+              >
+                {isSavingTitle ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Check className="size-3.5" />
+                )}
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                onClick={cancelTitleEdit}
+                disabled={isSavingTitle}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={startTitleEdit}
+              className="group flex w-full items-center gap-1.5 text-left"
+            >
+              <p className="truncate font-medium">{page?.title}</p>
+              <Pencil className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+            </button>
+          )}
+          {page?.description && !isTitleEditing && (
             <p className="truncate text-xs text-muted-foreground">{page.description}</p>
           )}
         </div>

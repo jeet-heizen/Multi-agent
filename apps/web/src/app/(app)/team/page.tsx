@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   BarChart3,
   Bot,
+  Check,
   Loader2,
   MessageSquare,
   Pencil,
@@ -14,6 +15,7 @@ import {
   Trash2,
   Upload,
   Wrench,
+  X,
   Zap,
   Save,
   ExternalLink,
@@ -133,6 +135,11 @@ export default function TeamPage(): React.JSX.Element {
   const [isUploadingSkill, setIsUploadingSkill] = React.useState(false);
   const [togglingSkillName, setTogglingSkillName] = React.useState<string | null>(null);
 
+  // Name editing state
+  const [nameEditing, setNameEditing] = React.useState(false);
+  const [nameDraft, setNameDraft] = React.useState("");
+  const [nameSaving, setNameSaving] = React.useState(false);
+
   const [searchQuery, setSearchQuery] = React.useState("");
   const [skillsSearchQuery, setSkillsSearchQuery] = React.useState("");
 
@@ -244,6 +251,8 @@ export default function TeamPage(): React.JSX.Element {
     setPromptDirty(false);
     setModelError(null);
     setError(null);
+    setNameEditing(false);
+    setNameDraft("");
     if (usageLoaded !== agent.id) {
       setUsageLoaded(null);
       setUsageRuns([]);
@@ -282,6 +291,37 @@ export default function TeamPage(): React.JSX.Element {
       return false;
     } finally {
       setPromptSaving(false);
+    }
+  }
+
+  function startNameEdit() {
+    if (!selected) return;
+    setNameDraft(selected.name);
+    setNameEditing(true);
+  }
+
+  function cancelNameEdit() {
+    setNameEditing(false);
+    setNameDraft("");
+  }
+
+  async function handleSaveName() {
+    if (!selected || nameSaving) return;
+    const trimmed = nameDraft.trim();
+    if (!trimmed || trimmed === selected.name) {
+      cancelNameEdit();
+      return;
+    }
+    setNameSaving(true);
+    try {
+      const updated = await updateAgent(selected.id, { name: trimmed });
+      setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setNameEditing(false);
+      setNameDraft("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save name");
+    } finally {
+      setNameSaving(false);
     }
   }
 
@@ -908,8 +948,59 @@ export default function TeamPage(): React.JSX.Element {
                   <AgentAvatar agent={selected} />
                   <div className="w-full space-y-1 text-center">
                     <SheetTitle className="flex items-center justify-center gap-2">
-                      {selected.name}
-                      <StatusBadge agent={selected} />
+                      {nameEditing && !selected.templateId && selected.kind === "sub" ? (
+                        <form
+                          className="flex items-center gap-1.5"
+                          onSubmit={(e) => { e.preventDefault(); void handleSaveName(); }}
+                        >
+                          <Input
+                            autoFocus
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Escape") cancelNameEdit(); }}
+                            className="h-7 w-44 text-center text-sm font-semibold"
+                            maxLength={120}
+                            disabled={nameSaving}
+                          />
+                          <Button
+                            type="submit"
+                            size="icon"
+                            variant="ghost"
+                            className="size-6 shrink-0"
+                            disabled={nameSaving || !nameDraft.trim()}
+                          >
+                            {nameSaving ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <Check className="size-3.5" />
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="size-6 shrink-0"
+                            onClick={cancelNameEdit}
+                            disabled={nameSaving}
+                          >
+                            <X className="size-3.5" />
+                          </Button>
+                        </form>
+                      ) : (
+                        <>
+                          {selected.name}
+                          {!selected.templateId && selected.kind === "sub" && (
+                            <button
+                              onClick={startNameEdit}
+                              className="text-muted-foreground hover:text-foreground transition-colors"
+                              aria-label="Edit agent name"
+                            >
+                              <Pencil className="size-3.5" />
+                            </button>
+                          )}
+                          <StatusBadge agent={selected} />
+                        </>
+                      )}
                     </SheetTitle>
                     <SheetDescription className="block text-center">
                       {selected.description ?? `${selected.kind} agent`}
