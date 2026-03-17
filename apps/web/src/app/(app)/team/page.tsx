@@ -72,6 +72,8 @@ import type { ConversationPublic, MessagePublic } from "@/features/chat/types/ch
 import { getUsageRankings } from "@/features/usage/api/usage-api";
 import type { UsageRankingsResponse } from "@/features/usage/api/usage-api";
 import DashboardCard from "@/components/ui/dashboard-card";
+import { listContextFiles, saveContextFile } from "@/features/me/api/me-context-api";
+import type { ContextFile } from "@/features/me/api/me-context-api";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -157,6 +159,12 @@ export default function TeamPage(): React.JSX.Element {
   const [usageLoading, setUsageLoading] = React.useState(false);
   const [usageLoaded, setUsageLoaded] = React.useState<string | null>(null);
 
+  // Context files (Me tab)
+  const [contextFiles, setContextFiles] = React.useState<ContextFile[]>([]);
+  const [contextFileDrafts, setContextFileDrafts] = React.useState<Record<string, string>>({});
+  const [contextFileDirty, setContextFileDirty] = React.useState<Record<string, boolean>>({});
+  const [contextFileSaving, setContextFileSaving] = React.useState<Record<string, boolean>>({});
+
   // Keep editAgent in sync with agents array
   const selected = React.useMemo(
     () => (editAgent ? agents.find((a) => a.id === editAgent.id) ?? null : null),
@@ -206,7 +214,7 @@ export default function TeamPage(): React.JSX.Element {
     async function load() {
       setIsLoading(true);
       try {
-        const [a, t, u, s, p, r, favIds] = await Promise.all([
+        const [a, t, u, s, p, r, favIds, ctxFiles] = await Promise.all([
           listAgents(),
           listBuiltinTools(),
           listUserTools(),
@@ -214,6 +222,7 @@ export default function TeamPage(): React.JSX.Element {
           listProviders(),
           getUsageRankings({ days: 30 }).catch(() => null),
           getFavoriteAgentIds().catch(() => [] as string[]),
+          listContextFiles().catch(() => [] as ContextFile[]),
         ]);
         setAgents(a);
         setBuiltinTools(t);
@@ -221,6 +230,8 @@ export default function TeamPage(): React.JSX.Element {
         setSkills(s);
         setProviders(p);
         setFavoriteIds(new Set(favIds));
+        setContextFiles(ctxFiles);
+        setContextFileDrafts(Object.fromEntries(ctxFiles.map((f) => [f.filename, f.content])));
         if (r) {
           const toolMap = new Map<string, number>();
           for (const item of r.tools) {
@@ -449,6 +460,30 @@ export default function TeamPage(): React.JSX.Element {
     setSheetOpen(false);
   }
 
+  async function handleSaveContextFile(filename: string) {
+    if (contextFileSaving[filename]) return;
+    const content = contextFileDrafts[filename] ?? "";
+    setContextFileSaving((prev) => ({ ...prev, [filename]: true }));
+    setError(null);
+    try {
+      await saveContextFile(filename, content);
+      setContextFiles((prev) =>
+        prev.map((f) => (f.filename === filename ? { ...f, content } : f)),
+      );
+      setContextFileDirty((prev) => ({ ...prev, [filename]: false }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save");
+    } finally {
+      setContextFileSaving((prev) => ({ ...prev, [filename]: false }));
+    }
+  }
+
+  function handleDiscardContextFile(filename: string) {
+    const original = contextFiles.find((f) => f.filename === filename)?.content ?? "";
+    setContextFileDrafts((prev) => ({ ...prev, [filename]: original }));
+    setContextFileDirty((prev) => ({ ...prev, [filename]: false }));
+  }
+
   async function loadUsage(agentId: string) {
     if (usageLoaded === agentId) return;
     setUsageLoading(true);
@@ -521,6 +556,10 @@ export default function TeamPage(): React.JSX.Element {
               <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                 {builtinTools.length + customTools.length}
               </span>
+            </TabsTrigger>
+            <TabsTrigger value="me" className="gap-2">
+              <Users className="size-4" />
+              Me
             </TabsTrigger>
           </TabsList>
         </div>
@@ -1011,6 +1050,104 @@ export default function TeamPage(): React.JSX.Element {
                     </div>
                   </div>
                 </>
+              )}
+            </div>
+          </ScrollArea>
+        </TabsContent>
+
+        {/* ═══ Me Tab ═══ */}
+        <TabsContent value="me" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="p-6">
+              <div className="mb-6">
+                <h2 className="text-sm font-semibold">Your Context Files</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  These files are injected into every AI conversation so responses are personalized to you.{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">user.md</code>
+                  {" "}describes who you are.{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">soul.md</code>
+                  {" "}controls how the AI communicates with you.
+                </p>
+              </div>
+
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="size-8 animate-spin text-muted-foreground" />
+                  <p className="mt-2 text-sm text-muted-foreground">Loading context files…</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  {contextFiles.map((file) => {
+                    const isDirty = contextFileDirty[file.filename] ?? false;
+                    const isSaving = contextFileSaving[file.filename] ?? false;
+                    const draft = contextFileDrafts[file.filename] ?? file.content;
+
+                    return (
+                      <div key={file.filename} className="flex flex-col rounded-lg border border-border p-4">
+                        <div className="mb-3 flex items-center justify-between">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <code className="text-sm font-mono font-semibold">{file.filename}</code>
+                              {isDirty && (
+                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-400">
+                                  unsaved
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {file.filename === "user.md"
+                                ? "Your identity, role, projects, and background"
+                                : "Your communication style and preferences"}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {isDirty && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleDiscardContextFile(file.filename)}
+                                disabled={isSaving}
+                                className="gap-1.5 text-muted-foreground"
+                              >
+                                <X className="size-3.5" />
+                                Discard
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant={isDirty ? "default" : "ghost"}
+                              disabled={!isDirty || isSaving}
+                              onClick={() => void handleSaveContextFile(file.filename)}
+                              className="gap-1.5"
+                            >
+                              {isSaving ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Save className="size-3.5" />
+                              )}
+                              {isSaving ? "Saving…" : "Save"}
+                            </Button>
+                          </div>
+                        </div>
+                        <Textarea
+                          value={draft}
+                          onChange={(e) => {
+                            setContextFileDrafts((prev) => ({
+                              ...prev,
+                              [file.filename]: e.target.value,
+                            }));
+                            setContextFileDirty((prev) => ({
+                              ...prev,
+                              [file.filename]: e.target.value !== file.content,
+                            }));
+                          }}
+                          className="min-h-[420px] flex-1 font-mono text-xs leading-relaxed resize-y"
+                          placeholder={`Fill in your ${file.filename}…`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </ScrollArea>
