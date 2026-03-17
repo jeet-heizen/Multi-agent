@@ -103,78 +103,97 @@ async def _llm_call(
 
 TOOL_CATALOG = """
 === WEB & RESEARCH ===
-• serper_search(query, num_results, search_type) — Google search via Serper. Returns titles, URLs, snippets. Use for any web lookup or research.
-• web_search(query) — Basic web search.
-• firecrawl_scrape(url, formats, only_main_content) — Scrape a URL to clean markdown. Handles JS-rendered pages.
-• firecrawl_crawl(url, max_pages) — Crawl a full website up to max_pages.
+• serper_search(query[req], num_results[opt]=5, search_type[opt]="search") — Google search via Serper. Returns titles, URLs, snippets. Use for any web lookup or research.
+• web_search(query[req]) — Basic web search fallback.
+• firecrawl_scrape(url[req], formats[opt]=["markdown"], only_main_content[opt]=true) — Scrape a URL to clean markdown. Handles JS-rendered pages.
+• firecrawl_crawl(url[req], max_pages[opt]=10) — Crawl a full website up to max_pages.
 
 === HTTP / API CALLS ===
-• http_request(url, method, headers, body) — Make any HTTP request (GET/POST/PUT/DELETE/PATCH). Use this when no dedicated tool exists for an API. ALWAYS prefer a dedicated tool first (gmail, gcal, etc.).
+• http_request(url[req], method[req]="GET", headers[opt]={}, body[opt]=null) — Make any HTTP request. ALWAYS prefer a dedicated tool first (gmail, gcal, etc.); use this only when no dedicated tool exists.
 
 === EMAIL ===
-• gmail_send_email(to, subject, body, cc, bcc) — Send email via connected Gmail account.
-• gmail_list_emails(query, max_results) — List emails from Gmail inbox.
-• gmail_get_email(message_id) — Get a specific Gmail message.
-• gmail_search_emails(query, max_results) — Search Gmail messages.
-• send_email_from_app(to, subject, body) — Send email using the app's built-in sender (no Gmail OAuth needed).
+• gmail_send_email(to[req], subject[req], body[req], cc[opt], bcc[opt]) — Send email via connected Gmail account.
+• gmail_list_emails(query[opt], max_results[opt]=10) — List emails from Gmail inbox.
+• gmail_get_email(message_id[req]) — Get a specific Gmail message by ID.
+• gmail_search_emails(query[req], max_results[opt]=10) — Search Gmail messages using Gmail search syntax.
+• send_email_from_app(to[req], subject[req], body[req]) — Send email using the app's built-in sender (no Gmail OAuth needed).
 
 === GOOGLE CALENDAR ===
-• gcal_create_event(title, start, end, description, location) — Create a Google Calendar event.
-• gcal_list_events(time_min, time_max, max_results) — List upcoming calendar events.
-• gcal_get_event(event_id) — Get a specific event.
-• gcal_update_event(event_id, ...) — Update an existing event.
-• gcal_delete_event(event_id) — Delete an event.
+• gcal_create_event(title[req], start[req], end[req], description[opt], location[opt]) — Create a Google Calendar event.
+• gcal_list_events(time_min[opt], time_max[opt], max_results[opt]=10) — List upcoming calendar events.
+• gcal_get_event(event_id[req]) — Get a specific event.
+• gcal_update_event(event_id[req], title[opt], start[opt], end[opt], description[opt]) — Update an existing event.
+• gcal_delete_event(event_id[req]) — Delete an event.
 
 === MEMORY ===
-• memory_add(content, tags) — Store a persistent memory for the user.
-• memory_search(query, limit) — Semantic search over stored memories.
-• memory_delete(memory_id) — Remove a memory.
+• memory_add(content[req], tags[opt]=[]) — Store a persistent memory for the user.
+• memory_search(query[req], limit[opt]=5) — Semantic search over stored memories.
+• memory_delete(memory_id[req]) — Remove a memory.
 
-=== NOTIFICATIONS (use these to report results — ALWAYS add at least one) ===
-• telegram_send_message(channel_id, text) — Send a Telegram message to a configured channel. Requires a ChatChannel of kind "telegram". HIGHEST PRIORITY notification method when Telegram is configured.
-• in_app_notification(title, body, link_url) — Send an in-app notification that appears in the Notifications page. Always available — use as fallback when Telegram is not configured.
-• notification_send(channel, message, webhookUrl) — Send to Slack (channel="slack"), Discord (channel="discord"), or a custom webhook.
-• send_email_from_app(to, subject, body) — Email notification via app SMTP.
-
-=== WORKFLOWS ===
-• workflow_build(description) — AI-powered workflow creation from natural language.
-• workflow_run(workflow_id, variables) — Run an existing workflow.
-• workflow_list() — List all workflows.
-• workflow_update(workflow_id, ...) — Update a workflow.
-
-=== AGENTS ===
-• agents_create(name, kind, system_prompt, enabled_tool_names) — Create a new sub-agent.
-• agents_list() — List all agents.
-• agents_update(agent_id, ...) — Update an agent.
-
-=== SCHEDULING ===
-• cron_create(name, cron_expression, prompt, agent_id) — Create a scheduled job.
-• cron_list() — List all cron jobs.
-• cron_delete(cron_id) — Delete a cron job.
-
-=== CODE & SHELL ===
-• shell_exec(command) — Execute bash commands in a sandbox. Use for data processing or when no dedicated tool exists. Avoid if a dedicated tool can do the job.
-• code_execute(code, language) — Run Python/JS code in a sandbox.
+=== NOTIFICATIONS (ALWAYS include at least one notification step) ===
+• in_app_notification(title[req], body[req], link_url[opt]) — In-app notification visible in the Notifications page. ALWAYS available — use as default. link_url can point to a page or workflow.
+• telegram_send_message(channel_id[req], text[req]) — Send a Telegram message. text supports Markdown. Use only when Telegram is configured.
+• notification_send(channel[req], message[req], webhookUrl[opt]) — Send to Slack (channel="slack"), Discord (channel="discord"), or a custom webhook.
+• send_email_from_app(to[req], subject[req], body[req]) — Email notification via app SMTP.
 
 === DATA & STORAGE ===
-• data_store(operation, namespace, key, value) — Persistent key-value store per user.
-• json_transform(data, expression) — Transform JSON using jq-style expressions.
-• file_read(path) — Read a file from sandbox.
-• file_write(path, content) — Write a file to sandbox.
-• pdf_extract(url_or_path) — Extract text from a PDF.
-• image_describe(url_or_path) — Describe an image using vision.
+• data_store(operation[req], namespace[req], key[req], value[opt]) — Persistent key-value store. operation: "get"|"set"|"delete"|"list". Use "set" to persist between runs, "get" to retrieve.
+• json_transform(data[req], expression[req]) — Transform JSON using jq-style expressions.
+• file_read(path[req]) — Read a file from sandbox workspace.
+• file_write(path[req], content[req]) — Write a file to sandbox workspace.
+• pdf_extract(url_or_path[req]) — Extract text from a PDF.
+• image_describe(url_or_path[req]) — Describe or extract data from an image using vision.
 
-=== CONTENT ===
-• page_create(title, content) — Create a rich-text page/doc.
-• page_edit(page_id, content) — Edit an existing page.
-• note_create(title, content) — Create a note.
+=== CODE & SHELL ===
+• code_execute(code[req], language[req]="python") — Run Python/JS code in a sandbox. Use for complex data processing.
+• shell_exec(command[req]) — Execute bash commands in a sandbox. Avoid if a dedicated tool can do the job.
+
+=== CONTENT / HUB PAGES — USE FOR ANY DASHBOARD, WEBSITE, OR DISPLAY PAGE ===
+• page_upsert(page_key[req], title[req], content_description[req]) — Create or update a persistent hub/dashboard page. Returns full URL (e.g. https://app.pags.ai/pages/abc123). Use a stable page_key so the same page is updated on every run (e.g. "earnings-weekly-hub"). content_description must include the actual data from prior steps (use {{nodeId.output}} refs). PREFERRED for any recurring output or dashboard. Returns: {page: {id, title, view_url (full URL)}, created, updated}.
+• page_create(title[req], description[req]) — Create a one-off page/website. Returns full URL. Use when the page is created once (not updated on recurrence).
+• page_edit(page_id[req], instruction[req]) — Edit an existing page. Returns full URL.
+• note_create(title[req], content[req]) — Create a note.
 • note_list() — List all notes.
-• todo_create(title, priority, due_date) — Create a todo item.
+• todo_create(title[req], priority[opt]="medium", due_date[opt]) — Create a todo item.
 • todo_list() — List todos.
+
+=== SCHEDULING ===
+• cron_create(name[req], cron_expression[req], prompt[req], agent_id[opt]) — Create a scheduled recurring job.
+• cron_list() — List all cron jobs.
+• cron_delete(cron_id[req]) — Delete a cron job.
+
+=== AGENTS & WORKFLOWS ===
+• agents_create(name[req], kind[req], system_prompt[req], enabled_tool_names[opt]=[]) — Create a new sub-agent.
+• agents_list() — List all agents.
+• workflow_run(workflow_id[req], variables[opt]={}) — Run an existing workflow.
+• workflow_list() — List all workflows.
 
 === PLATFORM STATUS ===
 • chat_channels_list() — List configured chat channels (Telegram, Discord, etc.).
 • connectors_status() — Check if Google/Gmail/Calendar OAuth is connected.
+"""
+
+# Compact capabilities list for analyze + clarify prompts (no arg schemas needed there)
+CAPABILITIES_SUMMARY = """
+PLATFORM BUILT-IN CAPABILITIES (no external API setup required):
+• Web/Research: serper_search, web_search, firecrawl_scrape, firecrawl_crawl
+• Gmail: gmail_list_emails, gmail_search_emails, gmail_get_email, gmail_send_email
+• Google Calendar: gcal_list_events, gcal_create_event, gcal_update_event, gcal_delete_event
+• Any HTTP REST API: http_request (GET/POST/PUT/DELETE with custom headers/body)
+• Notifications: in_app_notification (always available), telegram_send_message (if Telegram configured), notification_send (Slack/Discord/webhook), send_email_from_app
+• Storage: data_store (key-value, persists across runs), memory_add/search, file_read/write
+• Code execution: code_execute (Python/JS sandbox), shell_exec (bash sandbox)
+• Hub Pages/UI: page_upsert (persistent dashboard updated each run — PREFERRED), page_create
+• Media: pdf_extract, image_describe
+• Scheduling: cron_create (recurring independent jobs)
+• Todos/Notes: todo_create, todo_list, note_create, note_list
+
+WORKFLOW NODE TYPES:
+• tool_call — execute a built-in tool directly (no AI reasoning — use whenever a tool can do the job)
+• agent_call — call an AI agent (ONLY when reasoning/summarisation/decision-making is needed)
+• condition — branch on a value or comparison result
+• api_call — raw HTTP node (only when http_request tool is insufficient)
+• start / end — every graph has exactly ONE start and ONE end
 """
 
 # Flat list of tool names for agent enabledToolNames validation
@@ -192,10 +211,57 @@ AVAILABLE_TOOL_NAMES = [
     "shell_exec", "code_execute",
     "data_store", "json_transform", "file_read", "file_write",
     "pdf_extract", "image_describe",
-    "page_create", "page_edit", "note_create", "note_list",
+    "page_upsert", "page_create", "page_edit", "note_create", "note_list",
     "todo_create", "todo_list",
     "chat_channels_list", "connectors_status",
 ]
+
+
+async def _fetch_twitter_post(url: str) -> str | None:
+    """Use the X API v2 to fetch tweet text for twitter.com / x.com URLs.
+    Returns the tweet text, or None if unavailable / token not set."""
+    import re
+    import httpx
+    from app.core.settings import settings
+
+    token = getattr(settings, "X_BEARER_TOKEN", None)
+    if not token:
+        return None
+
+    # Extract tweet ID from URL patterns:
+    #   https://twitter.com/user/status/1234567890
+    #   https://x.com/user/status/1234567890
+    #   https://t.co/xxxx  (shortened — can't extract ID, skip)
+    match = re.search(r"status/(\d+)", url)
+    if not match:
+        return None
+
+    tweet_id = match.group(1)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"https://api.twitter.com/2/tweets/{tweet_id}",
+                params={
+                    "tweet.fields": "text,created_at,author_id",
+                    "expansions": "author_id",
+                    "user.fields": "name,username",
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code != 200:
+            logger.warning("X API returned %s for tweet %s", resp.status_code, tweet_id)
+            return None
+        data = resp.json()
+        tweet_text: str = data.get("data", {}).get("text", "")
+        # Attach author username if available
+        users = data.get("includes", {}).get("users", [])
+        if users:
+            username = users[0].get("username", "")
+            tweet_text = f"@{username}: {tweet_text}" if username else tweet_text
+        return tweet_text or None
+    except Exception:
+        logger.exception("X API fetch failed for tweet %s", tweet_id)
+        return None
 
 
 async def _get_telegram_channels(user_id: str) -> list[dict[str, str]]:
@@ -237,21 +303,29 @@ async def analyze_post(
         scrape_warning_reason = None
         # Jump straight to LLM analysis
         user_msg = f"Post URL: {url}\n\nPost content (provided directly by user):\n\n{post_content[:4000]}"
-        system_prompt = """You are a technical analyst for an AI automation platform. You will receive content of a social media post describing something someone built or wants to build with AI agents or automation.
+        system_prompt = f"""You are a technical analyst for an AI automation platform. You will receive content of a social media post describing something someone built or wants to build with AI agents or automation.
+
+{CAPABILITIES_SUMMARY}
 
 Your job:
 1. Identify what automation, agent, or workflow is being described (2-4 sentences).
-2. List the external platforms/services/APIs mentioned or implied (e.g. Slack, Gmail, Notion, Stripe, Linear, Twitter).
-3. Determine if web research is needed to understand the platform APIs better.
+2. List the external platforms/services/APIs mentioned or implied (e.g. Slack, Gmail, Notion, Stripe).
+3. Determine if web research is needed — ONLY for platforms NOT covered by the built-in capabilities above.
 4. If research is needed, generate 1-2 targeted search queries.
+5. List 2-5 built-in tool names from PLATFORM BUILT-IN CAPABILITIES that would directly implement this.
 
 Return ONLY valid JSON with no markdown fences:
-{
+{{
   "analysis": "<2-4 sentence summary of what should be built>",
   "detected_platforms": ["Platform1", "Platform2"],
   "needs_research": true|false,
-  "research_queries": ["query 1"]
-}"""
+  "research_queries": ["query 1"],
+  "suggested_tools": ["tool_name_1", "tool_name_2"]
+}}
+
+Rules:
+- needs_research: false if ALL detected platforms are covered by BUILT-IN CAPABILITIES (Gmail, Calendar, web search, HTTP APIs are all built-in). Only true for platforms like Notion, Stripe, GitHub, Airtable, Linear, etc.
+- suggested_tools: exact tool names from the catalog above that would be used as tool_call nodes. Best-effort — empty array if unclear."""
         raw = await _llm_call(user_id=admin_user_id, system_prompt=system_prompt, user_msg=user_msg)
         try:
             parsed = json.loads(_fix_llm_json(raw))
@@ -262,6 +336,7 @@ Return ONLY valid JSON with no markdown fences:
         detected_platforms = parsed.get("detected_platforms", [])
         needs_research = bool(parsed.get("needs_research", False))
         research_queries = parsed.get("research_queries", [])
+        suggested_tools = parsed.get("suggested_tools", [])
         research_snippets: list[str] = []
         if needs_research and research_queries:
             from app.tools.builtin.scraping_tools import SerperSearchInput, SerperSearchTool
@@ -275,8 +350,72 @@ Return ONLY valid JSON with no markdown fences:
         return {
             "analysis": analysis, "post_content": post_content, "title": title,
             "detected_platforms": detected_platforms, "needs_research": needs_research,
+            "suggested_tools": suggested_tools,
             "research_snippets": research_snippets, "scrape_warning": False, "scrape_error": None,
         }
+
+    # ---- X / Twitter: use the API instead of scraping ----
+    _is_twitter = any(d in url for d in ("twitter.com", "x.com", "t.co"))
+    if _is_twitter:
+        tweet_text = await _fetch_twitter_post(url)
+        if tweet_text:
+            post_content = tweet_text
+            title = ""
+            scrape_warning = False
+            scrape_warning_reason = None
+            # Skip straight to LLM analysis
+            sys_p = f"""You are a technical analyst for an AI automation platform. You will receive a tweet describing something someone built or wants to build with AI agents or automation.
+
+{CAPABILITIES_SUMMARY}
+
+Your job:
+1. Identify what automation, agent, or workflow is being described (2-4 sentences).
+2. List the external platforms/services/APIs mentioned or implied.
+3. Determine if web research is needed — ONLY for platforms NOT in BUILT-IN CAPABILITIES.
+4. If research is needed, generate 1-2 targeted search queries.
+5. List 2-5 built-in tool names that would directly implement this.
+
+Return ONLY valid JSON — no markdown fences:
+{{
+  "analysis": "<2-4 sentence summary>",
+  "detected_platforms": ["Platform1"],
+  "needs_research": true|false,
+  "research_queries": ["query"],
+  "suggested_tools": ["tool_name"]
+}}
+
+Rules:
+- needs_research: false if ALL platforms are covered by BUILT-IN CAPABILITIES. Only true for Notion, Stripe, GitHub, Airtable, Linear, etc.
+- suggested_tools: exact tool names from the catalog. Empty array if unclear."""
+            u_msg = f"Tweet URL: {url}\n\nTweet content:\n\n{post_content}"
+            raw = await _llm_call(user_id=admin_user_id, system_prompt=sys_p, user_msg=u_msg)
+            try:
+                parsed = json.loads(_fix_llm_json(raw))
+            except Exception:
+                parsed = {"analysis": f"Tweet from {url}", "detected_platforms": [], "needs_research": False, "research_queries": []}
+            analysis = parsed.get("analysis", "")
+            detected_platforms = parsed.get("detected_platforms", [])
+            needs_research = bool(parsed.get("needs_research", False))
+            research_queries = parsed.get("research_queries", [])
+            suggested_tools = parsed.get("suggested_tools", [])
+            research_snippets: list[str] = []
+            if needs_research and research_queries:
+                from app.tools.builtin.scraping_tools import SerperSearchInput, SerperSearchTool
+                ctx2 = ToolContext(user_id=admin_user_id, agent_id=None, conversation_id=None)
+                for query in research_queries[:2]:
+                    try:
+                        sr = await SerperSearchTool().run(ctx2, SerperSearchInput(query=query, num_results=3))
+                        for item in sr.get("results", [])[:3]:
+                            research_snippets.append(f"{item.get('title','')} — {item.get('snippet','')}")
+                    except Exception:
+                        pass
+            return {
+                "analysis": analysis, "post_content": post_content, "title": title,
+                "detected_platforms": detected_platforms, "needs_research": needs_research,
+                "suggested_tools": suggested_tools, "research_snippets": research_snippets,
+                "scrape_warning": False, "scrape_error": None,
+            }
+        # X API unavailable — fall through to Firecrawl/Serper
 
     # Keywords that indicate the scraped page is not the actual post content
     _BAD_CONTENT_SIGNALS = [
@@ -345,26 +484,32 @@ Return ONLY valid JSON with no markdown fences:
             post_content = f"URL: {url}"
 
     # 2. LLM analysis pass
-    system_prompt = """You are a technical analyst for an AI automation platform. You will receive scraped content of a social media post or web page describing something someone built or wants to build with AI agents or automation.
+    system_prompt = f"""You are a technical analyst for an AI automation platform. You will receive scraped content of a social media post or web page describing something someone built or wants to build with AI agents or automation.
+
+{CAPABILITIES_SUMMARY}
 
 Your job:
 1. Identify what automation, agent, or workflow is being described (2-4 sentences).
-2. List the external platforms/services/APIs mentioned or implied (e.g. Slack, Gmail, Notion, Stripe, Linear, Twitter).
-3. Determine if web research is needed to understand the platform APIs better.
+2. List the external platforms/services/APIs mentioned or implied (e.g. Slack, Gmail, Notion, Stripe).
+3. Determine if web research is needed — ONLY for platforms NOT covered by the built-in capabilities above.
 4. If research is needed, generate 1-2 targeted search queries.
+5. List 2-5 built-in tool names that would directly implement this automation.
 
 Return ONLY valid JSON with no markdown fences:
-{
+{{
   "analysis": "<2-4 sentence summary of what should be built>",
   "detected_platforms": ["Platform1", "Platform2"],
   "needs_research": true|false,
-  "research_queries": ["query 1"]
-}
+  "research_queries": ["query 1"],
+  "suggested_tools": ["tool_name_1", "tool_name_2"]
+}}
 
 Rules:
 - Be specific. If the post says "build a Slack bot that summarizes emails", say exactly that.
-- detected_platforms: only list services requiring API integration.
-- research_queries: max 2, only if needs_research is true. Format: "<PlatformName> API integration tutorial".
+- detected_platforms: only list services/APIs the automation interacts with.
+- needs_research: false if ALL detected platforms are covered by BUILT-IN CAPABILITIES (Gmail, Calendar, web search, any REST API via http_request are built-in). Only true for closed platforms like Notion, Stripe, GitHub, Airtable, Linear.
+- suggested_tools: exact tool names from PLATFORM BUILT-IN CAPABILITIES that map to the automation steps. Empty array if unclear.
+- research_queries: max 2, only if needs_research is true. Format: "<PlatformName> REST API docs".
 - If the content is too short or unclear, still produce a best-effort analysis."""
 
     user_msg = f"Post title: {title}\n\nPost content:\n\n{post_content[:4000]}"
@@ -390,8 +535,9 @@ Rules:
     detected_platforms: list[str] = parsed.get("detected_platforms", [])
     needs_research: bool = bool(parsed.get("needs_research", False))
     research_queries: list[str] = parsed.get("research_queries", [])
+    suggested_tools: list[str] = parsed.get("suggested_tools", [])
 
-    # 3. Optional web research
+    # 3. Optional web research (only for non-built-in platforms)
     research_snippets: list[str] = []
     if needs_research and research_queries:
         for query in research_queries[:2]:
@@ -412,6 +558,7 @@ Rules:
         "title": title,
         "detected_platforms": detected_platforms,
         "needs_research": needs_research,
+        "suggested_tools": suggested_tools,
         "research_snippets": research_snippets,
         "scrape_warning": scrape_warning,
         "scrape_error": scrape_warning_reason or (str(scrape_error) if scrape_error else None),
@@ -432,23 +579,28 @@ async def generate_questions(
     """LLM generates 3-5 targeted questions specific to what is being built."""
     snippets_text = "\n".join(research_snippets or []) or "None"
 
-    system_prompt = """You are helping configure an automation build. Ask ONLY questions whose answers will directly change how the workflow or agent is built.
+    system_prompt = f"""You are helping configure an automation build. Ask ONLY questions whose answers will directly change WHAT the workflow does or WHEN/WHERE it delivers results.
 
-DO NOT ask generic questions like "workflow vs agent" or "what platform" if those are already obvious from the analysis.
-DO ask about things that are genuinely unclear and matter for implementation — e.g. which specific data to use, what the output should be, when to trigger it, where to send results.
+{CAPABILITIES_SUMMARY}
+
+WHAT TO ASK vs NOT ASK:
+• ASK about: specific data filters (which emails? which label? which keyword? date range?), output format/content (summarize vs full text? which fields?), schedule/trigger (when? how often?), destination (which notification channel? which page title? which recipient?).
+• DO NOT ASK about: which API/tool to use, how to authenticate, whether they have API keys, how to connect services — the platform's built-in tools handle ALL of that automatically.
+• DO NOT ASK about anything already clearly stated in the post or analysis.
 
 Return ONLY valid JSON with no markdown fences:
-{"questions": [{"text": "question text", "options": ["Option A", "Option B", "Other"]}]}
+{{"questions": [{{"text": "question text", "options": ["Option A", "Option B", "Other"]}}]}}
 
 Rules:
 1. Each question must be specific to THIS automation — not a generic template question.
-   Good: "Which emails should be summarized?" with ["All unread", "From a specific sender", "With a specific label", "Other"]
-   Bad: "What platform do you want to use?" — too vague
-2. 3 questions maximum. Ask fewer if fewer are needed.
-3. Questions should cover: data source/input, output destination/format, trigger timing — but ONLY when genuinely unclear.
+   GOOD: "Which emails should be summarized?" with ["All unread", "From a specific sender", "With a specific label", "Other"]
+   BAD: "How will you access Gmail?" — built-in gmail_* tools handle this automatically
+   BAD: "What platform do you want to use?" — already determined from the post
+2. 3 questions maximum. Ask fewer (even 1-2) if the automation is already well-defined.
+3. Cover at most: data filter/input scope, output/notification preference, trigger schedule — ONLY when genuinely unclear.
 4. Options must be short (max 6 words), concrete, and specific to this use case.
 5. Last option of every question MUST be "Other".
-6. If something is already clear from the post, DO NOT ask about it again."""
+6. If something is already clear from the post, DO NOT ask about it."""
 
     user_msg = f"What is being built:\n{analysis}\n\nOriginal post:\n{post_content[:2000]}\n\nResearch:\n{snippets_text}"
 
@@ -566,36 +718,66 @@ Return [] if nothing needs research."""
 
     web_research_text = "\n".join(web_research[:15]) if web_research else "None"
 
-    system_prompt = f"""You are a workflow planner for an AI automation platform. Your goal is a MINIMAL, working workflow — use the fewest nodes, agents, and tools that get the job done.
+    system_prompt = f"""You are a workflow planner for an AI automation platform. Your goal: the MOST MINIMAL working workflow — fewest nodes, agents, and tools needed to fully deliver the result.
 
 {main_agent_info}
 
 NOTIFICATION: {notification_guidance}
 
-TOOL CATALOG (available tool_call tools):
+TOOL CATALOG (tool_call nodes — [req]=required, [opt]=optional):
 {TOOL_CATALOG}
 
-OUTPUT: Return ONLY valid JSON with no markdown fences:
+WEB RESEARCH RESULTS (use these to fill in REAL API endpoints and parameter names — never use placeholder URLs):
+{web_research_text}
+
+OUTPUT: Return ONLY valid JSON — no markdown fences:
 {{
-  "plan_markdown": "<2-4 paragraph human-readable explanation of what will be built, which tools it uses, what trigger, what outputs>",
+  "plan_markdown": "<2-4 paragraph explanation: what it builds, which exact tools and why, trigger, output destination>",
   "plan_json": {{
     "summary": "<one sentence>",
     "workflow_name": "<short descriptive name, 3-5 words>",
     "trigger_type": "manual" | "cron",
     "cron_expression": "<cron string or null>",
-    "workflow_description": "<Step-by-step spec for the AI workflow builder. List every node in order: node type (tool_call/agent_call/condition/api_call), what it does, which tool or agent it uses, and how its output feeds the next step. Include the trigger and the final notification. Be specific about tool names and data flow.>"
+    "workflow_description": "<step-by-step spec. Each step on its own line:
+
+Step N: [node_type] exact_tool_or_agent_name — what it does — key args: {{arg: concrete_value}} — extracts: what specific data to pull from this output — passes to: step N+1
+
+EXTRACTION RULES — critical for correct node wiring:
+- When a step's output is a JSON object, the NEXT step's prompt or args must explicitly say what to extract.
+  e.g. if step 1 returns {{results: [{{url, title, snippet}}]}}, step 2 prompt says: 'From this search data: {{{{tool_call-1001.output}}}} — extract the top 3 results and summarise'
+- When passing data between nodes use {{{{nodeId.output}}}} syntax.
+- Assign node IDs sequentially: tool_call-1001, tool_call-1002, agent_call-1003, etc.
+- For api_call / http_request nodes: use the REAL endpoint URL from WEB RESEARCH RESULTS above. Never write 'https://api.example.com' or any placeholder.
+
+EXAMPLE (earnings tracker):
+Step 1: [tool_call] serper_search (id: tool_call-1001) — search for this week's AI/tech earnings — key args: {{query: 'AI tech companies earnings calendar this week site:nasdaq.com OR site:earnings.com', num_results: 5}} — extracts: list of company names + dates — passes to: step 2
+Step 2: [agent_call] main_agent (id: agent_call-1002) — summarise earnings in plain English — prompt: 'From this search data: {{{{tool_call-1001.output}}}}\\nList each company, its earnings date, and expected EPS. Plain English, no JSON.' — extracts: formatted summary text — passes to: steps 3 and 4
+Step 3: [tool_call] page_upsert (id: tool_call-1003) — update weekly hub page — key args: {{page_key: 'earnings-weekly-hub', title: 'Weekly AI Earnings', content_description: 'Weekly earnings summary: {{{{agent_call-1002.output}}}}'}} — extracts: view_url — passes to: step 4
+Step 4: [tool_call] in_app_notification (id: tool_call-1004) — notify user — key args: {{title: 'Earnings report ready', body: '{{{{agent_call-1002.output}}}}', link_url: '{{{{tool_call-1003.output}}}}'}} — extracts: done
+
+RULES for workflow_description:
+1. Use exact tool names from TOOL CATALOG.
+2. [tool_call] for direct tool execution; [agent_call] ONLY when AI reasoning/summarisation/extraction is needed.
+3. For any step using http_request or api_call: write the EXACT endpoint URL from WEB RESEARCH RESULTS.
+4. Every agent prompt must describe exactly what to extract from prior node output — never say 'use previous output' vaguely.
+5. Notification body must be a human-readable string — never raw JSON. Agent prompts must produce plain text.
+6. Always end with in_app_notification as the final step.
+7. Minimum steps — do not add nodes unless each one is strictly necessary.>"
   }}
 }}
 
-RULES:
-1. MINIMAL FIRST — use the fewest nodes possible. Prefer tool_call nodes over agent_call nodes. Only add an agent_call when reasoning/summarisation is genuinely needed that a tool cannot provide.
-2. Combine steps where possible — one tool_call can search AND return results; there is no need to split into two nodes.
-3. Prefer the main agent over creating new sub-agents. Only specify a new sub-agent if the task is clearly specialised and cannot be handled by the main agent.
-4. Avoid redundant fetch/store steps — only persist data if a later step actually needs it from storage.
-5. The Q&A answers MUST directly shape the workflow_description (trigger, tools, outputs).
-6. NEVER include raw JSON in notification bodies — always plain English summaries.
-7. Agents must respond with plain English/markdown, never raw JSON.
-8. Use tools from the catalog above. Only fall back to api_call if no catalog tool covers the need."""
+PLANNING RULES:
+1. MINIMAL — fewest nodes that fully deliver the result.
+2. tool_call over agent_call — only use agent_call when AI reasoning is genuinely needed.
+3. Prefer existing main agent over creating new sub-agents.
+4. Only use data_store if a later step genuinely reads back that data.
+5. Q&A answers MUST determine: trigger schedule, data filter scope, and output destination.
+6. If an external API is needed: use the REAL endpoint from web research above via http_request. If no research result — use serper_search to look it up as step 1.
+7. Use ONLY tools from the catalog.
+8. PAGE/WEBSITE OUTPUT: Whenever the result needs to be displayed as a dashboard, website, table, chart, or visual page — use page_upsert (recurring) or page_create (one-off). Pass the returned view_url to the notification step's link_url so the user can click through.
+9. FINDING EMAIL ADDRESSES: When you need to find someone's email address — use serper_search with query "<name> <company> email contact" before any email step. Never hardcode an email address unless it was explicitly provided.
+10. EMAIL BODY: Whenever sending email (gmail_send_email or send_email_from_app), the body arg must be a complete, well-formatted message — not a one-liner. Use the output from an agent_call step to generate a proper email body if needed.
+11. FREE VS PAID APIs: Prefer free / no-auth-required APIs (e.g. public RSS feeds, open data endpoints, free tiers). Only use a paid API when no free alternative exists. If a paid API key is required, add a start-node variable for it (e.g. {{"api_key": ""}}) and note in plan_markdown that the user must supply it."""
 
     user_msg = f"""What to build:
 {analysis}
@@ -621,13 +803,117 @@ Original post (truncated):
         plan_json = parsed.get("plan_json", {})
         if not isinstance(plan_json, dict) or "workflow_description" not in plan_json:
             raise ValueError("plan_json missing workflow_description")
-        return {
-            "plan_markdown": parsed.get("plan_markdown", ""),
-            "plan_json": plan_json,
-        }
+        plan_markdown: str = parsed.get("plan_markdown", "")
     except (json.JSONDecodeError, ValueError) as exc:
         logger.exception("Failed to parse plan JSON: %s", exc)
         raise ValueError(f"LLM returned invalid plan: {exc}") from exc
+
+    # --- Auto-review + refine loop (max 2 passes) ---
+    for pass_num in range(1, 3):
+        review = await _review_plan(
+            admin_user_id=admin_user_id,
+            post_content=post_content,
+            analysis=analysis,
+            plan_markdown=plan_markdown,
+            plan_json=plan_json,
+        )
+        if review["approved"]:
+            logger.info("Plan reviewer approved on pass %d", pass_num)
+            break
+        logger.info(
+            "Plan reviewer rejected (pass %d), issues: %s — refining...",
+            pass_num, review["issues"],
+        )
+        feedback = review["feedback"] or "; ".join(review["issues"])
+        try:
+            refined = await refine_plan(
+                admin_user_id=admin_user_id,
+                plan_markdown=plan_markdown,
+                plan_json=plan_json,
+                feedback=feedback,
+                target_user_id=target_user_id,
+            )
+            plan_markdown = refined["plan_markdown"]
+            plan_json = refined["plan_json"]
+        except Exception:
+            logger.warning("Auto-refine failed on pass %d — keeping current plan", pass_num, exc_info=True)
+            break
+
+    return {"plan_markdown": plan_markdown, "plan_json": plan_json}
+
+
+# ---------------------------------------------------------------------------
+# Internal: Plan reviewer
+# ---------------------------------------------------------------------------
+
+async def _review_plan(
+    *,
+    admin_user_id: str,
+    post_content: str,
+    analysis: str,
+    plan_markdown: str,
+    plan_json: dict[str, Any],
+) -> dict[str, Any]:
+    """LLM reviews the plan against the original request.
+    Returns {"approved": bool, "feedback": str | None, "issues": list[str]}
+    """
+    system_prompt = f"""You are a strict plan reviewer for an AI automation platform. Your job is to check whether a proposed workflow plan FULLY and CORRECTLY delivers what was originally asked.
+
+{CAPABILITIES_SUMMARY}
+
+TOOL CATALOG:
+{TOOL_CATALOG}
+
+Review criteria — check ALL of the following:
+1. DELIVERY: Does the workflow actually produce the output the post/request asked for? (e.g. if someone asked for a weekly earnings digest email, does the plan send an email or notification with that digest?)
+2. CORRECT TOOLS: Are the right tools being used? (e.g. if Gmail is needed, use gmail_* tools not http_request; if web search is needed, use serper_search; if a dashboard is needed, use page_upsert)
+3. DATA FLOW: Is each node's output actually passed to the next node that needs it? Are there any broken chains where a node uses a placeholder like {{{{nodeId.output}}}} but that node doesn't exist in the plan?
+4. COMPLETENESS: Are there any missing steps? (e.g. data is fetched but never displayed/notified; a filter is described in the Q&A but not implemented in any node)
+5. TOOL ARGS: Are the tool args concrete and correct? (e.g. serper_search needs `query`, page_upsert needs `page_key`+`title`+`content_description`, in_app_notification needs `title`+`body`)
+6. NOTIFICATION: Does the plan end with a notification step so the user actually sees the result?
+
+Return ONLY valid JSON — no markdown fences:
+{{
+  "approved": true|false,
+  "issues": ["issue 1", "issue 2"],
+  "feedback": "<if not approved: a specific, actionable instruction for the planner describing exactly what to fix. Be precise — name the specific step numbers, tool names, and missing args. If approved: null>"
+}}
+
+Rules:
+- If the plan is good (all criteria pass), set approved=true, issues=[], feedback=null.
+- Only reject (approved=false) if there is a real functional problem — not style preferences.
+- feedback must be a single, direct instruction string that can be fed directly to the planner to fix the plan. Be specific: "Step 2 should use gmail_search_emails with query='label:unread' instead of http_request. Step 4 is missing — add in_app_notification with body={{{{agent_call-1003.output}}}}."
+- Do not suggest adding more nodes just because more could be done — minimal is correct."""
+
+    user_msg = f"""ORIGINAL POST / REQUEST:
+{post_content[:2000]}
+
+ANALYSIS (what should be built):
+{analysis}
+
+PROPOSED PLAN (markdown):
+{plan_markdown}
+
+PROPOSED PLAN (JSON):
+{json.dumps(plan_json, indent=2)}"""
+
+    raw = await _llm_call(
+        user_id=admin_user_id,
+        system_prompt=system_prompt,
+        user_msg=user_msg,
+        reason="social_build",
+    )
+
+    try:
+        result = json.loads(_fix_llm_json(raw))
+        return {
+            "approved": bool(result.get("approved", True)),
+            "issues": result.get("issues", []),
+            "feedback": result.get("feedback") or None,
+        }
+    except Exception:
+        logger.warning("Plan reviewer returned invalid JSON — treating as approved")
+        return {"approved": True, "issues": [], "feedback": None}
 
 
 # ---------------------------------------------------------------------------
@@ -666,14 +952,17 @@ async def refine_plan(
 {telegram_context}
 {refine_main_agent_ctx}
 
-TOOL CATALOG:
+{CAPABILITIES_SUMMARY}
+
+TOOL CATALOG (exact arg names — [req]=required):
 {TOOL_CATALOG}
 
 RULES:
-1. Only change what the feedback specifically requests.
-2. Keep workflow_description detailed and step-by-step.
-3. Agent system prompts must produce plain English output, never raw JSON.
-4. Never include raw JSON in notification bodies.
+1. Only change what the feedback specifically requests — leave everything else intact.
+2. Keep workflow_description in the structured step-by-step format: "Step N: [node_type] tool_name — what — key args: {{...}} — output: what → step N+1".
+3. Use exact tool names from the catalog. Prefer tool_call over agent_call unless reasoning is needed.
+4. Agent prompts and notification bodies must be plain English — never raw JSON.
+5. Maintain minimal node count — do not add nodes unless the feedback requires them.
 
 Return ONLY valid JSON with no markdown fences:
 {{

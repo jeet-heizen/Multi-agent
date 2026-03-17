@@ -36,7 +36,7 @@ from app.tools.builtin.scraping_tools import SerperSearchTool, FirecrawlScrapeTo
 from app.tools.builtin.workflows_tools import WorkflowBuildTool, WorkflowCreateTool, WorkflowListRunsTool, WorkflowListTool, WorkflowRunTool, WorkflowUpdateTool
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.builtin.connectors_tools import ConnectorsStatusTool
-from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool
+from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool, PageUpsertTool
 from app.tools.builtin.bucket_tools import (
     TodoCreateTool, TodoListTool, TodoUpdateTool, TodoDeleteTool,
     NoteCreateTool, NoteListTool, NoteUpdateTool, NoteDeleteTool,
@@ -98,6 +98,7 @@ def _builtin_tool_instances() -> list:
             WorkflowUpdateTool(),
             PageCreateTool(),
             PageEditTool(),
+            PageUpsertTool(),
             ConnectorsStatusTool(),
             SerperSearchTool(),
             FirecrawlScrapeTool(),

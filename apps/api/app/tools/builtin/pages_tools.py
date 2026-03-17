@@ -7,7 +7,14 @@ from typing import cast
 
 from pydantic import BaseModel, Field
 
+from app.core.settings import settings
 from app.tools.types import ToolContext
+
+
+def _page_url(page_id: str) -> str:
+    """Return the full public URL for a page."""
+    base = (settings.TUNNEL_URL or settings.FRONTEND_URL).rstrip("/")
+    return f"{base}/pages/{page_id}"
 
 
 class PageCreateInput(BaseModel):
@@ -51,7 +58,64 @@ class PageCreateTool:
             "page": {
                 "id": page.id,
                 "title": page.title,
-                "view_url": f"/pages/{page.id}",
+                "view_url": _page_url(page.id),
+            },
+        }
+
+
+class PageUpsertInput(BaseModel):
+    page_key: str = Field(
+        min_length=1,
+        max_length=100,
+        description=(
+            "A stable, unique slug that identifies this hub page across workflow runs "
+            "(e.g. 'earnings-weekly-hub', 'uptime-dashboard'). "
+            "Use the same key every run so the page is updated rather than duplicated."
+        ),
+    )
+    title: str = Field(min_length=1, max_length=200, description="Title shown at the top of the page.")
+    content_description: str = Field(
+        min_length=1,
+        max_length=10_000,
+        description=(
+            "Detailed description of what to display on the page — include the actual data values, "
+            "layout sections, chart types, color scheme, and any dynamic content from this workflow run. "
+            "The more specific you are, the better the generated page."
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class PageUpsertTool:
+    name: str = "page_upsert"
+    description: str = (
+        "Create a persistent hub/dashboard page on first run; refresh its content on every subsequent run. "
+        "Use a stable page_key so the same page is updated in-place rather than duplicated. "
+        "Ideal for workflow summary pages, live dashboards, and recurring reports."
+    )
+    input_model: type[BaseModel] = PageUpsertInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        from app.services.page_service import PageError, upsert_page
+
+        p = cast(PageUpsertInput, payload)
+        try:
+            page, created = await upsert_page(
+                user_id=ctx.user_id,
+                page_key=p.page_key,
+                title=p.title,
+                description=p.content_description,
+            )
+        except PageError as exc:
+            return {"error": str(exc), "created": False}
+
+        return {
+            "created": created,
+            "updated": not created,
+            "page": {
+                "id": page.id,
+                "title": page.title,
+                "view_url": _page_url(page.id),
             },
         }
 
@@ -93,5 +157,5 @@ class PageEditTool:
         return {
             "edited": True,
             "page_id": p.page_id,
-            "view_url": f"/pages/{p.page_id}",
+            "view_url": _page_url(p.page_id),
         }

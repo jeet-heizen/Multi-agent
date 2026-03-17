@@ -352,6 +352,89 @@ async def stream_page_edit(page_id: str, user_id: str, instruction: str) -> Asyn
         logger.exception("Failed to log token usage for page edit")
 
 
+async def upsert_page(
+    user_id: str,
+    page_key: str,
+    title: str,
+    description: str,
+) -> tuple[PageDetailPublic, bool]:
+    """Create the hub page on first run; regenerate its HTML on subsequent runs.
+
+    Returns (page, created) where created=True on first run.
+    """
+    from app.llm.langgraph.model import resolve_provider_model
+    from app.llm.langgraph.usage_tracker import RunUsageTracker
+    from app.services.usage_service import log_usage
+
+    # Look up existing page by stable slug
+    existing = await prisma.page.find_first(
+        where={"userId": user_id, "slug": page_key}
+    )
+
+    # Generate fresh HTML
+    ctx = await _fetch_user_context(user_id)
+    system_prompt = _build_system_prompt(ctx)
+    user_message = f"Create a page titled: {title}\n\nDescription / requirements:\n{description}"
+
+    usage = RunUsageTracker()
+    provider, model_name = resolve_provider_model(config=None)
+    model = build_chat_model(
+        streaming=False,
+        callbacks=[usage.handler(provider=provider, model=model_name)],
+    )
+
+    try:
+        response = await model.ainvoke(
+            [SystemMessage(content=system_prompt), HumanMessage(content=user_message)]
+        )
+        html = _strip_code_fences(str(response.content))
+
+        for totals in usage.grouped().values():
+            await log_usage(
+                user_id=user_id,
+                provider=totals.provider,
+                model=totals.model,
+                input_tokens=totals.input_tokens,
+                output_tokens=totals.output_tokens,
+                conversation_id=None,
+                agent_id=None,
+                reason="page",
+            )
+    except Exception as exc:
+        logger.exception("Hub page generation failed")
+        raise PageError(f"AI generation failed: {exc}") from exc
+
+    if existing:
+        page = await prisma.page.update(
+            where={"id": existing.id},
+            data={"title": title, "description": description, "htmlContent": html},
+        )
+        created = False
+    else:
+        page = await prisma.page.create(
+            data={
+                "userId": user_id,
+                "slug": page_key,
+                "title": title,
+                "description": description,
+                "htmlContent": html,
+            }
+        )
+        created = True
+
+    return (
+        PageDetailPublic(
+            id=page.id,
+            title=page.title,
+            description=page.description,
+            htmlContent=page.htmlContent,
+            createdAt=page.createdAt,
+            updatedAt=page.updatedAt,
+        ),
+        created,
+    )
+
+
 async def list_pages(user_id: str) -> list[PagePublic]:
     pages = await prisma.page.find_many(
         where={"userId": user_id},

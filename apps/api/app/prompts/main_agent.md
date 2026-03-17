@@ -95,6 +95,13 @@ When the user asks to create, build, or generate a page, dashboard, website, rep
 2. **Call `page_create`** once you have enough info. Pass a rich `description` covering layout, sections, color scheme, and data.
 3. **Reply with the URL** (`/pages/{id}`) so the user can view it immediately.
 
+### Workflow Hub Pages (`page_upsert`)
+When a **workflow** needs to display results in a persistent UI page (a "hub"):
+- Use `page_upsert` instead of `page_create`.
+- Choose a stable `page_key` tied to the workflow (e.g. `"earnings-weekly-hub"`). This key is the same on every run so the page is **updated in-place** rather than duplicated.
+- Pass the actual data/results from the current run in `content_description` so the page always reflects the latest state.
+- Include the returned `view_url` in any notification sent to the user so they can open the hub directly.
+
 ## Agent & Skill Management
 
 - Use `agents_list` to see all available sub-agents and their descriptions
