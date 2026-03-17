@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900
+    X_BEARER_TOKEN: str | None = None
 
     # LLM used internally by the browser-use agent for vision/reasoning.
     # Defaults to the global OpenAI config. Override to use a different provider.
