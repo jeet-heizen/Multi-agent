@@ -22,6 +22,7 @@ import {
   Calendar,
   Heart,
   Users,
+  Mail,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -676,6 +677,45 @@ export default function TeamPage(): React.JSX.Element {
                               >
                                 <Users className="size-3.5" />
                                 Open Meeting Agent
+                                <ExternalLink className="size-3" />
+                              </Button>
+                            </div>
+                          </div>,
+                          <div
+                            key="gmail-agent"
+                            className="group rounded-xl border border-border p-4 cursor-pointer transition-all duration-200 ease-out hover:shadow-md hover:border-primary/20 hover:bg-accent/20"
+                            onClick={() => router.push("/agents/gmail")}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-red-500 text-white text-sm font-bold">
+                                <Mail className="size-5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="truncate text-sm font-semibold">
+                                    Gmail Agent
+                                  </span>
+                                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-400">
+                                    active
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  Auto-label emails, draft replies, and send follow-ups using AI.
+                                </p>
+                              </div>
+                            </div>
+                            <div className="mt-4">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 w-full"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  router.push("/agents/gmail");
+                                }}
+                              >
+                                <Mail className="size-3.5" />
+                                Open Gmail Agent
                                 <ExternalLink className="size-3" />
                               </Button>
                             </div>

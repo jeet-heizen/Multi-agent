@@ -136,5 +136,8 @@ class Settings(BaseSettings):
     # Set TUNNEL_URL for ngrok/localtunnel; otherwise set API_BASE_URL.
     API_BASE_URL: str = "http://localhost:8000"
 
+    # Gmail Agent external service URL
+    GMAIL_AGENT_API_URL: str = "http://localhost:8001"
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]
