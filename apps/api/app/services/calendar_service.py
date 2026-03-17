@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import re
@@ -24,6 +25,144 @@ def _meeting_bot_base_url() -> str:
 
 def _transcription_base_url() -> str:
     return os.getenv("TRANSCRIPTION_API_URL", "").rstrip("/")
+
+
+# ── Meeting recording helpers ────────────────────────────────────────
+
+
+async def _download_recording(url: str) -> bytes:
+    """Download a meeting recording.
+
+    Handles two URL schemes:
+    - ``s3://bucket/key`` – uses boto3 with AWS credentials from settings.
+    - ``http(s)://…``     – uses httpx (works for presigned S3 URLs too).
+    """
+    if url.startswith("s3://"):
+        from app.core.settings import settings
+        import boto3  # type: ignore[import-untyped]
+
+        path = url[5:]  # strip "s3://"
+        bucket, _, key = path.partition("/")
+
+        def _fetch() -> bytes:
+            client = boto3.client(
+                "s3",
+                aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
+                aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+                region_name=settings.AWS_REGION,
+            )
+            resp = client.get_object(Bucket=bucket, Key=key)
+            return resp["Body"].read()
+
+        return await anyio.to_thread.run_sync(_fetch)
+
+    # Presigned or plain HTTPS URL – no AWS creds needed.
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.get(url, follow_redirects=True)
+    if resp.status_code >= 400:
+        raise ValueError(f"Failed to download recording ({resp.status_code}): {url}")
+    return resp.content
+
+
+async def _convert_to_wav(audio_bytes: bytes) -> bytes:
+    """Convert raw audio/video bytes to 16 kHz mono WAV via ffmpeg (stdin→stdout)."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-y",              # overwrite
+        "-i", "pipe:0",    # read from stdin
+        "-vn",             # drop video
+        "-acodec", "pcm_s16le",
+        "-ar", "16000",
+        "-ac", "1",
+        "-f", "wav",
+        "pipe:1",          # write to stdout
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate(input=audio_bytes)
+    if proc.returncode != 0:
+        raise ValueError(f"ffmpeg conversion failed: {stderr.decode()[:500]}")
+    return stdout
+
+
+async def _trigger_transcription(
+    *,
+    external_deployment_id: str,
+    recording_url: str,
+    booking_id: str | None = None,
+    deployment_db_id: str | None = None,
+) -> None:
+    """Download recording, convert to WAV, and POST to the transcription service.
+
+    The transcription service is expected to call back our webhook at
+    ``/webhooks/meeting/transcription`` with the completed transcript.
+    """
+    transcription_url = _transcription_base_url()
+    if not transcription_url:
+        logger.warning(
+            "TRANSCRIPTION_API_URL not configured; skipping transcription for deployment %s",
+            external_deployment_id,
+        )
+        return
+
+    # Mark as processing before the API call to prevent duplicate triggers.
+    if booking_id:
+        await prisma.booking.update(
+            where={"id": booking_id},
+            data={"transcriptStatus": "processing"},
+        )
+    elif deployment_db_id:
+        await prisma.meetingdeployment.update(
+            where={"id": deployment_db_id},
+            data={"transcriptStatus": "processing"},
+        )
+
+    try:
+        audio_bytes = await _download_recording(recording_url)
+        wav_bytes = await _convert_to_wav(audio_bytes)
+    except Exception:
+        # Revert status so the next polling cycle can retry.
+        if booking_id:
+            await prisma.booking.update(
+                where={"id": booking_id},
+                data={"transcriptStatus": "pending"},
+            )
+        elif deployment_db_id:
+            await prisma.meetingdeployment.update(
+                where={"id": deployment_db_id},
+                data={"transcriptStatus": "pending"},
+            )
+        raise
+
+    # Build the webhook callback URL using TUNNEL_URL (public) if available.
+    from app.core.settings import settings
+    api_base = (os.getenv("TUNNEL_URL") or settings.API_BASE_URL).rstrip("/")
+    callback_url = f"{api_base}/webhooks/meeting/transcription"
+
+    form_data: dict[str, str] = {
+        "webhook_url": callback_url,
+        "deployment_id": external_deployment_id,
+    }
+    if booking_id:
+        form_data["booking_id"] = booking_id
+
+    async with httpx.AsyncClient(timeout=60) as client:
+        resp = await client.post(
+            f"{transcription_url}/transcribe",
+            files={"audio": ("recording.wav", wav_bytes, "audio/wav")},
+            data=form_data,
+        )
+    if resp.status_code >= 400:
+        raise ValueError(
+            f"Transcription API error {resp.status_code} for deployment {external_deployment_id}: {resp.text[:200]}"
+        )
+
+    logger.info(
+        "Transcription triggered for deployment %s (booking=%s)",
+        external_deployment_id,
+        booking_id,
+    )
 
 
 # ── Slug helper ───────────────────────────────────────────────────────
@@ -799,6 +938,20 @@ async def sync_meeting_recording_status(booking_id: str) -> object:
             "meetingBotStatus": meeting_status,
         },
     )
+
+    # Auto-trigger transcription when recording first becomes available.
+    if recording_url and booking.transcriptStatus not in ("processing", "completed"):
+        try:
+            await _trigger_transcription(
+                external_deployment_id=deployment_id,
+                recording_url=recording_url,
+                booking_id=booking_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to trigger transcription for booking %s: %s", booking_id, exc
+            )
+
     return updated
 
 
@@ -903,6 +1056,20 @@ async def sync_standalone_meeting_deployment(
             "status": "completed" if recording_url else deployment.status or "deployed",
         },
     )
+
+    # Auto-trigger transcription when recording first becomes available.
+    if recording_url and deployment.transcriptStatus not in ("processing", "completed"):
+        try:
+            await _trigger_transcription(
+                external_deployment_id=external_id,
+                recording_url=recording_url,
+                deployment_db_id=deployment.id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to trigger transcription for deployment %s: %s", deployment.id, exc
+            )
+
     return updated
 
 
@@ -1063,20 +1230,22 @@ async def generate_meeting_summary_for_booking(
 
 
 async def sync_todays_meetings_for_user(user_id: str) -> dict:
-    """Sync recording status for all of today's deployments for a given host user.
+    """Sync recording status for all pending deployments within the last 24 hours for a user.
 
-    Intended to be called from a cron job or workflow once every few minutes.
+    Intended to be called from a cron job or workflow once per hour.
+    Recordings are only available after a meeting completes, which can be
+    hours after the meeting started, so we look back a full 24 hours.
     """
     now = datetime.now(UTC)
-    today = now.date()
-    start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=UTC)
-    end_of_day = datetime.combine(today, datetime.max.time(), tzinfo=UTC)
+    since = now - timedelta(hours=24)
 
+    # Bookings with a bot deployed, recording not yet available, started in last 24h.
     bookings = await prisma.booking.find_many(
         where={
             "hostUserId": user_id,
             "meetingDeploymentId": {"not": None},
-            "startTime": {"gte": start_of_day, "lte": end_of_day},
+            "recordingStatus": {"not": "available"},
+            "startTime": {"gte": since},
         },
         order={"startTime": "asc"},
     )
@@ -1089,11 +1258,12 @@ async def sync_todays_meetings_for_user(user_id: str) -> dict:
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to sync meeting recording for booking %s: %s", b.id, e)
 
-    # Also sync standalone deployments created today.
+    # Standalone deployments created in the last 24h without a recording yet.
     deployments = await prisma.meetingdeployment.find_many(
         where={
             "userId": user_id,
-            "createdAt": {"gte": start_of_day, "lte": end_of_day},
+            "recordingStatus": {"not": "available"},
+            "createdAt": {"gte": since},
         },
         order={"createdAt": "asc"},
     )
@@ -1109,6 +1279,65 @@ async def sync_todays_meetings_for_user(user_id: str) -> dict:
             logger.warning("Failed to sync standalone meeting deployment %s: %s", d.id, e)
 
     return {"count": len(updated_ids) + len(deployment_ids), "bookingIds": updated_ids, "deploymentIds": deployment_ids}
+
+
+async def sync_all_pending_meeting_recordings() -> dict:
+    """Sync all pending meeting recordings across every user (system-level hourly cron).
+
+    Finds every booking/deployment where a bot was deployed but recording is not
+    yet available and the meeting started within the last 24 hours.
+    """
+    now = datetime.now(UTC)
+    since = now - timedelta(hours=24)
+
+    bookings = await prisma.booking.find_many(
+        where={
+            "meetingDeploymentId": {"not": None},
+            "recordingStatus": {"not": "available"},
+            "startTime": {"gte": since},
+        },
+        order={"startTime": "asc"},
+    )
+
+    updated_booking_ids: list[str] = []
+    for b in bookings:
+        try:
+            updated = await sync_meeting_recording_status(b.id)
+            updated_booking_ids.append(updated.id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to sync recording for booking %s: %s", b.id, e)
+
+    deployments = await prisma.meetingdeployment.find_many(
+        where={
+            "recordingStatus": {"not": "available"},
+            "createdAt": {"gte": since},
+        },
+        order={"createdAt": "asc"},
+    )
+
+    updated_deployment_ids: list[str] = []
+    for d in deployments:
+        try:
+            synced = await sync_standalone_meeting_deployment(
+                user_id=d.userId,
+                deployment_id=d.id,
+            )
+            updated_deployment_ids.append(synced.id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to sync recording for deployment %s: %s", d.id, e)
+
+    total = len(updated_booking_ids) + len(updated_deployment_ids)
+    logger.info(
+        "sync_all_pending_meeting_recordings: synced %d items (%d bookings, %d deployments)",
+        total,
+        len(updated_booking_ids),
+        len(updated_deployment_ids),
+    )
+    return {
+        "count": total,
+        "bookingIds": updated_booking_ids,
+        "deploymentIds": updated_deployment_ids,
+    }
 
 
 # ── Dashboard Stats ──────────────────────────────────────────────────

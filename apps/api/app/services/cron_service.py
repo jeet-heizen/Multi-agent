@@ -81,6 +81,14 @@ async def init_scheduler() -> None:
         replace_existing=True,
     )
 
+    # Hourly meeting recording poll – checks all pending deployments from last 24h.
+    scheduler.add_job(
+        _poll_pending_meeting_recordings,
+        CronTrigger(minute=0, timezone="UTC"),  # top of every hour
+        id="poll_pending_meeting_recordings",
+        replace_existing=True,
+    )
+
     scheduler.start()
     logger.info(
         "Cron scheduler started with %d cron jobs and %d workflow crons",
@@ -331,6 +339,19 @@ async def _rebuild_all_routing_caches() -> None:
         await rebuild_all_prompt_caches()
     except Exception:
         logger.exception("Nightly agent routing cache rebuild failed")
+
+
+async def _poll_pending_meeting_recordings() -> None:
+    """Hourly job: sync all pending meeting recordings from the last 24 hours."""
+    try:
+        from app.services.calendar_service import sync_all_pending_meeting_recordings
+        result = await sync_all_pending_meeting_recordings()
+        logger.info(
+            "Hourly meeting recording poll completed: %d item(s) synced",
+            result.get("count", 0),
+        )
+    except Exception:
+        logger.exception("Hourly meeting recording poll failed")
 
 
 async def _execute_workflow_cron(workflow_id: str) -> None:

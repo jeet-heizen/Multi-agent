@@ -102,3 +102,4 @@ langchain
 langchain-anthropic
 langchain-google-genai
 psutil
+boto3

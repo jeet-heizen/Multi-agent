@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 curl ca-certificates gnupg \
+    && apt-get install -y --no-install-recommends libatomic1 curl ca-certificates gnupg ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js + npm (for agent-browser CLI)

@@ -545,6 +545,7 @@ model MeetingDeployment {
   recordingStatus    String?   // pending | available | failed
   recordingUrl       String?
   recordingDurationMs Int?
+  transcriptStatus   String?   // pending | processing | completed | failed
   transcriptJson     Json?
   summaryJson        Json?
   createdAt          DateTime @default(now())

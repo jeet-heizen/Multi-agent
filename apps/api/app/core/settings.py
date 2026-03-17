@@ -126,5 +126,15 @@ class Settings(BaseSettings):
     MEETING_BOT_API_URL: str = "https://meeting.pags.ai"
     TRANSCRIPTION_API_URL: str | None = None
 
+    # AWS credentials for accessing private S3 recordings
+    # Not needed for pre-signed URLs (https://), only for s3:// scheme URLs.
+    AWS_ACCESS_KEY_ID: str | None = None
+    AWS_SECRET_ACCESS_KEY: str | None = None
+    AWS_REGION: str = "us-east-1"
+
+    # Public base URL of this API server (used to build webhook callback URLs).
+    # Set TUNNEL_URL for ngrok/localtunnel; otherwise set API_BASE_URL.
+    API_BASE_URL: str = "http://localhost:8000"
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

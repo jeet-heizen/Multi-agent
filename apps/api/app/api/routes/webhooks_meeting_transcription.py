@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -67,6 +68,13 @@ async def meeting_transcription_webhook(request: Request) -> dict[str, Any]:
             transcript=transcript,
             segments=segments,
         )
+        # Fire-and-forget summary generation so the webhook returns quickly.
+        asyncio.create_task(
+            _generate_summary_best_effort(
+                booking_id=booking.id,
+                user_id=booking.hostUserId,
+            )
+        )
     elif deployment is not None:
         await calendar_service.store_transcript_for_deployment(
             deployment_id=deployment.id,
@@ -74,8 +82,18 @@ async def meeting_transcription_webhook(request: Request) -> dict[str, Any]:
             segments=segments,
         )
 
-    # Summary generation is wired in a separate helper; it can be triggered here
-    # once the LLM-based summarizer is implemented.
-
     return {"status": "ok"}
+
+
+async def _generate_summary_best_effort(*, booking_id: str, user_id: str) -> None:
+    try:
+        await calendar_service.generate_meeting_summary_for_booking(
+            booking_id=booking_id,
+            user_id=user_id,
+        )
+        logger.info("Auto-generated meeting summary for booking %s", booking_id)
+    except Exception as exc:
+        logger.warning(
+            "Auto-summary generation failed for booking %s: %s", booking_id, exc
+        )
 
