@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from html.parser import HTMLParser
@@ -47,6 +48,7 @@ from app.services.browser_session_service import get_or_create_session
 from app.llm.langgraph.usage_tracker import RunUsageTracker
 from app.services.usage_service import log_usage
 from app.services.usage_event_service import log_usage_event_best_effort
+from app.services.conversation_index_service import index_message as _index_message
 
 router = APIRouter()
 
@@ -412,7 +414,7 @@ async def run_chat_turn(
         )
 
     try:
-        await add_user_message(
+        user_msg = await add_user_message(
             user_id=current_user.id,
             conversation_id=conversation_id,
             content=payload.content,
@@ -455,6 +457,21 @@ async def run_chat_turn(
     conversation = await get_conversation(user_id=current_user.id, conversation_id=conversation_id)
     needs_title = conversation is not None and not conversation.title
     agent_id = getattr(conversation, "agentId", None) if conversation is not None else None
+    _conv_channel = getattr(conversation, "channel", "web") or "web"
+    _conv_title = getattr(conversation, "title", None) if conversation is not None else None
+
+    # Fire-and-forget: index user message into Qdrant (never blocks the chat response)
+    asyncio.create_task(_index_message(
+        message_id=user_msg.id,
+        content=payload.content,
+        role="user",
+        conversation_id=conversation_id,
+        user_id=current_user.id,
+        agent_id=agent_id,
+        channel=_conv_channel,
+        created_at=user_msg.createdAt,
+        title=_conv_title,
+    ))
 
     async def stream():
         acc: list[str] = []
@@ -541,7 +558,7 @@ async def run_chat_turn(
                 metadata["activities"] = activities
             if artifacts:
                 metadata["artifacts"] = artifacts
-            await prisma.message.create(
+            asst_msg = await prisma.message.create(
                 data={
                     "conversationId": conversation_id,
                     "role": "assistant",
@@ -549,6 +566,18 @@ async def run_chat_turn(
                     "metadata": json.dumps(metadata) if metadata else None,
                 }
             )
+            # Fire-and-forget: index assistant message into Qdrant
+            asyncio.create_task(_index_message(
+                message_id=asst_msg.id,
+                content=assistant_text,
+                role="assistant",
+                conversation_id=conversation_id,
+                user_id=current_user.id,
+                agent_id=agent_id,
+                channel=_conv_channel,
+                created_at=asst_msg.createdAt,
+                title=_conv_title,
+            ))
 
             try:
                 for totals in chat_usage.grouped().values():

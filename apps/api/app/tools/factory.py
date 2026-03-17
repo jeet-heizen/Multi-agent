@@ -25,6 +25,7 @@ from app.tools.builtin.http_tools import HttpRequestTool
 from app.tools.builtin.image_tools import ImageDescribeTool
 from app.tools.builtin.json_tools import JsonTransformTool
 from app.tools.builtin.memory_tools import MemoryAddTool, MemoryDeleteTool, MemorySearchTool
+from app.tools.builtin.conversation_search_tools import ConversationSearchTool
 from app.tools.builtin.in_app_notification_tools import InAppNotificationTool
 from app.tools.builtin.notification_tools import NotificationSendTool
 from app.tools.builtin.pdf_tools import PdfExtractTool
@@ -46,6 +47,7 @@ from app.tools.builtin.browser_tools import (
     BrowserSessionInfoTool,
     BrowserCloseSessionTool,
 )
+from app.tools.builtin.twitter_tools import TwitterFetchTweetTool
 from app.tools.registry import ToolRegistry
 
 
@@ -61,6 +63,7 @@ def _builtin_tool_instances() -> list:
             MemoryAddTool(),
             MemorySearchTool(),
             MemoryDeleteTool(),
+            ConversationSearchTool(),
             ShellExecTool(),
             WebSearchTool(),
             CronCreateTool(),
@@ -114,6 +117,7 @@ def _builtin_tool_instances() -> list:
             BrowserTaskTool(),
             BrowserSessionInfoTool(),
             BrowserCloseSessionTool(),
+            TwitterFetchTweetTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

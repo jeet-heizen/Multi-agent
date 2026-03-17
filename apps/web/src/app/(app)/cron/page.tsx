@@ -12,6 +12,7 @@ import {
   StickyNote,
   Calendar,
   Clock,
+  Brain,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,12 @@ import {
   type TodoPublic,
   type NotePublic,
 } from "@/features/bucket/api/bucket-api";
+import {
+  listMemories,
+  updateMemory,
+  deleteMemory,
+  type MemoryItem,
+} from "@/features/memory/api/memory-api";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -96,6 +103,13 @@ export default function TasksPage(): React.JSX.Element | null {
   const [editNoteTitle, setEditNoteTitle] = React.useState("");
   const [editNoteContent, setEditNoteContent] = React.useState("");
 
+  // ── Memory state ─────────────────────────────────────────────────
+  const [memories, setMemories] = React.useState<MemoryItem[]>([]);
+  const [memoriesLoading, setMemoriesLoading] = React.useState(true);
+  const [editingMemoryId, setEditingMemoryId] = React.useState<string | null>(null);
+  const [editMemoryText, setEditMemoryText] = React.useState("");
+  const [memoriesBusy, setMemoriesBusy] = React.useState(false);
+
   // ── Fetch data ──────────────────────────────────────────────────
 
   const fetchTodos = React.useCallback(() => {
@@ -112,6 +126,14 @@ export default function TasksPage(): React.JSX.Element | null {
       .then(setNotes)
       .catch(() => {})
       .finally(() => setNotesLoading(false));
+  }, []);
+
+  const fetchMemories = React.useCallback(() => {
+    setMemoriesLoading(true);
+    listMemories()
+      .then(setMemories)
+      .catch(() => {})
+      .finally(() => setMemoriesLoading(false));
   }, []);
 
   React.useEffect(() => {
@@ -135,7 +157,8 @@ export default function TasksPage(): React.JSX.Element | null {
     );
     fetchTodos();
     fetchNotes();
-  }, [state.status, fetchTodos, fetchNotes]);
+    fetchMemories();
+  }, [state.status, fetchTodos, fetchNotes, fetchMemories]);
 
   const agentById = React.useMemo(
     () => Object.fromEntries(agents.map((a) => [a.id, a] as const)),
@@ -277,6 +300,35 @@ export default function TasksPage(): React.JSX.Element | null {
     }
   }
 
+  // ── Memory handlers ─────────────────────────────────────────────
+
+  function startEditMemory(item: MemoryItem) {
+    setEditingMemoryId(item.id);
+    setEditMemoryText(item.memory);
+  }
+
+  async function handleSaveMemory() {
+    if (!editingMemoryId || !editMemoryText.trim() || memoriesBusy) return;
+    setMemoriesBusy(true);
+    try {
+      const updated = await updateMemory(editingMemoryId, editMemoryText.trim());
+      setMemories((prev) =>
+        prev.map((m) => (m.id === updated.id ? { ...m, memory: updated.memory } : m)),
+      );
+      setEditingMemoryId(null);
+    } catch {}
+    setMemoriesBusy(false);
+  }
+
+  async function handleDeleteMemory(id: string) {
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+    try {
+      await deleteMemory(id);
+    } catch {
+      fetchMemories();
+    }
+  }
+
   // ── Derived ─────────────────────────────────────────────────────
   const completedCount = todos.filter((t) => t.completed).length;
 
@@ -320,6 +372,15 @@ export default function TasksPage(): React.JSX.Element | null {
               {notes.length > 0 && (
                 <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                   {notes.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="memory" className="gap-2">
+              <Brain className="size-4" />
+              Memory
+              {memories.length > 0 && (
+                <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {memories.length}
                 </span>
               )}
             </TabsTrigger>
@@ -681,6 +742,94 @@ export default function TasksPage(): React.JSX.Element | null {
                             </button>
                             <button
                               onClick={() => void handleDeleteNote(note.id)}
+                              className="rounded p-1 text-muted-foreground hover:text-destructive hover:bg-accent"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </TabsContent>
+        {/* ═══ Memory Tab ═══ */}
+        <TabsContent value="memory" className="flex-1 min-h-0 mt-0">
+          <ScrollArea className="h-full">
+            <div className="mx-auto max-w-3xl p-6">
+              <div className="mb-5">
+                <h3 className="text-sm font-semibold">Agent Memory</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Facts and preferences your agent has remembered about you. You
+                  can edit or delete individual memories.
+                </p>
+              </div>
+
+              {memoriesLoading ? (
+                <p className="py-12 text-center text-sm text-muted-foreground">
+                  Loading memories...
+                </p>
+              ) : memories.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center">
+                  <Brain className="size-10 text-muted-foreground/40" />
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    No memories yet. Start chatting and your agent will
+                    remember things for you.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {memories.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group relative rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/30"
+                    >
+                      {editingMemoryId === item.id ? (
+                        <div className="space-y-2">
+                          <Textarea
+                            value={editMemoryText}
+                            onChange={(e) => setEditMemoryText(e.target.value)}
+                            className="min-h-[60px] resize-none text-sm"
+                            autoFocus
+                          />
+                          <div className="flex gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void handleSaveMemory()}
+                              disabled={memoriesBusy || !editMemoryText.trim()}
+                            >
+                              <Check className="size-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setEditingMemoryId(null)}
+                            >
+                              <X className="size-4" />
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm pr-14">{item.memory}</p>
+                          {item.updated_at && (
+                            <p className="mt-1.5 text-[10px] text-muted-foreground/60">
+                              Updated {new Date(item.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                            </p>
+                          )}
+                          <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button
+                              onClick={() => startEditMemory(item)}
+                              className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-accent"
+                            >
+                              <Pencil className="size-3.5" />
+                            </button>
+                            <button
+                              onClick={() => void handleDeleteMemory(item.id)}
                               className="rounded p-1 text-muted-foreground hover:text-destructive hover:bg-accent"
                             >
                               <Trash2 className="size-3.5" />

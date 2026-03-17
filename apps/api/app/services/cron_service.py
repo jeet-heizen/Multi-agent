@@ -73,6 +73,14 @@ async def init_scheduler() -> None:
             wf_tz = "UTC"
         _add_workflow_job_to_scheduler(scheduler, wf, tz=wf_tz)
 
+    # Nightly agent routing cache rebuild (2 AM UTC)
+    scheduler.add_job(
+        _rebuild_all_routing_caches,
+        CronTrigger(hour=2, minute=0, timezone="UTC"),
+        id="rebuild_agent_routing_caches",
+        replace_existing=True,
+    )
+
     scheduler.start()
     logger.info(
         "Cron scheduler started with %d cron jobs and %d workflow crons",
@@ -314,6 +322,15 @@ async def _execute_cron_job(cron_job_id: str) -> None:
             )
         except Exception:
             logger.exception("Failed to log cron job run usage event")
+
+
+async def _rebuild_all_routing_caches() -> None:
+    """Nightly job: rebuild the agent routing prompt cache for every user."""
+    try:
+        from app.services.agent_prompt_cache_service import rebuild_all_prompt_caches
+        await rebuild_all_prompt_caches()
+    except Exception:
+        logger.exception("Nightly agent routing cache rebuild failed")
 
 
 async def _execute_workflow_cron(workflow_id: str) -> None:

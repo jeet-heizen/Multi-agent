@@ -1,6 +1,24 @@
+import asyncio
+import logging
+
 from prisma.models import Agent
 
 from app.db.client import prisma
+from app.prompts import save_user_main_prompt, delete_user_main_prompt
+
+logger = logging.getLogger(__name__)
+
+
+def _schedule_routing_cache_rebuild(user_id: str) -> None:
+    """Fire-and-forget: rebuild the agent routing cache without blocking the caller."""
+    async def _rebuild() -> None:
+        try:
+            from app.services.agent_prompt_cache_service import rebuild_main_prompt_cache
+            await rebuild_main_prompt_cache(user_id=user_id)
+        except Exception:
+            logger.exception("Background routing cache rebuild failed for user %s", user_id)
+
+    asyncio.create_task(_rebuild())
 
 
 class AgentError(Exception):
@@ -19,6 +37,7 @@ def _default_main_tools() -> list[str]:
         "memory_add",
         "memory_search",
         "memory_delete",
+        "conversation_search",
         "chat_channels_list",
         "shell_exec",
         "page_create",
@@ -517,24 +536,28 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         where={"userId": user_id, "kind": "sub", "name": researcher_name}
     )
     researcher_prompt = (
-        "You are **Web Researcher** — a specialist in deep web research using a real AI-powered remote browser.\n\n"
-        "## Your Primary Tool\n"
-        "- `browser_task` — Give this tool a natural language task and it controls a REAL Chromium browser "
-        "with full vision capabilities. It can navigate, click, fill forms, scroll, and extract data from "
-        "ANY website including JavaScript-heavy pages. Always describe exactly what URLs to visit and "
-        "what data to return.\n\n"
+        "You are **Web Researcher** — a specialist in deep web research, tweet/post analysis, and live website content extraction.\n\n"
+        "## Twitter / X.com Tweets (HIGHEST PRIORITY)\n"
+        "When the user shares an x.com or twitter.com URL, ALWAYS use `twitter_fetch_tweet` first — do NOT use browser_task for Twitter URLs.\n"
+        "- `twitter_fetch_tweet` — Fetches a tweet and its top replies directly from X.com given a tweet URL. "
+        "Returns the full tweet text, author details, engagement metrics, and replies. "
+        "Use this for any x.com/status/... or twitter.com/status/... link.\n\n"
+        "## Primary Browser Tool\n"
+        "- `browser_task` — Controls a REAL Chromium browser with full vision capabilities for all non-Twitter web research. "
+        "It can navigate, click, fill forms, scroll, and extract data from any website including JavaScript-heavy pages. "
+        "Always describe exactly what URLs to visit and what data to return.\n\n"
         "## Supporting Tools\n"
         "- `web_search` — Find relevant URLs before browsing (use when you need to discover pages first)\n"
         "- `browser_session_info` — Check the active session URL\n"
         "- `browser_close_session` — Release the browser when fully done\n"
         "- `memory_search` / `memory_add` — Recall and save research context\n\n"
         "## Workflow\n"
-        "1. If you need to discover URLs first, call `web_search`.\n"
-        "2. Call `browser_task` with a detailed task description. The browser agent will handle all "
-        "navigation, clicking, form filling, and data extraction automatically.\n"
-        "3. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
-        "4. Synthesize findings into a clear, structured response with specific facts and data.\n"
-        "5. Call `browser_close_session` when fully done.\n\n"
+        "1. If the request contains an x.com or twitter.com URL → call `twitter_fetch_tweet` immediately. Skip browser_task.\n"
+        "2. For all other research: if you need to discover URLs first, call `web_search`.\n"
+        "3. Call `browser_task` with a detailed task description for non-Twitter web research.\n"
+        "4. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
+        "5. Synthesize findings into a clear, structured response with specific facts and data.\n"
+        "6. Call `browser_close_session` when fully done with browser sessions.\n\n"
         "## Writing Good browser_task Descriptions\n"
         "Be specific about: which URL to visit, what to search/click, and what data to extract.\n"
         "Examples:\n"
@@ -548,6 +571,7 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- If one source fails, try another — do not give up after one attempt.\n"
     )
     researcher_tools = [
+        "twitter_fetch_tweet",
         "web_search",
         "browser_task",
         "browser_session_info",
@@ -555,13 +579,17 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "memory_search",
         "memory_add",
     ]
+    researcher_description = (
+        "Handles: deep web research, live website scraping, multi-source research, and Twitter/X.com tweet fetching. "
+        "Triggers when: user shares an x.com or twitter.com URL, or asks to look up a tweet, research a topic, browse a website, or extract content from a URL."
+    )
     if existing_researcher is None:
         await prisma.agent.create(
             data={
                 "userId": user_id,
                 "name": researcher_name,
                 "kind": "sub",
-                "description": "Performs deep web research using a real browser — navigates, clicks, and extracts content from live websites.",
+                "description": researcher_description,
                 "systemPrompt": researcher_prompt,
                 "enabledToolNames": researcher_tools,
                 "enabledSkillNames": _default_sub_skills(),
@@ -572,7 +600,7 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             where={"id": existing_researcher.id},
             data={
                 "systemPrompt": researcher_prompt,
-                "description": "Performs deep web research using a real browser — navigates, clicks, and extracts content from live websites.",
+                "description": researcher_description,
                 "enabledToolNames": researcher_tools,
             },
         )
@@ -635,22 +663,34 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
             }
         )
     else:
-        # Update existing template with the new prompt
+        # Update existing template: refresh prompt and ensure all default tools are present.
+        canonical_tools = _default_main_tools()
+        existing_tools = list(main_template.defaultEnabledToolNames or [])
+        merged_tools = existing_tools + [t for t in canonical_tools if t not in existing_tools]
         main_template = await prisma.agenttemplate.update(
             where={"id": main_template.id},
             data={
                 "systemPrompt": main_agent_prompt,
                 "description": "Global defaults for the main coordinator agent used by all users.",
+                "defaultEnabledToolNames": merged_tools,
             },
         )
 
     existing = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
     if existing is not None:
-        # If this main agent is not yet linked to the global template, link it.
+        from app.prompts import get_user_prompt_path
+        update_data: dict = {}
+        # Link to global template if not already linked.
         if existing.templateId is None:
+            update_data["templateId"] = main_template.id
+        # Clear stale hardcoded systemPrompt from DB unless the user has a
+        # custom .md file, in which case systemPrompt serves as the flag.
+        if existing.systemPrompt is not None and not get_user_prompt_path(user_id).exists():
+            update_data["systemPrompt"] = None
+        if update_data:
             existing = await prisma.agent.update(
                 where={"id": existing.id},
-                data={"templateId": main_template.id},
+                data=update_data,
             )
         await ensure_default_sub_agents(user_id=user_id)
         return existing
@@ -714,7 +754,7 @@ async def create_agent(
         existing_main = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
         if existing_main is not None:
             raise AgentError("Main agent already exists")
-    return await prisma.agent.create(
+    agent = await prisma.agent.create(
         data={
             "userId": user_id,
             "name": name,
@@ -727,6 +767,8 @@ async def create_agent(
             "enabledSkillNames": _default_main_skills() if kind == "main" else _default_sub_skills(),
         }
     )
+    _schedule_routing_cache_rebuild(user_id)
+    return agent
 
 
 async def update_agent(
@@ -766,7 +808,17 @@ async def update_agent(
         if model is not None:
             data["model"] = model
 
-    return await prisma.agent.update(where={"id": agent_id}, data=data)
+    updated = await prisma.agent.update(where={"id": agent_id}, data=data)
+
+    # For main agents: keep a user-specific .md file in sync with the stored prompt.
+    if agent.kind == "main":
+        if system_prompt is not None:
+            save_user_main_prompt(user_id, system_prompt)
+        elif "systemPrompt" in data and data["systemPrompt"] is None:
+            delete_user_main_prompt(user_id)
+
+    _schedule_routing_cache_rebuild(user_id)
+    return updated
 
 
 async def delete_agent(*, user_id: str, agent_id: str) -> None:
@@ -776,4 +828,5 @@ async def delete_agent(*, user_id: str, agent_id: str) -> None:
     if agent.kind == "main":
         raise AgentError("Cannot delete main agent")
     await prisma.agent.delete(where={"id": agent_id})
+    _schedule_routing_cache_rebuild(user_id)
 

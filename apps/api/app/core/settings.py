@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -82,6 +83,7 @@ class Settings(BaseSettings):
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "memories"
+    QDRANT_CONV_COLLECTION: str = "conversation_messages"
 
     REVIEWER_ENABLED: bool = False
     REVIEWER_MODEL: str = "gpt-4o-mini"
@@ -103,10 +105,17 @@ class Settings(BaseSettings):
     TUNNEL_URL: str | None = None
     google_api_key: str | None = None
 
+    # X (Twitter) API
+    X_BEARER_TOKEN: str | None = None
+
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900
     X_BEARER_TOKEN: str | None = None
+
+    # Meeting bot & transcription services (optional external services)
+    meeting_bot_api_url: str | None = Field(default=None, alias="MEETING_BOT_API_URL")
+    transcription_api_url: str | None = Field(default=None, alias="TRANSCRIPTION_API_URL")
 
     # LLM used internally by the browser-use agent for vision/reasoning.
     # Defaults to the global OpenAI config. Override to use a different provider.

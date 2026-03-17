@@ -7,6 +7,7 @@ from app.api.deps import get_current_user
 from app.db.client import prisma
 from app.llm.langgraph.model import PROVIDER_MODELS
 from app.schemas.agents import AgentCreateRequest, AgentPublic, AgentUpdateRequest, coerce_agent_kind
+from app.prompts import load_effective_main_prompt
 from app.services.agent_library.service import get_template
 from app.services.agent_service import AgentError, create_agent, delete_agent, ensure_main_agent, list_agents, update_agent
 from app.services.agent_tooling_service import get_agent_tooling
@@ -81,13 +82,21 @@ async def get_agents(current_user: User = Depends(get_current_user)) -> list[Age
             enabled_tools = a.enabledToolNames
             enabled_skills = a.enabledSkillNames
 
+        # For main agents, always surface the effective prompt (user-specific .md if
+        # it exists, otherwise the default main_agent.md) so the /teams page shows
+        # the actual prompt being used at runtime rather than whatever old value is
+        # stored in the DB.
+        display_prompt = a.systemPrompt
+        if a.kind == "main":
+            display_prompt = load_effective_main_prompt(current_user.id)
+
         result.append(
             AgentPublic(
                 id=a.id,
                 templateId=a.templateId,
                 name=a.name,
                 kind=coerce_agent_kind(a.kind),
-                systemPrompt=a.systemPrompt,
+                systemPrompt=display_prompt,
                 description=a.description,
                 enabledToolNames=enabled_tools,
                 enabledSkillNames=enabled_skills,

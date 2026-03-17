@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Key, Trash2, Plus, AlertTriangle, Zap, User, Check } from "lucide-react";
+import { Key, Trash2, Plus, AlertTriangle, Zap, User, Check, RefreshCw, Bot } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +28,95 @@ const PLAN_COLORS: Record<string, string> = {
   plus: "text-blue-600 border-blue-300 dark:text-blue-400 dark:border-blue-700",
   pro: "text-purple-600 border-purple-300 dark:text-purple-400 dark:border-purple-700",
 };
+
+function AgentRoutingCacheSection(): React.JSX.Element {
+  const [cacheInfo, setCacheInfo] = React.useState<{ builtAt: string | null; agentCount: number | null } | null>(null);
+  const [rebuilding, setRebuilding] = React.useState(false);
+  const [rebuildDone, setRebuildDone] = React.useState(false);
+  const [rebuildError, setRebuildError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    apiFetch<{ builtAt: string | null; agentCount: number | null }>("/me/agent-routing-cache")
+      .then((data) => setCacheInfo(data))
+      .catch(() => setCacheInfo(null));
+  }, []);
+
+  async function onRebuild() {
+    setRebuilding(true);
+    setRebuildError(null);
+    setRebuildDone(false);
+    try {
+      const data = await apiFetch<{ builtAt: string | null; agentCount: number | null }>(
+        "/me/agent-routing-cache/rebuild",
+        { method: "POST" },
+      );
+      setCacheInfo(data);
+      setRebuildDone(true);
+      setTimeout(() => setRebuildDone(false), 3000);
+    } catch (e) {
+      setRebuildError(e instanceof Error ? e.message : "Rebuild failed");
+    } finally {
+      setRebuilding(false);
+    }
+  }
+
+  function formatDate(iso: string | null | undefined): string {
+    if (!iso) return "Never";
+    const d = new Date(iso);
+    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  return (
+    <section className="mb-8">
+      <h2 className="mb-4 text-lg font-semibold">Agent Routing</h2>
+      <Card className="border-border">
+        <CardContent className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+              <Bot className="size-5 text-primary" />
+            </div>
+            <div className="flex-1">
+              <p className="text-sm font-medium">Routing Cache</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                The main agent uses a pre-built routing guide to know which sub-agent handles each type of request.
+                It rebuilds automatically when you add or update agents, and nightly at 2 AM UTC.
+                Rebuild manually after making changes to ensure the latest configuration is active immediately.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-6 text-xs text-muted-foreground">
+                <div>
+                  <span className="font-medium text-foreground">Last rebuilt: </span>
+                  {formatDate(cacheInfo?.builtAt)}
+                </div>
+                {cacheInfo?.agentCount != null && (
+                  <div>
+                    <span className="font-medium text-foreground">Sub-agents indexed: </span>
+                    {cacheInfo.agentCount}
+                  </div>
+                )}
+              </div>
+              {rebuildError && (
+                <p className="mt-2 text-sm text-destructive">{rebuildError}</p>
+              )}
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void onRebuild()}
+                  disabled={rebuilding}
+                  className="gap-2"
+                >
+                  <RefreshCw className={`size-4 ${rebuilding ? "animate-spin" : ""}`} />
+                  {rebuildDone ? "Rebuilt!" : rebuilding ? "Rebuilding…" : "Rebuild Now"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
 
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
@@ -391,6 +480,13 @@ export default function SettingsPage(): React.JSX.Element {
 
         {/* Chat Channels */}
         <ChatChannelsPanel apiBaseUrl={getApiBaseUrlFromEnv()} />
+
+        <Separator className="my-8" />
+
+        {/* Agent Routing Cache */}
+        <AgentRoutingCacheSection />
+
+        <Separator className="my-8" />
 
         {/* Danger Zone */}
         <section className="mb-8">
