@@ -12,6 +12,33 @@ if TYPE_CHECKING:
 _PROMPTS_DIR = Path(__file__).parent
 _USERS_PROMPTS_DIR = _PROMPTS_DIR / "users"
 
+CONTEXT_FILE_WHITELIST = {"user.md", "soul.md"}
+
+
+def _user_context_dir(user_id: str) -> Path:
+    return _USERS_PROMPTS_DIR / user_id
+
+
+def get_context_file_path(user_id: str, filename: str) -> Path:
+    return _user_context_dir(user_id) / filename
+
+
+def load_context_file(user_id: str, filename: str) -> str | None:
+    """Return file content, or None if it doesn't exist yet."""
+    path = get_context_file_path(user_id, filename)
+    return path.read_text() if path.exists() else None
+
+
+def save_context_file(user_id: str, filename: str, content: str) -> None:
+    """Save a context file for the user, creating directories as needed."""
+    _user_context_dir(user_id).mkdir(parents=True, exist_ok=True)
+    get_context_file_path(user_id, filename).write_text(content)
+
+
+def load_all_context_files(user_id: str) -> dict[str, str | None]:
+    """Return dict of filename -> content for all whitelisted context files."""
+    return {f: load_context_file(user_id, f) for f in CONTEXT_FILE_WHITELIST}
+
 
 def _read_base_prompt() -> str:
     return (_PROMPTS_DIR / "main_agent.md").read_text()

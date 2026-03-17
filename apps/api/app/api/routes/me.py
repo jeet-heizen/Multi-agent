@@ -10,6 +10,11 @@ from app.schemas.user import UserProfileUpdateRequest, UserPublic
 from app.services import calendar_service
 from app.services.secrets_service import delete_secret, list_secrets, upsert_secret
 from app.services.agent_prompt_cache_service import get_cache_info, rebuild_main_prompt_cache
+from app.prompts import (
+    CONTEXT_FILE_WHITELIST,
+    load_all_context_files,
+    save_context_file as _save_context_file,
+)
 
 router = APIRouter()
 
@@ -112,3 +117,91 @@ async def rebuild_agent_routing_cache(
         builtAt=built_at.isoformat(),
         agentCount=info.get("agentCount") if info else None,
     )
+
+
+# ── Context Files ─────────────────────────────────────────────────────────────
+
+_USER_MD_DEFAULT = """\
+# About Me
+
+## Identity
+- **Name**: {{name}}
+- **Email**: {{email}}
+- **Timezone**: {{timezone}}
+- **Role / Title**:
+- **Company / Organization**:
+
+## Background
+<!-- Brief professional background and domain expertise -->
+
+## Current Projects
+<!-- What you're actively working on right now -->
+
+## Goals
+<!-- What you want AI assistance for -->
+"""
+
+_SOUL_MD_DEFAULT = """\
+# Communication Style & Preferences
+
+## Tone
+<!-- e.g. direct, friendly, formal, casual, concise, detailed -->
+
+## Response Format
+<!-- e.g. prefer bullet points, prefer prose, always show code examples -->
+
+## Expertise Level
+<!-- What topics can the AI skip explaining vs. always explain? -->
+
+## Values & Priorities
+<!-- e.g. speed over perfection, privacy is important -->
+
+## Things to Avoid
+<!-- e.g. no disclaimers, don't repeat the question back -->
+"""
+
+_CONTEXT_DEFAULTS: dict[str, str] = {
+    "user.md": _USER_MD_DEFAULT,
+    "soul.md": _SOUL_MD_DEFAULT,
+}
+
+
+class ContextFileItem(BaseModel):
+    filename: str
+    content: str
+
+
+class ContextFileSaveRequest(BaseModel):
+    content: str
+
+
+@router.get("/context-files", response_model=list[ContextFileItem])
+async def get_context_files(
+    current_user: User = Depends(get_current_user),
+) -> list[ContextFileItem]:
+    """Return all whitelisted context files. Missing files return their default template."""
+    files = load_all_context_files(current_user.id)
+    return [
+        ContextFileItem(
+            filename=fname,
+            content=files.get(fname) or _CONTEXT_DEFAULTS[fname],
+        )
+        for fname in sorted(CONTEXT_FILE_WHITELIST)
+    ]
+
+
+@router.put("/context-files/{filename}", status_code=status.HTTP_204_NO_CONTENT)
+async def save_context_file_endpoint(
+    filename: str,
+    payload: ContextFileSaveRequest,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Save a context file for the current user. Only whitelisted filenames are allowed."""
+    from fastapi import HTTPException
+
+    if filename not in CONTEXT_FILE_WHITELIST:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid filename. Allowed: {sorted(CONTEXT_FILE_WHITELIST)}",
+        )
+    _save_context_file(current_user.id, filename, payload.content)

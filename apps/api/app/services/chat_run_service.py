@@ -12,7 +12,7 @@ from app.llm.langgraph.model import (
 )
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
-from app.prompts import build_supervisor_prompt, _agent_one_liner, load_effective_main_prompt
+from app.prompts import build_supervisor_prompt, _agent_one_liner, load_effective_main_prompt, load_all_context_files
 from app.services.agent_prompt_cache_service import get_cached_routing
 from app.services.secrets_service import get_secret
 from app.tools.agent_registry import build_registry_for_agent
@@ -60,6 +60,53 @@ async def _google_context_snippet(user_id: str, *, is_supervisor: bool = False) 
         "Gmail and Google Calendar tools will not work. "
         "If the user asks about email or calendar, suggest they connect their Google account in Settings."
     )
+
+
+async def _user_context_snippet(user_id: str) -> str:
+    """Build ## About the User section from user.md and soul.md context files.
+
+    {{variable}} placeholders are resolved against the user's profile at runtime
+    so the generic default templates automatically reflect real account data.
+    """
+    import re
+    from app.services.user_service import get_user_by_id
+
+    files = load_all_context_files(user_id)
+    user_content = files.get("user.md") or ""
+    soul_content = files.get("soul.md") or ""
+    # Strip HTML comment placeholders so empty templates don't clutter the prompt
+    user_content = re.sub(r"<!--.*?-->", "", user_content, flags=re.DOTALL).strip()
+    soul_content = re.sub(r"<!--.*?-->", "", soul_content, flags=re.DOTALL).strip()
+
+    if not user_content and not soul_content:
+        return ""
+
+    # Resolve {{variable}} placeholders with real user data
+    if "{{" in user_content or "{{" in soul_content:
+        user = await get_user_by_id(user_id=user_id)
+        if user:
+            name = (
+                getattr(user, "displayName", None)
+                or getattr(user, "username", None)
+                or user.email
+            )
+            variables = {
+                "name": name,
+                "email": user.email,
+                "timezone": getattr(user, "timezone", None) or "UTC",
+                "username": getattr(user, "username", None) or "",
+                "display_name": getattr(user, "displayName", None) or "",
+            }
+            for key, value in variables.items():
+                user_content = user_content.replace("{{" + key + "}}", str(value))
+                soul_content = soul_content.replace("{{" + key + "}}", str(value))
+
+    parts = ["\n\n## About the User"]
+    if user_content:
+        parts.append(f"\n\n### User Profile\n{user_content}")
+    if soul_content:
+        parts.append(f"\n\n### Communication Preferences\n{soul_content}")
+    return "".join(parts)
 
 
 async def _model_config_for_agent(agent: object, user_id: str) -> ModelConfig | None:
@@ -187,6 +234,7 @@ async def build_conversation_turn_app(
             cached_routing=cached_routing,
         )
         supervisor_prompt += await _google_context_snippet(user_id, is_supervisor=True)
+        supervisor_prompt += await _user_context_snippet(user_id)
 
         app = build_supervisor_app(
             supervisor_prompt=supervisor_prompt,
