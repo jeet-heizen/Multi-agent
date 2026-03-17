@@ -2,28 +2,42 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Upload, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle, Loader2, ShieldAlert, Upload, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/features/auth/hooks/auth-context";
-import { disableSkill, enableSkill, installSkillZip, listSkills } from "@/features/skills/api/skills-api";
-import type { SkillPublic } from "@/features/skills/types/skills-types";
+import { disableSkill, enableSkill, installSkillZip, listSkills, scanSkillZip } from "@/features/skills/api/skills-api";
+import type { ScanResult, SkillPublic } from "@/features/skills/types/skills-types";
 import { getUsageRankings } from "@/features/usage/api/usage-api";
+
+type ScanPhase = "idle" | "scanning" | "clean" | "installing" | "warning" | "installed";
 
 export default function SkillsPage(): React.JSX.Element {
   const router = useRouter();
   const { state } = useAuth();
 
   const [skills, setSkills] = React.useState<SkillPublic[]>([]);
-  const [skillRankings, setSkillRankings] = React.useState<Map<string, number>>(
-    new Map(),
-  );
+  const [skillRankings, setSkillRankings] = React.useState<Map<string, number>>(new Map());
   const [error, setError] = React.useState<string | null>(null);
   const [isBusy, setIsBusy] = React.useState(false);
+
+  const [scanPhase, setScanPhase] = React.useState<ScanPhase>("idle");
+  const [scanResult, setScanResult] = React.useState<ScanResult | null>(null);
+  const [pendingFile, setPendingFile] = React.useState<File | null>(null);
+
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const dialogOpen = scanPhase !== "idle";
 
   async function reload() {
     const [s, r] = await Promise.all([
@@ -33,9 +47,7 @@ export default function SkillsPage(): React.JSX.Element {
     setSkills(s);
     if (r) {
       const skillMap = new Map<string, number>();
-      for (const item of r.skills) {
-        skillMap.set(item.name, item.count);
-      }
+      for (const item of r.skills) skillMap.set(item.name, item.count);
       setSkillRankings(skillMap);
     }
   }
@@ -59,17 +71,63 @@ export default function SkillsPage(): React.JSX.Element {
     }
   }
 
-  async function onInstall(file: File | null) {
-    if (!file) return;
-    setIsBusy(true);
+  function resetDialog() {
+    setScanPhase("idle");
+    setScanResult(null);
+    setPendingFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function doInstall(file: File) {
+    setScanPhase("installing");
     setError(null);
     try {
       await installSkillZip(file);
       await reload();
+      setScanPhase("installed");
+      // Auto-close after showing success briefly
+      setTimeout(resetDialog, 1500);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to install");
-    } finally {
-      setIsBusy(false);
+      resetDialog();
+    }
+  }
+
+  async function onFileSelected(file: File | null) {
+    if (!file) return;
+    setPendingFile(file);
+    setScanResult(null);
+    setScanPhase("scanning");
+
+    let result: ScanResult;
+    try {
+      result = await scanSkillZip(file);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Scan failed");
+      resetDialog();
+      return;
+    }
+
+    setScanResult(result);
+
+    if (result.status === "clean") {
+      setScanPhase("clean");
+      // Brief pause so user sees "clean" result, then auto-install
+      await new Promise((r) => setTimeout(r, 1200));
+      await doInstall(file);
+    } else {
+      setScanPhase("warning");
+    }
+  }
+
+  async function forceInstall() {
+    if (pendingFile) await doInstall(pendingFile);
+  }
+
+  // Prevent closing the dialog while actively scanning or installing
+  function onDialogOpenChange(open: boolean) {
+    if (!open && scanPhase !== "scanning" && scanPhase !== "installing") {
+      resetDialog();
     }
   }
 
@@ -84,7 +142,7 @@ export default function SkillsPage(): React.JSX.Element {
           </p>
         </div>
 
-        {/* Install */}
+        {/* Install Card */}
         <Card className="mb-6">
           <CardHeader>
             <div className="flex items-center gap-2">
@@ -95,10 +153,11 @@ export default function SkillsPage(): React.JSX.Element {
           </CardHeader>
           <CardContent>
             <Input
+              ref={fileInputRef}
               type="file"
               accept=".zip,application/zip"
-              disabled={isBusy}
-              onChange={(e) => void onInstall(e.target.files?.[0] ?? null)}
+              disabled={isBusy || dialogOpen}
+              onChange={(e) => void onFileSelected(e.target.files?.[0] ?? null)}
               className="max-w-sm"
             />
           </CardContent>
@@ -159,6 +218,131 @@ export default function SkillsPage(): React.JSX.Element {
 
         {error ? <p className="mt-4 text-sm text-destructive">{error}</p> : null}
       </div>
+
+      {/* Single scan modal — transitions through all phases */}
+      <Dialog open={dialogOpen} onOpenChange={onDialogOpenChange}>
+        <DialogContent
+          className="max-w-md"
+          // Prevent close via Escape while scanning/installing
+          onInteractOutside={(e) => {
+            if (scanPhase === "scanning" || scanPhase === "installing") e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (scanPhase === "scanning" || scanPhase === "installing") e.preventDefault();
+          }}
+        >
+          {/* ── Scanning ── */}
+          {(scanPhase === "scanning") && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Loader2 className="size-5 animate-spin text-primary" />
+                  Scanning Skill
+                </DialogTitle>
+                <DialogDescription>
+                  Checking <span className="font-medium">{pendingFile?.name}</span> for security issues…
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col items-center gap-3 py-6 text-sm text-muted-foreground">
+                <div className="flex gap-1.5">
+                  {["Checking file structure", "Scanning for threats", "Validating content"].map((label, i) => (
+                    <span key={label} className="rounded-full bg-muted px-2.5 py-1 text-xs animate-pulse" style={{ animationDelay: `${i * 200}ms` }}>
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ── Clean result (brief, then auto-installs) ── */}
+          {(scanPhase === "clean" || scanPhase === "installing" || scanPhase === "installed") && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <CheckCircle className="size-5 text-green-500" />
+                  {scanPhase === "installed" ? "Skill Installed" : "Scan Passed"}
+                </DialogTitle>
+                <DialogDescription>
+                  {scanPhase === "installed"
+                    ? "The skill was installed successfully."
+                    : scanPhase === "installing"
+                    ? "No threats found. Installing skill…"
+                    : "No threats found. Proceeding to install…"}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex items-center justify-center py-6">
+                {scanPhase === "installed" ? (
+                  <div className="flex size-16 items-center justify-center rounded-full bg-green-500/15">
+                    <CheckCircle className="size-8 text-green-500" />
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="flex size-16 items-center justify-center rounded-full bg-green-500/15">
+                      <Loader2 className="size-8 animate-spin text-green-500" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {scanPhase === "installing" ? "Installing…" : "Starting installation…"}
+                    </p>
+                  </div>
+                )}
+              </div>
+              {scanResult && (
+                <p className="text-center text-xs text-muted-foreground">
+                  Scanned by <span className="font-medium">{scanResult.scanner}</span>
+                </p>
+              )}
+            </>
+          )}
+
+          {/* ── Warning / Malicious ── */}
+          {scanPhase === "warning" && scanResult && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  {scanResult.status === "malicious" ? (
+                    <ShieldAlert className="size-5 text-destructive" />
+                  ) : (
+                    <AlertTriangle className="size-5 text-yellow-500" />
+                  )}
+                  {scanResult.status === "malicious" ? "Malicious Skill Detected" : "Suspicious Content Detected"}
+                </DialogTitle>
+                <DialogDescription>
+                  {scanResult.status === "malicious"
+                    ? "This skill has been flagged as potentially malicious. Installing it may harm your system."
+                    : "This skill contains patterns that may be suspicious. Review the findings below."}
+                </DialogDescription>
+              </DialogHeader>
+
+              {scanResult.findings.length > 0 && (
+                <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-3">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-destructive/70">Findings</p>
+                  <ul className="space-y-1">
+                    {scanResult.findings.map((f, i) => (
+                      <li key={i} className="flex items-start gap-1.5 text-sm text-destructive/80">
+                        <span className="mt-0.5 shrink-0">•</span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-right text-xs text-muted-foreground">
+                    Scanned by <span className="font-medium">{scanResult.scanner}</span>
+                  </p>
+                </div>
+              )}
+
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={resetDialog}>
+                  Cancel
+                </Button>
+                <Button variant="destructive" onClick={() => void forceInstall()}>
+                  Install Anyway
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </ScrollArea>
   );
 }

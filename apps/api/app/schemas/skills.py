@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 SkillLocation = Literal["bundled", "user"]
+ScanStatus = Literal["clean", "suspicious", "malicious"]
 
 
 class SkillPublic(BaseModel):
@@ -27,4 +28,10 @@ class SkillResourceResponse(BaseModel):
     name: str
     path: str
     content: str
+
+
+class ScanResultPublic(BaseModel):
+    status: ScanStatus
+    findings: list[str]
+    scanner: str
 

@@ -129,7 +129,7 @@ export function AppSidebar() {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       className={[
-        "relative h-screen flex-shrink-0 transition-[width] duration-200 ease-in-out",
+        "relative h-screen shrink-0 transition-[width] duration-200 ease-in-out",
         collapsed ? "w-[60px]" : "w-64",
       ].join(" ")}
     >

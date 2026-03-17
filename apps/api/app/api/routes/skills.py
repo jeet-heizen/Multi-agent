@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from prisma.models import User
 
 from app.api.deps import get_current_user
-from app.schemas.skills import SkillInstructionsResponse, SkillPublic, SkillResourceResponse
+from app.schemas.skills import ScanResultPublic, SkillInstructionsResponse, SkillPublic, SkillResourceResponse
 from app.services.skills.install import SkillInstallError, install_skill_from_zip_bytes, set_skill_enabled
+from app.services.skills.scanner import scan_skill_zip
 from app.services.skills.loader import load_skill_by_name
 from app.services.skills.service import list_skills_for_user
 
@@ -17,6 +18,16 @@ router = APIRouter()
 @router.get("", response_model=list[SkillPublic])
 async def get_skills(current_user: User = Depends(get_current_user)) -> list[SkillPublic]:
     return await list_skills_for_user(user_id=current_user.id)
+
+
+@router.post("/scan", response_model=ScanResultPublic)
+async def scan_skill(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+) -> ScanResultPublic:
+    zip_bytes = await file.read()
+    result = await scan_skill_zip(zip_bytes)
+    return ScanResultPublic(status=result.status, findings=result.findings, scanner=result.scanner)
 
 
 @router.post("/install", response_model=SkillPublic, status_code=status.HTTP_201_CREATED)

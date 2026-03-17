@@ -1,5 +1,13 @@
 export type SkillLocation = "bundled" | "user";
 
+export type ScanStatus = "clean" | "suspicious" | "malicious";
+
+export type ScanResult = {
+  status: ScanStatus;
+  findings: string[];
+  scanner: string;
+};
+
 export type SkillPublic = {
   name: string;
   description: string;

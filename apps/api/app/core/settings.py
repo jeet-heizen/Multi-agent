@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     QDRANT_COLLECTION: str = "memories"
     QDRANT_CONV_COLLECTION: str = "conversation_messages"
 
+    VIRUSTOTAL_API_KEY: str | None = None
+
     REVIEWER_ENABLED: bool = False
     REVIEWER_MODEL: str = "gpt-4o-mini"
 

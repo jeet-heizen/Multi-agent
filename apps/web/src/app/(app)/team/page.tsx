@@ -4,13 +4,16 @@ import Link from "next/link";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   BarChart3,
   Bot,
   Check,
+  CheckCircle,
   Loader2,
   MessageSquare,
   Pencil,
   Search,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Upload,
@@ -41,9 +44,10 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import {
@@ -63,10 +67,11 @@ import type { UserToolPublic } from "@/features/user-tools/types/user-tool-types
 import {
   listSkills,
   installSkillZip,
+  scanSkillZip,
   enableSkill,
   disableSkill,
 } from "@/features/skills/api/skills-api";
-import type { SkillPublic } from "@/features/skills/types/skills-types";
+import type { ScanResult, SkillPublic } from "@/features/skills/types/skills-types";
 import { listConversations, listMessages } from "@/features/chat/api/chat-api";
 import type { ConversationPublic, MessagePublic } from "@/features/chat/types/chat-types";
 import { getUsageRankings } from "@/features/usage/api/usage-api";
@@ -136,8 +141,14 @@ export default function TeamPage(): React.JSX.Element {
   const [promptDirty, setPromptDirty] = React.useState(false);
   const [exitDialogOpen, setExitDialogOpen] = React.useState(false);
   const [favoriteIds, setFavoriteIds] = React.useState<Set<string>>(new Set());
-  const [isUploadingSkill, setIsUploadingSkill] = React.useState(false);
   const [togglingSkillName, setTogglingSkillName] = React.useState<string | null>(null);
+
+  // Skill scan/install state
+  type SkillScanPhase = "idle" | "scanning" | "clean" | "installing" | "warning" | "installed";
+  const [skillScanPhase, setSkillScanPhase] = React.useState<SkillScanPhase>("idle");
+  const [skillScanResult, setSkillScanResult] = React.useState<ScanResult | null>(null);
+  const [skillPendingFile, setSkillPendingFile] = React.useState<File | null>(null);
+  const skillFileInputRef = React.useRef<HTMLInputElement>(null);
 
   // Name editing state
   const [nameEditing, setNameEditing] = React.useState(false);
@@ -394,17 +405,50 @@ export default function TeamPage(): React.JSX.Element {
     }
   }
 
-  async function handleSkillUpload(file: File | null) {
-    if (!file) return;
-    setIsUploadingSkill(true);
+  function resetSkillDialog() {
+    setSkillScanPhase("idle");
+    setSkillScanResult(null);
+    setSkillPendingFile(null);
+    if (skillFileInputRef.current) skillFileInputRef.current.value = "";
+  }
+
+  async function doSkillInstall(file: File) {
+    setSkillScanPhase("installing");
     setError(null);
     try {
       await installSkillZip(file);
       await reloadSkills();
+      setSkillScanPhase("installed");
+      setTimeout(resetSkillDialog, 1500);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to install skill");
-    } finally {
-      setIsUploadingSkill(false);
+      resetSkillDialog();
+    }
+  }
+
+  async function handleSkillUpload(file: File | null) {
+    if (!file) return;
+    setSkillPendingFile(file);
+    setSkillScanResult(null);
+    setSkillScanPhase("scanning");
+
+    let result: ScanResult;
+    try {
+      result = await scanSkillZip(file);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Scan failed");
+      resetSkillDialog();
+      return;
+    }
+
+    setSkillScanResult(result);
+
+    if (result.status === "clean") {
+      setSkillScanPhase("clean");
+      await new Promise((r) => setTimeout(r, 1200));
+      await doSkillInstall(file);
+    } else {
+      setSkillScanPhase("warning");
     }
   }
 
@@ -795,22 +839,16 @@ export default function TeamPage(): React.JSX.Element {
 
                 {/* Optional tab specific action */}
                 {activeTab === "skills" && (
-                  <div>
-                    <Input
-                      type="file"
-                      accept=".zip,application/zip"
-                      disabled={isUploadingSkill}
-                      onChange={(e) =>
-                        void handleSkillUpload(e.target.files?.[0] ?? null)
-                      }
-                      className="max-w-sm"
-                    />
-                    {isUploadingSkill && (
-                      <p className="mt-2 text-sm text-muted-foreground">
-                        Uploading skill...
-                      </p>
-                    )}
-                  </div>
+                  <Input
+                    ref={skillFileInputRef}
+                    type="file"
+                    accept=".zip,application/zip"
+                    disabled={skillScanPhase !== "idle"}
+                    onChange={(e) =>
+                      void handleSkillUpload(e.target.files?.[0] ?? null)
+                    }
+                    className="max-w-sm"
+                  />
                 )}
 
                 {activeTab === "tools" && (
@@ -929,11 +967,13 @@ export default function TeamPage(): React.JSX.Element {
                 {/* Optional tab specific action */}
                 {activeTab === "skills" && (
                   <Input
+                    ref={skillFileInputRef}
                     type="file"
-                    accept=".zip"
+                    accept=".zip,application/zip"
+                    disabled={skillScanPhase !== "idle"}
                     className="w-60"
                     onChange={(e) =>
-                      handleSkillUpload(e.target.files?.[0] ?? null)
+                      void handleSkillUpload(e.target.files?.[0] ?? null)
                     }
                   />
                 )}
@@ -1664,6 +1704,135 @@ export default function TeamPage(): React.JSX.Element {
               <Button onClick={() => void handleSaveAndExit()}>Save</Button>
             </div>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Skill Security Scan Modal ── */}
+      <Dialog
+        open={skillScanPhase !== "idle"}
+        onOpenChange={(open) => {
+          if (!open && skillScanPhase !== "scanning" && skillScanPhase !== "installing") {
+            resetSkillDialog();
+          }
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          onInteractOutside={(e) => {
+            if (skillScanPhase === "scanning" || skillScanPhase === "installing") e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (skillScanPhase === "scanning" || skillScanPhase === "installing") e.preventDefault();
+          }}
+        >
+          {/* Scanning */}
+          {skillScanPhase === "scanning" && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Loader2 className="size-5 animate-spin text-primary" />
+                  Scanning Skill
+                </DialogTitle>
+                <DialogDescription>
+                  Checking <span className="font-medium">{skillPendingFile?.name}</span> for security issues…
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col items-center gap-3 py-6">
+                <div className="flex gap-1.5">
+                  {["Checking file structure", "Scanning for threats", "Validating content"].map((label, i) => (
+                    <span key={label} className="rounded-full bg-muted px-2.5 py-1 text-xs animate-pulse" style={{ animationDelay: `${i * 200}ms` }}>
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Clean / Installing / Installed */}
+          {(skillScanPhase === "clean" || skillScanPhase === "installing" || skillScanPhase === "installed") && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <CheckCircle className="size-5 text-green-500" />
+                  {skillScanPhase === "installed" ? "Skill Installed" : "Scan Passed"}
+                </DialogTitle>
+                <DialogDescription>
+                  {skillScanPhase === "installed"
+                    ? "The skill was installed successfully."
+                    : skillScanPhase === "installing"
+                    ? "No threats found. Installing skill…"
+                    : "No threats found. Proceeding to install…"}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex items-center justify-center py-6">
+                {skillScanPhase === "installed" ? (
+                  <div className="flex size-16 items-center justify-center rounded-full bg-green-500/15">
+                    <CheckCircle className="size-8 text-green-500" />
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="flex size-16 items-center justify-center rounded-full bg-green-500/15">
+                      <Loader2 className="size-8 animate-spin text-green-500" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {skillScanPhase === "installing" ? "Installing…" : "Starting installation…"}
+                    </p>
+                  </div>
+                )}
+              </div>
+              {skillScanResult && (
+                <p className="text-center text-xs text-muted-foreground">
+                  Scanned by <span className="font-medium">{skillScanResult.scanner}</span>
+                </p>
+              )}
+            </>
+          )}
+
+          {/* Warning / Malicious */}
+          {skillScanPhase === "warning" && skillScanResult && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  {skillScanResult.status === "malicious" ? (
+                    <ShieldAlert className="size-5 text-destructive" />
+                  ) : (
+                    <AlertTriangle className="size-5 text-yellow-500" />
+                  )}
+                  {skillScanResult.status === "malicious" ? "Malicious Skill Detected" : "Suspicious Content Detected"}
+                </DialogTitle>
+                <DialogDescription>
+                  {skillScanResult.status === "malicious"
+                    ? "This skill has been flagged as potentially malicious. Installing it may harm your system."
+                    : "This skill contains patterns that may be suspicious. Review the findings below."}
+                </DialogDescription>
+              </DialogHeader>
+
+              {skillScanResult.findings.length > 0 && (
+                <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-3">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-destructive/70">Findings</p>
+                  <ul className="space-y-1">
+                    {skillScanResult.findings.map((f, i) => (
+                      <li key={i} className="flex items-start gap-1.5 text-sm text-destructive/80">
+                        <span className="mt-0.5 shrink-0">•</span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-right text-xs text-muted-foreground">
+                    Scanned by <span className="font-medium">{skillScanResult.scanner}</span>
+                  </p>
+                </div>
+              )}
+
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={resetSkillDialog}>Cancel</Button>
+                <Button variant="destructive" onClick={() => void doSkillInstall(skillPendingFile!)}>
+                  Install Anyway
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>
