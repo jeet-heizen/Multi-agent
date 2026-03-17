@@ -823,6 +823,9 @@ function looksLikeMarkdown(str: string): boolean {
 /* Render a single value: markdown string, plain string, or primitive */
 function ValueRenderer({ value }: { value: unknown }) {
   if (typeof value === "string") {
+    if (value === "") {
+      return <span className="text-sm text-muted-foreground italic">(no output)</span>;
+    }
     if (looksLikeMarkdown(value)) {
       return (
         <div className="prose prose-sm prose-invert max-w-none text-sm leading-relaxed">
@@ -1810,7 +1813,7 @@ export default function WorkflowsPage() {
         id: n.id,
         type: n.type,
         position: n.position,
-        data: n.data,
+        data: n.data ?? {},
       }));
       const rawEdges = g.edges.map((e) => ({
         id: e.id,
@@ -2112,7 +2115,7 @@ export default function WorkflowsPage() {
         id: n.id,
         type: n.type,
         position: n.position,
-        data: n.data,
+        data: n.data ?? {},
       }));
       const rawEdges = updated.graph.edges.map((e) => ({
         id: e.id,

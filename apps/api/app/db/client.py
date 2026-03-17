@@ -2,9 +2,12 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from prisma import Prisma
 
-prisma = Prisma()
+# Use a generous timeout so long-running requests (LLM calls, web searches)
+# don't cause Prisma engine connections to time out mid-request.
+prisma = Prisma(http={"timeout": httpx.Timeout(60.0, connect=10.0)})
 logger = logging.getLogger(__name__)
 
 

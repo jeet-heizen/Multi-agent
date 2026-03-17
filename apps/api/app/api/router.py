@@ -28,6 +28,7 @@ from app.api.routes.calendar import router as calendar_router
 from app.api.routes.calendar_public import router as calendar_public_router
 from app.api.routes.uploads import router as uploads_router
 from app.api.routes.mentions import router as mentions_router
+from app.api.routes.social_build import router as social_build_router
 from app.api.routes.memory import router as memory_router
 
 api_router = APIRouter()
@@ -60,5 +61,6 @@ api_router.include_router(calendar_router, prefix="/calendar", tags=["calendar"]
 api_router.include_router(calendar_public_router, prefix="/cal", tags=["calendar-public"])
 api_router.include_router(uploads_router, prefix="/uploads", tags=["uploads"])
 api_router.include_router(mentions_router, prefix="/mentions", tags=["mentions"])
+api_router.include_router(social_build_router, prefix="/admin/social-build", tags=["admin"])
 api_router.include_router(memory_router, prefix="/memory", tags=["memory"])
 

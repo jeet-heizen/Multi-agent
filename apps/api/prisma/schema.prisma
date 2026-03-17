@@ -401,6 +401,7 @@ model Notification {
 model Page {
   id          String   @id @default(auto()) @map("_id") @db.ObjectId
   userId      String   @db.ObjectId
+  slug        String?  // stable key for workflow hub pages (e.g. "earnings-hub")
   title       String
   description String?
   htmlContent String
@@ -410,6 +411,7 @@ model Page {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, slug])
 }
 
 model Todo {

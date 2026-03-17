@@ -32,6 +32,7 @@ import type { AgentTemplatePublic } from "@/features/library/types/library-types
 import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
+import { SocialBuildPanel } from "@/features/admin/components/SocialBuildPanel"
 
 const PLANS = ["free", "plus", "pro"] as const;
 const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
@@ -559,7 +560,7 @@ export default function AdminPage(): React.JSX.Element {
         </Button>
       </div>
 
-      <Tabs defaultValue="templates" className="flex flex-1 flex-col">
+      <Tabs defaultValue="templates" className="flex flex-1 flex-col min-h-0">
         <div className="border-b px-4">
           <TabsList className="h-10 bg-transparent p-0 gap-0">
             <TabsTrigger
@@ -579,6 +580,12 @@ export default function AdminPage(): React.JSX.Element {
               className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
             >
               Usage
+            </TabsTrigger>
+            <TabsTrigger
+              value="social-build"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Build from Post
             </TabsTrigger>
           </TabsList>
         </div>
@@ -796,6 +803,11 @@ export default function AdminPage(): React.JSX.Element {
         {/* ── Users tab ── */}
         <TabsContent value="users" className="m-0 flex-1">
           <UsersPanel />
+        </TabsContent>
+
+        {/* ── Build from Post tab ── */}
+        <TabsContent value="social-build" className="m-0 flex-1 min-h-0 overflow-y-auto">
+          <SocialBuildPanel />
         </TabsContent>
       </Tabs>
     </div>
