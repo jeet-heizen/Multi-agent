@@ -30,6 +30,7 @@ from app.api.routes.uploads import router as uploads_router
 from app.api.routes.mentions import router as mentions_router
 from app.api.routes.social_build import router as social_build_router
 from app.api.routes.memory import router as memory_router
+from app.api.routes.gmail_agent import router as gmail_agent_router
 
 api_router = APIRouter()
 
@@ -63,4 +64,5 @@ api_router.include_router(uploads_router, prefix="/uploads", tags=["uploads"])
 api_router.include_router(mentions_router, prefix="/mentions", tags=["mentions"])
 api_router.include_router(social_build_router, prefix="/admin/social-build", tags=["admin"])
 api_router.include_router(memory_router, prefix="/memory", tags=["memory"])
+api_router.include_router(gmail_agent_router, prefix="/gmail-agent", tags=["gmail-agent"])
 
