@@ -47,6 +47,7 @@ model User {
   eventTypes        EventType[]
   bookings          Booking[]
   meetingDeployments MeetingDeployment[]
+  workflowCreationSessions WorkflowCreationSession[]
 }
 
 model CreditLog {
@@ -223,6 +224,7 @@ model Conversation {
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   agent    Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   messages Message[]
+  workflowCreationSessions WorkflowCreationSession[]
 
   @@index([userId])
   @@index([agentId])
@@ -303,8 +305,36 @@ model Workflow {
 
   user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   runs WorkflowRun[]
+  workflowCreationSessions WorkflowCreationSession[]
 
   @@index([userId])
+}
+
+model WorkflowCreationSession {
+  id                   String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId               String    @db.ObjectId
+  conversationId       String    @db.ObjectId
+  status               String    // clarifying | planning | provisioning | building | verifying | secrets_pending | test_running | completed | failed
+  rawPrompt            String
+  capabilitiesSnapshot Json      // { agents, tools, skills, connectors }
+  clarificationResult  Json?     // { questions_asked, answers, assumptions }
+  planJson             Json?     // structured plan
+  provisioningResult  Json?     // { agents_created, skills_enabled, checklist }
+  workflowId           String?   @db.ObjectId
+  verificationResult  Json?     // { passed, issues, corrections_made }
+  secretsRequired      String[]  @default([]) // e.g. ["OPENAI_API_KEY", "X_BEARER_TOKEN"]
+  testRunResult        Json?     // { run_id, status, output_summary }
+  errorMessage         String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  workflow     Workflow?    @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([conversationId])
+  @@index([status])
 }
 
 model WorkflowTemplate {

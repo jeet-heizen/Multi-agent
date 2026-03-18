@@ -5,7 +5,6 @@ import re
 from prisma.models import UserTool as PrismaUserTool
 
 from app.db.client import prisma
-from app.tools.factory import get_builtin_tool_names
 
 
 class UserToolError(Exception):
@@ -18,6 +17,8 @@ _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 def _validate_name(name: str) -> None:
     if not _NAME_PATTERN.match(name):
         raise UserToolError("name must start with a lowercase letter and contain only lowercase letters, digits, and underscores")
+    from app.tools.factory import get_builtin_tool_names
+
     builtin = get_builtin_tool_names()
     if name in builtin:
         raise UserToolError(f"name '{name}' is reserved for a built-in tool")

@@ -30,11 +30,37 @@ from app.tools.builtin.in_app_notification_tools import InAppNotificationTool
 from app.tools.builtin.notification_tools import NotificationSendTool
 from app.tools.builtin.pdf_tools import PdfExtractTool
 from app.tools.builtin.shell_tools import ShellExecTool
-from app.tools.builtin.skills_tools import SkillsInvokeCommandTool, SkillsListTool, SkillsLoadTool, SkillsReadResourceTool
+from app.tools.builtin.skills_tools import (
+    SkillsEnableBundledTool,
+    SkillsInvokeCommandTool,
+    SkillsListTool,
+    SkillsLoadTool,
+    SkillsReadResourceTool,
+)
 from app.tools.builtin.telegram_tools import TelegramSendMessageTool
 from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.scraping_tools import SerperSearchTool, FirecrawlScrapeTool, FirecrawlCrawlTool
-from app.tools.builtin.workflows_tools import WorkflowBuildTool, WorkflowCreateTool, WorkflowListRunsTool, WorkflowListTool, WorkflowRunTool, WorkflowUpdateTool
+from app.tools.builtin.workflows_tools import (
+    WorkflowBuildTool,
+    WorkflowCreateTool,
+    WorkflowListRunsTool,
+    WorkflowListTool,
+    WorkflowRunTool,
+    WorkflowUpdateTool,
+    WorkflowVerifyIntentTool,
+)
+from app.tools.builtin.workflow_session_tools import (
+    WorkflowSessionBuildTool,
+    WorkflowSessionClarifyTool,
+    WorkflowSessionGetActiveTool,
+    WorkflowSessionPlanTool,
+    WorkflowSessionProvisionTool,
+    WorkflowSessionScanSecretsTool,
+    WorkflowSessionStartTool,
+    WorkflowSessionSubmitClarificationTool,
+    WorkflowSessionTestRunTool,
+    WorkflowSessionVerifyTool,
+)
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.builtin.connectors_tools import ConnectorsStatusTool
 from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool, PageUpsertTool
@@ -66,6 +92,7 @@ def _builtin_tool_instances() -> list:
             SkillsListTool(),
             SkillsLoadTool(),
             SkillsReadResourceTool(),
+            SkillsEnableBundledTool(),
             MemoryAddTool(),
             MemorySearchTool(),
             MemoryDeleteTool(),
@@ -105,6 +132,17 @@ def _builtin_tool_instances() -> list:
             WorkflowListTool(),
             WorkflowRunTool(),
             WorkflowUpdateTool(),
+            WorkflowVerifyIntentTool(),
+            WorkflowSessionStartTool(),
+            WorkflowSessionGetActiveTool(),
+            WorkflowSessionClarifyTool(),
+            WorkflowSessionSubmitClarificationTool(),
+            WorkflowSessionPlanTool(),
+            WorkflowSessionProvisionTool(),
+            WorkflowSessionBuildTool(),
+            WorkflowSessionVerifyTool(),
+            WorkflowSessionScanSecretsTool(),
+            WorkflowSessionTestRunTool(),
             PageCreateTool(),
             PageEditTool(),
             PageUpsertTool(),

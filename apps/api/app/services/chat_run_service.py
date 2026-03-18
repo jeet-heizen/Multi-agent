@@ -14,6 +14,10 @@ from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_su
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
 from app.prompts import build_supervisor_prompt, _agent_one_liner, load_effective_main_prompt, load_all_context_files
 from app.services.agent_prompt_cache_service import get_cached_routing
+from app.services.workflow_capabilities_service import (
+    build_capabilities_snapshot,
+    format_capabilities_for_delegation,
+)
 from app.services.secrets_service import get_secret
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
@@ -212,9 +216,19 @@ async def build_conversation_turn_app(
         # Pass last 5 messages (excluding the current user message) as context to sub-agents.
         context_messages: tuple = tuple(messages[-6:-1]) if len(messages) > 1 else ()
 
+        # Build capabilities once for Workflow Manager delegation (Phase 3)
+        capabilities_for_wm: str | None = None
+        if any(a.name == "Workflow Manager" for a in sub_agents):
+            try:
+                caps = await build_capabilities_snapshot(user_id=user_id)
+                capabilities_for_wm = format_capabilities_for_delegation(caps)
+            except Exception:
+                capabilities_for_wm = None
+
         worker_specs = []
         for a in sub_agents:
             worker_config = await _model_config_for_agent(a, user_id)
+            delegation_ctx = capabilities_for_wm if a.name == "Workflow Manager" else None
             worker_specs.append(
                 WorkerSpec(
                     id=a.id,
@@ -229,6 +243,7 @@ async def build_conversation_turn_app(
                     ),
                     context_messages=context_messages,
                     model_config=worker_config,
+                    delegation_context=delegation_ctx,
                 )
             )
 
