@@ -168,6 +168,13 @@ TOOL_CATALOG = """
 • workflow_run(workflow_id[req], variables[opt]={}) — Run an existing workflow.
 • workflow_list() — List all workflows.
 
+=== TWITTER / X ===
+• twitter_fetch_tweet(tweet_url[req], max_replies[opt]=20) — Fetch a tweet and its replies by URL.
+• twitter_search(query[req], max_results[opt]=10) — Search tweets by keyword, hashtag.
+• twitter_user_timeline(username[req], max_results[opt]=10) — Fetch recent tweets from a user.
+• twitter_batch_lookup(tweet_ids[req], include_media[opt]=true) — Fetch up to 100 tweets by ID. Returns not_found for missing IDs.
+• twitter_conversation_count(tweet_url[req], granularity[opt]=day) — Get total tweet/reply count for a conversation without fetching tweets. Pass tweet URL.
+
 === PLATFORM STATUS ===
 • chat_channels_list() — List configured chat channels (Telegram, Discord, etc.).
 • connectors_status() — Check if Google/Gmail/Calendar OAuth is connected.
@@ -177,6 +184,7 @@ TOOL_CATALOG = """
 CAPABILITIES_SUMMARY = """
 PLATFORM BUILT-IN CAPABILITIES (no external API setup required):
 • Web/Research: serper_search, web_search, firecrawl_scrape, firecrawl_crawl
+• Twitter/X: twitter_fetch_tweet, twitter_search, twitter_user_timeline, twitter_batch_lookup, twitter_conversation_count
 • Gmail: gmail_list_emails, gmail_search_emails, gmail_get_email, gmail_send_email
 • Google Calendar: gcal_list_events, gcal_create_event, gcal_update_event, gcal_delete_event
 • Any HTTP REST API: http_request (GET/POST/PUT/DELETE with custom headers/body)
@@ -214,6 +222,8 @@ AVAILABLE_TOOL_NAMES = [
     "page_upsert", "page_create", "page_edit", "note_create", "note_list",
     "todo_create", "todo_list",
     "chat_channels_list", "connectors_status",
+    "twitter_fetch_tweet", "twitter_search", "twitter_user_timeline", "twitter_batch_lookup",
+    "twitter_conversation_count",
 ]
 
 

@@ -47,7 +47,13 @@ from app.tools.builtin.browser_tools import (
     BrowserSessionInfoTool,
     BrowserCloseSessionTool,
 )
-from app.tools.builtin.twitter_tools import TwitterFetchTweetTool
+from app.tools.builtin.twitter_tools import (
+    TwitterBatchLookupTool,
+    TwitterConversationCountTool,
+    TwitterFetchTweetTool,
+    TwitterSearchTool,
+    TwitterUserTimelineTool,
+)
 from app.tools.registry import ToolRegistry
 
 
@@ -118,6 +124,10 @@ def _builtin_tool_instances() -> list:
             BrowserSessionInfoTool(),
             BrowserCloseSessionTool(),
             TwitterFetchTweetTool(),
+            TwitterSearchTool(),
+            TwitterUserTimelineTool(),
+            TwitterBatchLookupTool(),
+            TwitterConversationCountTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

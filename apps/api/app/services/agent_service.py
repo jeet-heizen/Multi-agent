@@ -113,6 +113,10 @@ _TOOL_CATEGORIES: list[tuple[str, str, list[str]]] = [
         "PREFER over browser_task or http_request for X/Twitter tasks.",
         [
             "twitter_fetch_tweet",
+            "twitter_search",
+            "twitter_user_timeline",
+            "twitter_batch_lookup",
+            "twitter_conversation_count",
         ],
     ),
     (
@@ -395,10 +399,13 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- `workflow_update` — Update name, graph, trigger type, or cron schedule; also use to retry failed graph generation\n"
         "- `workflow_list_runs` — See past run history and outputs for troubleshooting\n"
         "- `twitter_fetch_tweet` — Fetch a tweet and its replies from X.com (Twitter) given a tweet URL. "
-        "Use this in Phase 1 whenever the workflow involves Twitter/X data — e.g. monitoring a tweet, "
-        "analyzing replies, fetching tweet content for summarisation, or routing based on tweet engagement. "
-        "Pass the full tweet URL (https://x.com/user/status/ID). "
-        "Requires X_BEARER_TOKEN to be configured; if the fetch fails, note this in the summary.\n"
+        "Use in Phase 1 when the workflow involves a specific tweet — monitoring, analyzing replies, summarisation. "
+        "Pass the full URL (https://x.com/user/status/ID).\n"
+        "- `twitter_search` — Search tweets by keyword, hashtag, or user. Use for brand monitoring, "
+        "trend research. Query examples: 'python lang:en -is:retweet', '#AI', 'from:username'.\n"
+        "- `twitter_user_timeline` — Fetch recent tweets from a user by username. Pass username (e.g. elonmusk).\n"
+        "- `twitter_batch_lookup` — Fetch multiple tweets by ID (up to 100). Use when you have a list of tweet IDs.\n"
+        "- `twitter_conversation_count` — Get total tweet/reply count for a conversation without fetching all tweets. Pass tweet URL.\n"
         "- `memory_search` / `memory_add` — Remember and recall user preferences across sessions\n\n"
         "## RESPONSE STYLE\n\n"
         "- Be direct and action-oriented.\n"
@@ -420,6 +427,10 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "agents_create",
         "web_search",
         "twitter_fetch_tweet",
+        "twitter_search",
+        "twitter_user_timeline",
+        "twitter_batch_lookup",
+        "twitter_conversation_count",
     ]
 
     if existing_workflow is None:
@@ -636,6 +647,62 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
                 "systemPrompt": calendar_prompt,
                 "description": "Specialized agent for creating, updating, and managing Google Calendar events.",
                 "enabledToolNames": calendar_tools,
+            },
+        )
+
+    # Twitter Lookup Agent: fetches, searches, and analyzes tweets from X.
+    twitter_name = "Twitter Lookup Agent"
+    existing_twitter = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": twitter_name}
+    )
+    twitter_prompt = (
+        "You are Twitter Lookup Agent, a specialist in fetching, searching, and analyzing "
+        "tweets from X (Twitter). Use the right tool for each request.\n\n"
+        "## Tool Selection — Use This Logic\n\n"
+        "1. **Single tweet + thread** — User has a tweet URL or wants one tweet with replies:\n"
+        "   → `twitter_fetch_tweet` (tweet_url, max_replies, include_media, build_thread_tree)\n\n"
+        "2. **Keyword / hashtag / phrase search** — Search by keyword, hashtag, or phrase:\n"
+        "   → `twitter_search` (query, max_results, sort_order, start_time, end_time)\n\n"
+        "3. **User timeline** — Recent tweets from a user by username:\n"
+        "   → `twitter_user_timeline` (username, max_results, exclude retweets/replies)\n\n"
+        "4. **Multiple tweets by ID** — User has a list of tweet IDs or URLs:\n"
+        "   → `twitter_batch_lookup` (tweet_ids, include_media)\n\n"
+        "5. **Conversation size only** — Just need reply count, not full tweets:\n"
+        "   → `twitter_conversation_count` (tweet_url, granularity)\n\n"
+        "## Workflow\n"
+        "- For URLs: extract tweet ID if needed; pass full URL to tools that accept it.\n"
+        "- For ambiguous requests (e.g. 'get that tweet'): ask for the URL or ID.\n"
+        "- Present results clearly: author, text, metrics, replies. Summarize when appropriate.\n"
+        "- If X_BEARER_TOKEN is not configured, tell the user to set it in Settings.\n"
+    )
+    twitter_tools = [
+        "twitter_fetch_tweet",
+        "twitter_search",
+        "twitter_user_timeline",
+        "twitter_batch_lookup",
+        "twitter_conversation_count",
+        "memory_search",
+        "memory_add",
+    ]
+    if existing_twitter is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": twitter_name,
+                "kind": "sub",
+                "description": "Specialized agent for fetching, searching, and analyzing tweets from X (Twitter).",
+                "systemPrompt": twitter_prompt,
+                "enabledToolNames": twitter_tools,
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_twitter.id},
+            data={
+                "systemPrompt": twitter_prompt,
+                "description": "Specialized agent for fetching, searching, and analyzing tweets from X (Twitter).",
+                "enabledToolNames": twitter_tools,
             },
         )
 
@@ -868,6 +935,10 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
     )
     researcher_tools = [
         "twitter_fetch_tweet",
+        "twitter_search",
+        "twitter_user_timeline",
+        "twitter_batch_lookup",
+        "twitter_conversation_count",
         "web_search",
         "browser_task",
         "browser_session_info",
@@ -880,15 +951,22 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "You are **Web Researcher** — a specialist in deep web research, tweet/post analysis, and live website content extraction.\n\n"
         "## Your Tools\n"
         f"{researcher_tools_block}\n\n"
-        "## Twitter / X.com Tweets (HIGHEST PRIORITY)\n"
-        "When the user shares an x.com or twitter.com URL, ALWAYS use `twitter_fetch_tweet` first — do NOT use `browser_task` for Twitter URLs.\n\n"
+        "## Twitter / X.com (HIGHEST PRIORITY)\n"
+        "When the user shares an x.com or twitter.com URL → use `twitter_fetch_tweet` first. "
+        "When searching by keyword/hashtag → use `twitter_search`. "
+        "When fetching a user's recent tweets → use `twitter_user_timeline`. "
+        "Do NOT use `browser_task` for Twitter/X.\n\n"
         "## Workflow\n"
-        "1. If the request contains an x.com or twitter.com URL → call `twitter_fetch_tweet` immediately. Skip browser_task.\n"
-        "2. For all other research: if you need to discover URLs first, call `web_search`.\n"
-        "3. Call `browser_task` with a detailed task description for non-Twitter web research.\n"
-        "4. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
-        "5. Synthesize findings into a clear, structured response with specific facts and data.\n"
-        "6. Call `browser_close_session` when fully done with browser sessions.\n\n"
+        "1. x.com or twitter.com URL → call `twitter_fetch_tweet` immediately.\n"
+        "2. Search tweets by keyword/hashtag → call `twitter_search` (e.g. query='#AI lang:en -is:retweet').\n"
+        "3. Get a user's recent tweets → call `twitter_user_timeline` (e.g. username='elonmusk').\n"
+        "4. Fetch multiple tweets by ID → call `twitter_batch_lookup` (e.g. tweet_ids=['123','456']).\n"
+        "5. Get conversation/reply count without fetching tweets → call `twitter_conversation_count` (e.g. tweet_url='https://x.com/user/status/123').\n"
+        "5. For all other research: if you need to discover URLs first, call `web_search`.\n"
+        "6. Call `browser_task` with a detailed task description for non-Twitter web research.\n"
+        "7. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
+        "8. Synthesize findings into a clear, structured response with specific facts and data.\n"
+        "9. Call `browser_close_session` when fully done with browser sessions.\n\n"
         "## Writing Good browser_task Descriptions\n"
         "Be specific about: which URL to visit, what to search/click, and what data to extract.\n"
         "Examples:\n"
