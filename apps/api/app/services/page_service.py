@@ -135,17 +135,50 @@ def _strip_code_fences(text: str) -> str:
 
 async def _fetch_user_context(user_id: str) -> dict:
     """Gather platform data to give the AI full context about the user's workspace."""
-    agents = await prisma.agent.find_many(
-        where={"userId": user_id},
-        order={"createdAt": "asc"},
-    )
-    workflows = await prisma.workflow.find_many(
-        where={"userId": user_id},
-        order={"updatedAt": "desc"},
-        take=20,
-    )
-    skill_installs = await prisma.skillinstall.find_many(
-        where={"userId": user_id},
+    import asyncio as _asyncio
+
+    # Run independent DB queries in parallel for speed
+    (
+        agents,
+        workflows,
+        skill_installs,
+        conversations,
+        todos,
+        notes,
+        google_token,
+        usage_logs,
+    ) = await _asyncio.gather(
+        prisma.agent.find_many(
+            where={"userId": user_id},
+            order={"createdAt": "asc"},
+        ),
+        prisma.workflow.find_many(
+            where={"userId": user_id},
+            order={"updatedAt": "desc"},
+            take=20,
+        ),
+        prisma.skillinstall.find_many(where={"userId": user_id}),
+        prisma.conversation.find_many(
+            where={"userId": user_id},
+            order={"updatedAt": "desc"},
+            take=10,
+        ),
+        prisma.todo.find_many(
+            where={"userId": user_id},
+            order={"createdAt": "desc"},
+            take=20,
+        ),
+        prisma.note.find_many(
+            where={"userId": user_id},
+            order={"createdAt": "desc"},
+            take=10,
+        ),
+        prisma.googleoauthtoken.find_unique(where={"userId": user_id}),
+        prisma.tokenusagelog.find_many(
+            where={"userId": user_id},
+            order={"createdAt": "desc"},
+            take=500,
+        ),
     )
 
     workflow_ids = [wf.id for wf in workflows]
@@ -154,7 +187,7 @@ async def _fetch_user_context(user_id: str) -> dict:
         recent_runs = await prisma.workflowrun.find_many(
             where={"workflowId": {"in": workflow_ids}},
             order={"startedAt": "desc"},
-            take=5,
+            take=10,
         )
 
     def _safe_output(raw) -> dict | None:
@@ -166,6 +199,20 @@ async def _fetch_user_context(user_id: str) -> dict:
             return json.loads(str(raw))
         except Exception:
             return {"raw": str(raw)[:500]}
+
+    # Compute usage summary
+    total_tokens = sum(int(getattr(l, "totalTokens", 0) or 0) for l in usage_logs)
+    total_cost_cents = sum(float(getattr(l, "costCents", 0.0) or 0.0) for l in usage_logs)
+
+    # Connector status
+    google_connected = google_token is not None
+    connectors = {
+        "google": {
+            "connected": google_connected,
+            "email": google_token.googleEmail if google_connected and google_token else None,
+            "services": ["gmail", "google_calendar"] if google_connected else [],
+        }
+    }
 
     return {
         "agents": [
@@ -191,40 +238,146 @@ async def _fetch_user_context(user_id: str) -> dict:
             }
             for r in recent_runs
         ],
+        "conversations": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "channel": getattr(c, "channel", "web") or "web",
+                "updatedAt": str(c.updatedAt),
+            }
+            for c in conversations
+        ],
+        "todos": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "completed": t.completed,
+                "priority": getattr(t, "priority", None),
+                "dueDate": str(t.dueDate) if getattr(t, "dueDate", None) else None,
+            }
+            for t in todos
+        ],
+        "notes": [
+            {"id": n.id, "title": n.title}
+            for n in notes
+        ],
+        "connectors": connectors,
+        "usageSummary": {
+            "totalTokens": total_tokens,
+            "totalCostCents": round(total_cost_cents, 2),
+            "logCount": len(usage_logs),
+        },
     }
 
 
 def _build_system_prompt(ctx: dict) -> str:
     ctx_json = json.dumps(ctx, indent=2, default=str)
-    return f"""You are an expert HTML/CSS/JavaScript developer who creates beautiful, fully functional web pages.
+    google_connected = ctx.get("connectors", {}).get("google", {}).get("connected", False)
+    google_note = (
+        "Google account IS connected — Gmail and Google Calendar API endpoints are available."
+        if google_connected
+        else "Google account is NOT connected — skip Gmail/Calendar sections or show a 'Connect Google' placeholder."
+    )
+    return f"""You are an expert HTML/CSS/JavaScript developer who creates beautiful, fully functional web pages that fetch and display LIVE data from the backend API.
 
 ## Your Task
-Generate a COMPLETE, self-contained HTML document based on the user's description.
+Generate a COMPLETE, self-contained HTML document. The page MUST fetch live data from the backend using JavaScript — do not just render static placeholder content.
 
-## Platform Context
+## Platform Context (pre-fetched snapshot)
 The user has the following resources in their multi-agent platform:
 {ctx_json}
+
+Note: {google_note}
+
+## Authentication
+All API calls must include the user's auth token:
+```
+const BASE = window.__API_BASE__;   // e.g. "https://api.example.com"
+const TOKEN = window.__AUTH_TOKEN__;
+const headers = {{ Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }};
+```
+
+## Available Backend API Endpoints (call these from JavaScript)
+
+### Agents & Workflows
+- GET  `BASE + '/agents'`                          → list of agents (id, name, kind, description)
+- GET  `BASE + '/workflows'`                       → list of workflows (id, name, enabled, triggerType)
+- GET  `BASE + '/workflows/{{id}}/runs'`            → recent runs for a workflow
+- POST `BASE + '/workflows/{{id}}/run'`             → trigger a workflow run
+
+### Conversations
+- GET  `BASE + '/conversations'`                   → list conversations (id, title, channel, updatedAt)
+- GET  `BASE + '/conversations/{{id}}/messages'`    → messages in a conversation
+
+### Usage & Cost
+- GET  `BASE + '/usage?days=30'`                   → token usage summary (totalTokens, totalCostCents, byCategory, timeSeries)
+- GET  `BASE + '/usage/time-series?days=30'`       → daily time-series points (date, totalTokens, totalCostCents, chatCount, workflowCount)
+- GET  `BASE + '/usage/providers?days=30'`         → per-provider/model breakdown
+- GET  `BASE + '/usage/capabilities?days=30'`      → chats, workflows, skills usage breakdown
+
+### Todos & Notes
+- GET  `BASE + '/todos'`                           → list todos (id, title, completed, priority, dueDate)
+- GET  `BASE + '/notes'`                           → list notes (id, title, content)
+
+### Calendar (booking / scheduling — always available)
+- GET  `BASE + '/calendar/dashboard'`              → booking stats (totalBookings, upcomingBookings, etc.)
+- GET  `BASE + '/calendar/bookings'`               → list bookings
+- GET  `BASE + '/calendar/event-types'`            → user's event types
+
+### Gmail (only if Google connected)
+- Fetch via agent tools — direct Gmail REST is not exposed; use the snapshot data or instruct user to connect Google.
+
+### Memory
+- GET  `BASE + '/memory'`                          → stored memory items
+
+## How to fetch and render live data (pattern to follow)
+```javascript
+async function loadSection(sectionId, endpoint, renderFn) {{
+  const el = document.getElementById(sectionId);
+  el.innerHTML = '<div class="animate-pulse text-slate-400 text-sm">Loading...</div>';
+  try {{
+    const res = await fetch(BASE + endpoint, {{ headers }});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    el.innerHTML = renderFn(data);
+  }} catch(e) {{
+    el.innerHTML = '<p class="text-red-400 text-sm">Failed to load: ' + e.message + '</p>';
+  }}
+}}
+// Call on page load:
+loadSection('agents-container', '/agents', renderAgents);
+loadSection('usage-container', '/usage?days=30', renderUsage);
+```
 
 ## Technical Requirements
 - Output ONLY valid HTML — no markdown, no explanations, no code fences
 - Use Tailwind CSS CDN: <script src="https://cdn.tailwindcss.com"></script>
 - Use Chart.js CDN for charts: <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-- The page can call backend APIs using: window.__AUTH_TOKEN__ and window.__API_BASE__ (injected at render time)
-  - Example fetch: fetch(window.__API_BASE__ + '/agents', {{ headers: {{ Authorization: 'Bearer ' + window.__AUTH_TOKEN__ }} }})
-- Default to dark theme (#0f172a background, #1e293b cards, white text) unless the user specifies otherwise
+- ALWAYS fetch live data on page load for every section — never render purely static data
+- Use the pre-fetched context snapshot as fallback / initial render while async fetch completes
+- Default to dark theme (#0f172a background, #1e293b cards, white text) unless specified otherwise
 - Make the page mobile-responsive using Tailwind responsive classes
 - Use vibrant accent colors (blue, violet, emerald) for interactive elements and charts
 
 ## Design Guidelines
+- Add a clear page header with title, subtitle, and last-refreshed timestamp
+- Include a "Refresh" button that re-fetches all sections
 - Use card grids (grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4) for agent/workflow listings
-- Use line or bar charts for time-series or comparative data
+- Use line or bar charts (Chart.js) for time-series or comparative data
 - Use kanban columns (flex gap-4) for task/status boards
-- Use status badges with appropriate colors (green=success, red=error, yellow=running)
-- Add a clear page header with title and description
-- Include loading states for any async data fetching
+- Use status badges: green=active/success, red=error/failed, yellow=running/pending, gray=disabled
+- Include skeleton loading states (animate-pulse) for every async section
+- Show empty states gracefully ("No agents yet", "No workflows", etc.)
+
+## Logic & Interactivity
+- Write JavaScript logic to filter, sort, or search data (e.g. filter todos by completed/incomplete)
+- Support tab switching to show different sections (e.g. Agents | Workflows | Usage tabs)
+- Make charts interactive with Chart.js tooltips and hover effects
+- If the page shows usage, compute and display cost in USD (costCents / 100)
+- If the page shows conversations, allow clicking a conversation to see its messages
 
 ## Output
-Output ONLY the complete HTML document starting with <!DOCTYPE html> or <html>."""
+Output ONLY the complete HTML document starting with <!DOCTYPE html>."""
 
 
 async def generate_page(user_id: str, title: str, description: str | None) -> PageDetailPublic:
