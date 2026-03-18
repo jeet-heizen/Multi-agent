@@ -139,10 +139,84 @@
     @apply bg-background text-foreground font-sans antialiased;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
   }
   h1, h2, h3 {
     @apply font-semibold tracking-tight;
   }
   h1 { letter-spacing: -0.02em; }
   h2 { letter-spacing: -0.01em; }
+}
+
+/* Responsive utility classes */
+@layer utilities {
+  .mobile-responsive {
+    @apply w-full max-w-full overflow-x-hidden;
+  }
+  
+  .touch-friendly {
+    @apply min-h-[44px] min-w-[44px]; /* Minimum touch target size */
+  }
+  
+  .mobile-padding {
+    @apply px-4;
+  }
+  
+  .mobile-safe-area {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  
+  /* Responsive grid utilities */
+  .grid-responsive {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4;
+  }
+  
+  .grid-responsive-4 {
+    @apply grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4;
+  }
+  
+  /* Flex responsive utilities */
+  .flex-responsive {
+    @apply flex flex-col md:flex-row gap-4;
+  }
+  
+  .flex-responsive-reverse {
+    @apply flex flex-col-reverse md:flex-row gap-4;
+  }
+  
+  /* Card responsive utilities */
+  .card-responsive {
+    @apply w-full max-w-full;
+  }
+  
+  .card-grid {
+    @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6;
+  }
+  
+  /* Form responsive utilities */
+  .form-grid {
+    @apply grid grid-cols-1 md:grid-cols-2 gap-6;
+  }
+  
+  /* Table responsive utilities */
+  .table-responsive {
+    @apply block overflow-x-auto whitespace-nowrap;
+  }
+  
+  /* Spacing utilities */
+  .spacing-responsive {
+    @apply space-y-4 md:space-y-0 md:space-x-4;
+  }
+  
+  /* Text responsive utilities */
+  .text-responsive {
+    @apply text-base md:text-lg;
+  }
+  
+  .heading-responsive {
+    @apply text-xl md:text-2xl lg:text-3xl;
+  }
 }

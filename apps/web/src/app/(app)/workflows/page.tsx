@@ -1751,6 +1751,18 @@ export default function WorkflowsPage() {
     void listWorkflows().then(setWorkflows).catch(() => {});
   }, [state.status]);
 
+  // Re-fetch workflows when the tab regains focus (e.g. after creating one from chat)
+  React.useEffect(() => {
+    if (state.status !== "authenticated") return;
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void listWorkflows().then(setWorkflows).catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [state.status]);
+
   // Select workflow from URL param (and set pendingTrial flag when ?trial=true)
   React.useEffect(() => {
     const id = searchParams.get("id");

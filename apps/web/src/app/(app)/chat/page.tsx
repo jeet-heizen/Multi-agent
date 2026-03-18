@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Send, ChevronDown, ChevronRight, ArrowLeft, ArrowUp, ArrowDown, Search, Loader2, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor, Paperclip, File as FileIcon } from "lucide-react";
-
+import { Plus, Send, ChevronDown, ChevronRight, ArrowLeft, ArrowUp, ArrowDown, Search, Loader2, Mic, MoreHorizontal, Pencil, Trash2, FileText, GitBranch, X, Globe, MessageCircle, Bot, Clock, Workflow, Monitor, Paperclip, File as FileIcon, MessageSquare } from "lucide-react";
+import { MobileHeader } from "@/components/mobile-header";
 import { Button } from "@/components/ui/button";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -203,9 +203,9 @@ function MCQOptions({
 
 function ActivityLog({ items }: { items: ActivityItem[] }) {
   const [expanded, setExpanded] = React.useState(false);
-  if (items.length === 0) return null;
-
+  
   const summary = React.useMemo(() => {
+    if (items.length === 0) return "";
     const tools = new Set<string>();
     const agents = new Set<string>();
     for (const item of items) {
@@ -217,6 +217,8 @@ function ActivityLog({ items }: { items: ActivityItem[] }) {
     if (agents.size > 0) parts.push(`${agents.size} agent${agents.size > 1 ? "s" : ""}`);
     return `Used ${parts.join(" and ")}`;
   }, [items]);
+  
+  if (items.length === 0) return null;
 
   return (
     <div className="my-2 rounded-lg border border-border/60 bg-muted/40 text-xs">
@@ -671,6 +673,9 @@ function ChatInner(): React.JSX.Element {
         if (convo) {
           setSelectedAgentId(convo.agentId);
           setSelectedConversationId(convo.id);
+          if (window.innerWidth < 768) {
+            setSidebarVisible(false);
+          }
           const msgs = await listMessages(convo.id);
           setMessages(msgs);
           setActivitiesMap(buildActivitiesMap(msgs));
@@ -689,6 +694,9 @@ function ChatInner(): React.JSX.Element {
       const webConvoForAgent = c.find((x) => x.agentId === defaultAgent.id && (x.channel ?? "web") === "web") ?? null;
       if (webConvoForAgent) {
         setSelectedConversationId(webConvoForAgent.id);
+          if (window.innerWidth < 768) {
+            setSidebarVisible(false);
+          }
         const msgs = await listMessages(webConvoForAgent.id);
         setMessages(msgs);
         setActivitiesMap(buildActivitiesMap(msgs));
@@ -701,6 +709,9 @@ function ChatInner(): React.JSX.Element {
       const created = await createConversation({ agentId: defaultAgent.id, title: null });
       setConversations((prev) => [created, ...prev]);
       setSelectedConversationId(created.id);
+          if (window.innerWidth < 768) {
+            setSidebarVisible(false);
+          }
       setMessages([]);
       router.replace(`/chat?agent=${defaultAgent.id}&conversation=${created.id}`);
     }
@@ -1156,10 +1167,25 @@ function ChatInner(): React.JSX.Element {
     }
   }
 
+  const [sidebarVisible, setSidebarVisible] = React.useState(false);
+  
   return (
     <div className="flex h-full min-h-0">
-      {/* Conversation sidebar */}
-      <aside className="flex min-h-0 flex-col overflow-hidden border-r border-border bg-card" style={{ width: sidebarWidth }}>
+      <MobileHeader 
+        title="Chat" 
+        actions={
+          <Button 
+            variant="ghost" 
+            size="icon"
+            onClick={() => setSidebarVisible(!sidebarVisible)}
+            className="md:hidden"
+          >
+            <MessageSquare className="size-5" />
+          </Button>
+        }
+      />
+      {/* Conversation sidebar - toggleable on mobile */}
+      <aside className={`absolute md:relative z-30 md:z-auto transition-transform duration-300 ease-in-out md:flex min-h-0 flex-col overflow-hidden border-r border-border bg-card md:w-[288px] w-full h-[calc(100%-4rem)] top-16 md:top-0 ${sidebarVisible ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
         <div className="flex items-center justify-between border-b border-border p-4">
           <h2 className="text-sm font-semibold">Playground</h2>
           <Button
@@ -1423,7 +1449,7 @@ function ChatInner(): React.JSX.Element {
 
       {/* Chat area + optional live browser panel */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-      <section className={`flex min-h-0 flex-col transition-all duration-300 ${browserViewerUrl ? "w-1/2" : "flex-1"}`}>
+      <section className={`flex min-h-0 flex-col transition-all duration-300 ${browserViewerUrl ? "w-1/2" : "flex-1"} ${sidebarVisible ? 'md:flex hidden' : 'flex'}`}>
         {/* Header */}
         <header className="flex items-center justify-between border-b border-border px-6 py-3">
           {groupReaderMode && activeReaderGroup ? (

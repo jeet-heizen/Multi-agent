@@ -19,6 +19,7 @@ import {
   PieChart,
   PanelLeftClose,
   PanelLeft,
+  FolderOpen,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { useTheme } from "@/components/theme-provider";
@@ -37,6 +38,7 @@ const navItems: NavItem[] = [
   { href: "/usage", icon: PieChart, label: "Usage" },
   { href: "/cron", icon: ListTodo, label: "Tasks" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
+  { href: "/workspace", icon: FolderOpen, label: "Workspace" },
   { href: "/library", icon: Library, label: "Library" },
   { href: "/notifications", icon: Bell, label: "Notifications" },
   { href: "/admin", icon: Shield, label: "Admin" },
@@ -44,7 +46,13 @@ const navItems: NavItem[] = [
 
 const STORAGE_KEY = "sidebar-collapsed";
 
-export function AppSidebar() {
+export function AppSidebar({ 
+  mobileMode = false,
+  onClose
+}: { 
+  mobileMode?: boolean;
+  onClose?: () => void;
+}) {
   const pathname = usePathname();
   const { state } = useAuth();
   const { theme, setTheme } = useTheme();
@@ -58,28 +66,39 @@ export function AppSidebar() {
   const hoverTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // "panelExpanded" drives what the visible panel shows
-  // When collapsed + hovered, the panel is expanded but overlaid (absolute)
-  const panelExpanded = !collapsed || hovered;
+  // In mobile mode, we always show the expanded panel
+  // On desktop, when collapsed + hovered, the panel is expanded but overlaid (absolute)
+  const panelExpanded = mobileMode || !collapsed || hovered;
 
   const toggleCollapsed = React.useCallback(() => {
+    // In mobile mode, we don't collapse the sidebar but close the sheet instead
+    if (mobileMode) {
+      onClose?.();
+      return;
+    }
+    
     setCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem(STORAGE_KEY, String(next));
       return next;
     });
     setHovered(false);
-  }, []);
+  }, [mobileMode, onClose]);
 
   const handleMouseEnter = React.useCallback(() => {
+    // Disable hover behavior in mobile mode
+    if (mobileMode) return;
     if (!collapsed) return;
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
     hoverTimeoutRef.current = setTimeout(() => setHovered(true), 120);
-  }, [collapsed]);
+  }, [collapsed, mobileMode]);
 
   const handleMouseLeave = React.useCallback(() => {
+    // Disable hover behavior in mobile mode
+    if (mobileMode) return;
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
     setHovered(false);
-  }, []);
+  }, [mobileMode]);
 
   React.useEffect(() => {
     return () => {
@@ -124,13 +143,14 @@ export function AppSidebar() {
      * Outer shell — always holds space in the flex layout at the true
      * collapsed/expanded width.  The inner panel can expand beyond this
      * as an overlay when collapsed + hovered.
+     * In mobile mode, we don't need the outer shell sizing since it's in a sheet.
      */
     <aside
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       className={[
         "relative h-screen shrink-0 transition-[width] duration-200 ease-in-out",
-        collapsed ? "w-[60px]" : "w-64",
+        mobileMode ? "w-full" : (collapsed ? "w-[60px]" : "w-64"),
       ].join(" ")}
     >
       {/*
@@ -141,9 +161,11 @@ export function AppSidebar() {
         className={[
           "flex h-full flex-col border-r border-sidebar-border bg-sidebar overflow-hidden",
           "transition-[width] duration-200 ease-in-out",
-          collapsed && hovered
-            ? "absolute left-0 top-0 z-50 w-64 shadow-2xl"
-            : "w-full",
+          mobileMode 
+            ? "w-full" 
+            : (collapsed && hovered
+                ? "absolute left-0 top-0 z-50 w-64 shadow-2xl"
+                : "w-full"),
         ].join(" ")}
       >
         {/* ── Header ────────────────────────────────────────────────── */}
@@ -163,11 +185,15 @@ export function AppSidebar() {
             <button
               onClick={toggleCollapsed}
               className="shrink-0 flex size-7 items-center justify-center rounded-md text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={mobileMode ? "Close sidebar" : (collapsed ? "Expand sidebar" : "Collapse sidebar")}
             >
-              {collapsed && !hovered
-                ? <PanelLeft className="size-[15px]" />
-                : <PanelLeftClose className="size-[15px]" />}
+              {mobileMode ? (
+                <PanelLeftClose className="size-[15px]" />
+              ) : collapsed && !hovered ? (
+                <PanelLeft className="size-[15px]" />
+              ) : (
+                <PanelLeftClose className="size-[15px]" />
+              )}
             </button>
           </div>
 
@@ -195,6 +221,7 @@ export function AppSidebar() {
                 <div key={item.href} className="relative group/item">
                   <Link
                     href={item.href}
+                    onClick={() => mobileMode && onClose?.()}
                     className={[
                       "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
                       active
@@ -218,8 +245,8 @@ export function AppSidebar() {
                     )}
                   </Link>
 
-                  {/* Tooltip shown only when truly collapsed (not hover-expanded) */}
-                  {collapsed && !hovered && (
+                  {/* Tooltip shown only when truly collapsed (not hover-expanded) and not in mobile mode */}
+                  {!mobileMode && collapsed && !hovered && (
                     <div className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 rounded-md bg-popover px-2.5 py-1.5 text-xs font-medium text-popover-foreground shadow-md border border-border opacity-0 group-hover/item:opacity-100 transition-opacity whitespace-nowrap">
                       {item.label}
                     </div>

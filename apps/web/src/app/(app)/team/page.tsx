@@ -3,6 +3,7 @@
 import Link from "next/link";
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { MobileHeader } from "@/components/mobile-header";
 import {
   AlertTriangle,
   BarChart3,
@@ -562,6 +563,7 @@ export default function TeamPage(): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
+      <MobileHeader title="Team" />
       {/* Header */}
       <div className="border-b border-border px-6 py-4">
         <h1 className="text-xl font-semibold tracking-tight">Team</h1>

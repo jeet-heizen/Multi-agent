@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Key, Trash2, Plus, AlertTriangle, Zap, User, Check, RefreshCw, Bot } from "lucide-react";
+import { Key, Trash2, Plus, AlertTriangle, Zap, User, Check, RefreshCw, Bot, LogOut } from "lucide-react";
+import { MobileHeader } from "@/components/mobile-header";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -121,7 +122,7 @@ function AgentRoutingCacheSection(): React.JSX.Element {
 export default function SettingsPage(): React.JSX.Element {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state, refreshUser } = useAuth();
+  const { state, refreshUser, logout } = useAuth();
 
   const [keys, setKeys] = React.useState<SecretKeyItem[]>([]);
   const [key, setKey] = React.useState("");
@@ -135,6 +136,8 @@ export default function SettingsPage(): React.JSX.Element {
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const [profileSaving, setProfileSaving] = React.useState(false);
   const [profileSaved, setProfileSaved] = React.useState(false);
+  const [loggingOut, setLoggingOut] = React.useState(false);
+  const [logoutError, setLogoutError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
@@ -221,6 +224,19 @@ export default function SettingsPage(): React.JSX.Element {
     }
   }
 
+  async function onLogout() {
+    setLoggingOut(true);
+    setLogoutError(null);
+    try {
+      await logout();
+      router.replace("/login");
+    } catch (e) {
+      setLogoutError(e instanceof Error ? e.message : "Failed to log out");
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
   const user = state.status === "authenticated" ? state.user : null;
   const userPlan = user?.plan ?? "free";
   const userBalance = user?.balance ?? 0;
@@ -233,6 +249,7 @@ export default function SettingsPage(): React.JSX.Element {
   return (
     <ScrollArea className="h-full">
       <div className="mx-auto max-w-4xl p-6">
+        <MobileHeader title="Settings" />
         {/* Page header */}
         <div className="mb-8">
           <h1 className="text-2xl font-bold">Settings</h1>
@@ -292,7 +309,7 @@ export default function SettingsPage(): React.JSX.Element {
                   {profileError && (
                     <p className="text-sm text-destructive">{profileError}</p>
                   )}
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Button
                       size="sm"
                       onClick={() => void onSaveProfile()}
@@ -507,6 +524,22 @@ export default function SettingsPage(): React.JSX.Element {
               </Button>
             </div>
           </div>
+        </section>
+
+        {/* Logout section */}
+        <section className="mt-8">
+          {logoutError && (
+            <p className="mb-2 text-sm text-destructive">{logoutError}</p>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => void onLogout()}
+            disabled={loggingOut}
+            className="gap-2"
+          >
+            <LogOut className="size-4" />
+            {loggingOut ? "Logging out…" : "Log out"}
+          </Button>
         </section>
       </div>
     </ScrollArea>

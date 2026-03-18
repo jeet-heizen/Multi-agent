@@ -10,7 +10,9 @@ import {
   StickyNote,
   MessageCircle,
   ExternalLink,
+  ArrowRight,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import type { Artifact } from "@/features/chat/types/chat-types";
 
 type CardConfig = {
@@ -203,12 +205,23 @@ const CARD_CONFIGS: Record<string, CardConfig> = {
 
 export function ArtifactCard({ artifact }: { artifact: Artifact }) {
   const config = CARD_CONFIGS[artifact.type];
+  const router = useRouter();
   if (!config) return null;
 
   const Icon = config.icon;
   const title = config.getTitle(artifact.data, artifact.args);
   const details = config.getDetails(artifact.data, artifact.args);
   const link = config.getLink?.(artifact.data, artifact.args);
+
+  const isInternal = link?.url.startsWith("/");
+
+  const handleLinkClick = (e: React.MouseEvent) => {
+    if (!link) return;
+    if (isInternal) {
+      e.preventDefault();
+      router.push(link.url);
+    }
+  };
 
   return (
     <div
@@ -224,12 +237,17 @@ export function ArtifactCard({ artifact }: { artifact: Artifact }) {
       {link && (
         <a
           href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
+          target={isInternal ? undefined : "_blank"}
+          rel={isInternal ? undefined : "noopener noreferrer"}
+          onClick={handleLinkClick}
           className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
         >
           {link.label}
-          <ExternalLink className="size-3" />
+          {isInternal ? (
+            <ArrowRight className="size-3" />
+          ) : (
+            <ExternalLink className="size-3" />
+          )}
         </a>
       )}
     </div>
