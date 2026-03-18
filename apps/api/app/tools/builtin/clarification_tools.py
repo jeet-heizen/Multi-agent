@@ -28,8 +28,8 @@ class ClarifyQuestion(BaseModel):
 class RequestClarificationInput(BaseModel):
     questions: list[ClarifyQuestion] = Field(
         min_length=1,
-        max_length=3,
-        description="List of 1–3 clarifying questions with lettered options.",
+        max_length=4,
+        description="List of 1–4 clarifying questions with lettered options.",
     )
     preamble: str | None = Field(
         default=None,
@@ -42,11 +42,11 @@ class RequestClarificationInput(BaseModel):
 class RequestClarificationTool:
     name: str = "request_clarification"
     description: str = (
-        "Ask the user 1–3 structured clarifying questions with multiple-choice options. "
+        "Ask the user 1–4 structured clarifying questions with multiple-choice options. "
         "Use this BEFORE building a workflow or page when key details are missing. "
         "Each question gets lettered options (A, B, C…) the user can reply with. "
         "Always include 'Other' as the last option so the user can type a custom answer. "
-        "Call this once with all your questions — do not call it multiple times."
+        "Call this ONCE with ALL your questions — never call it a second time."
     )
     input_model: type[BaseModel] = RequestClarificationInput
 

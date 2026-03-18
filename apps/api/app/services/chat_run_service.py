@@ -143,6 +143,12 @@ async def build_conversation_turn_app(
     if agent is None or agent.userId != user_id:
         raise ChatRunError("Agent not found")
 
+    # Always sync sub-agent prompts from code so prompt edits take effect
+    # immediately without requiring a logout/login cycle.
+    if agent.kind == "main":
+        from app.services.agent_service import ensure_default_sub_agents
+        await ensure_default_sub_agents(user_id=user_id)
+
     history = await prisma.message.find_many(
         where={"conversationId": conversation_id},
         order={"createdAt": "asc"},

@@ -21,7 +21,7 @@ _HEADERS = {
 
 class WebSearchInput(BaseModel):
     query: str = Field(min_length=1, max_length=500, description="The search query.")
-    max_results: int = Field(default=5, ge=1, le=20, description="Maximum number of results to return.")
+    max_results: int = Field(default=5, ge=1, le=50, description="Maximum number of results to return.")
 
 
 @dataclass(frozen=True)

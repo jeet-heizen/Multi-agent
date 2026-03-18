@@ -8,22 +8,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { adminListUsers } from "@/features/admin/api/admin-api";
 import type { AdminUserPublic } from "@/features/admin/api/admin-api";
 import {
   socialBuildAnalyze,
   socialBuildQuestions,
-  socialBuildPlan,
-  socialBuildRefinePlan,
-  socialBuildExecute,
+  socialBuildExecuteDirect,
 } from "@/features/admin/api/social-build-api";
 import type {
   AnalyzeResponse,
   QuestionSchema,
-  PlanResponse,
   BuildStreamEvent,
-  BuildPlanJSON,
 } from "@/features/admin/api/social-build-api";
 
 // ── Wizard step type ──────────────────────────────────────────────────────────
@@ -34,9 +29,6 @@ type WizardStep =
   | "paste_content"       // scrape failed — ask user to paste text
   | "loading_questions"
   | "questions"
-  | "generating_plan"
-  | "plan_review"
-  | "refining_plan"
   | "building"
   | "done"
   | "error";
@@ -51,8 +43,6 @@ type WizardState = {
   analyzeResult: AnalyzeResponse | null;
   questions: QuestionSchema[];
   answers: string[];
-  planResult: PlanResponse | null;
-  feedbackText: string;
   buildEvents: BuildStreamEvent[];
   finalResult: (BuildStreamEvent & { type: "build_complete" }) | null;
   error: string | null;
@@ -63,15 +53,11 @@ type WizardAction =
   | { type: "SET_MANUAL_TEXT"; text: string }
   | { type: "SET_TARGET_USER"; userId: string }
   | { type: "START_ANALYZE" }
-  | { type: "SCRAPE_FAILED"; reason: string }   // scrape blocked — go to paste step
+  | { type: "SCRAPE_FAILED"; reason: string }
   | { type: "ANALYZE_DONE"; result: AnalyzeResponse }
   | { type: "LOADING_QUESTIONS" }
   | { type: "QUESTIONS_DONE"; questions: QuestionSchema[] }
   | { type: "SET_ANSWER"; index: number; answer: string }
-  | { type: "GENERATING_PLAN" }
-  | { type: "PLAN_DONE"; result: PlanResponse }
-  | { type: "SET_FEEDBACK"; text: string }
-  | { type: "REFINING_PLAN" }
   | { type: "START_BUILDING" }
   | { type: "BUILD_EVENT"; event: BuildStreamEvent }
   | { type: "BUILD_DONE"; event: BuildStreamEvent & { type: "build_complete" } }
@@ -101,14 +87,6 @@ function wizardReducer(state: WizardState, action: WizardAction): WizardState {
       next[action.index] = action.answer;
       return { ...state, answers: next };
     }
-    case "GENERATING_PLAN":
-      return { ...state, step: "generating_plan" };
-    case "PLAN_DONE":
-      return { ...state, planResult: action.result, feedbackText: "", step: "plan_review" };
-    case "SET_FEEDBACK":
-      return { ...state, feedbackText: action.text };
-    case "REFINING_PLAN":
-      return { ...state, step: "refining_plan" };
     case "START_BUILDING":
       return { ...state, step: "building", buildEvents: [] };
     case "BUILD_EVENT":
@@ -132,8 +110,6 @@ const initialState: WizardState = {
   analyzeResult: null,
   questions: [],
   answers: [],
-  planResult: null,
-  feedbackText: "",
   buildEvents: [],
   finalResult: null,
   error: null,
@@ -145,8 +121,7 @@ function StepIndicator({ step }: { step: WizardStep }) {
   const steps: { key: WizardStep[]; label: string }[] = [
     { key: ["url_input", "analyzing", "paste_content", "loading_questions"], label: "1. Analyze" },
     { key: ["questions"], label: "2. Clarify" },
-    { key: ["generating_plan", "plan_review", "refining_plan"], label: "3. Plan" },
-    { key: ["building", "done"], label: "4. Build" },
+    { key: ["building", "done"], label: "3. Build" },
   ];
 
   return (
@@ -155,9 +130,8 @@ function StepIndicator({ step }: { step: WizardStep }) {
         const active = s.key.includes(step);
         const completed =
           (step === "questions" && i === 0) ||
-          (["generating_plan", "plan_review", "refining_plan"].includes(step) && i <= 1) ||
-          (["building", "done"].includes(step) && i <= 2) ||
-          (step === "done" && i <= 3) ||
+          (["building", "done"].includes(step) && i <= 1) ||
+          (step === "done" && i <= 2) ||
           (step === "error" && false);
         return (
           <React.Fragment key={s.label}>
@@ -250,55 +224,31 @@ export function SocialBuildPanel(): React.JSX.Element {
       result.post_content,
       result.research_snippets,
     );
-    dispatch({ type: "QUESTIONS_DONE", questions });
-  }
-
-  // ── Step: generate plan ──────────────────────────────────────────────────────
-  async function handleGeneratePlan() {
-    if (!state.analyzeResult) return;
-    dispatch({ type: "GENERATING_PLAN" });
-    try {
-      const result = await socialBuildPlan({
-        analysis: state.analyzeResult.analysis,
-        post_content: state.analyzeResult.post_content,
-        questions: state.questions,
-        answers: state.answers,
-        research_snippets: state.analyzeResult.research_snippets,
-        target_user_id: state.targetUserId,
-      });
-      dispatch({ type: "PLAN_DONE", result });
-    } catch (e) {
-      dispatch({ type: "ERROR", message: e instanceof Error ? e.message : "Plan generation failed" });
-    }
-  }
-
-  // ── Step: refine plan ────────────────────────────────────────────────────────
-  async function handleRefinePlan() {
-    if (!state.planResult || !state.feedbackText.trim()) return;
-    dispatch({ type: "REFINING_PLAN" });
-    try {
-      const result = await socialBuildRefinePlan({
-        plan_markdown: state.planResult.plan_markdown,
-        plan_json: state.planResult.plan_json as BuildPlanJSON,
-        feedback: state.feedbackText,
-        target_user_id: state.targetUserId,
-      });
-      dispatch({ type: "PLAN_DONE", result });
-    } catch (e) {
-      dispatch({ type: "ERROR", message: e instanceof Error ? e.message : "Plan refinement failed" });
+    // If no questions needed, jump straight to building
+    if (questions.length === 0) {
+      dispatch({ type: "QUESTIONS_DONE", questions: [] });
+      dispatch({ type: "START_BUILDING" });
+    } else {
+      dispatch({ type: "QUESTIONS_DONE", questions });
     }
   }
 
   // ── Step: build (SSE) ────────────────────────────────────────────────────────
   React.useEffect(() => {
     if (state.step !== "building") return;
-    if (!state.planResult || !state.targetUserId) return;
+    if (!state.analyzeResult || !state.targetUserId) return;
 
     let cancelled = false;
 
     async function drain() {
-      const planJson = state.planResult!.plan_json as BuildPlanJSON;
-      for await (const event of socialBuildExecute(planJson, state.targetUserId)) {
+      for await (const event of socialBuildExecuteDirect({
+        analysis: state.analyzeResult!.analysis,
+        post_content: state.analyzeResult!.post_content,
+        questions: state.questions,
+        answers: state.answers,
+        research_snippets: state.analyzeResult!.research_snippets,
+        target_user_id: state.targetUserId,
+      })) {
         if (cancelled) return;
         dispatch({ type: "BUILD_EVENT", event });
         if (event.type === "build_complete") {
@@ -336,7 +286,7 @@ export function SocialBuildPanel(): React.JSX.Element {
           <CardHeader>
             <CardTitle>Build from Social Post</CardTitle>
             <CardDescription>
-              Paste any social media post URL — the system will scrape it, ask you a few questions, generate a build plan, and create the workflow or agent for you.
+              Paste any social media post URL — the system will scrape it, ask a few targeted questions if needed, then build the workflow for you automatically.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4">
@@ -481,76 +431,9 @@ export function SocialBuildPanel(): React.JSX.Element {
             </Card>
           ))}
 
-          <Button disabled={!allAnswered} onClick={() => void handleGeneratePlan()}>
-            Generate Plan
+          <Button disabled={!allAnswered} onClick={() => dispatch({ type: "START_BUILDING" })}>
+            Build Workflow
           </Button>
-        </div>
-      )}
-
-      {/* ── Loading: generating plan ── */}
-      {state.step === "generating_plan" && (
-        <LoadingCard message="Researching APIs and generating build plan..." />
-      )}
-
-      {/* ── Step 4: Plan Review ── */}
-      {(state.step === "plan_review" || state.step === "refining_plan") && state.planResult && (
-        <div className="grid gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Build Plan</CardTitle>
-              <CardDescription>
-                Review the plan below. You can request changes or proceed to build.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <pre className="whitespace-pre-wrap rounded-md bg-muted p-4 text-sm leading-relaxed">
-                {state.planResult.plan_markdown}
-              </pre>
-            </CardContent>
-          </Card>
-
-          {state.planResult.plan_json && (state.planResult.plan_json as BuildPlanJSON).workflow_description && (
-            <Accordion type="single" collapsible>
-              <AccordionItem value="desc" className="border rounded-md">
-                <AccordionTrigger className="px-4 text-sm">View workflow build spec</AccordionTrigger>
-                <AccordionContent className="px-4 pb-4">
-                  <pre className="whitespace-pre-wrap rounded bg-muted p-3 text-xs overflow-auto max-h-80 leading-relaxed">
-                    {(state.planResult.plan_json as BuildPlanJSON).workflow_description}
-                  </pre>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          )}
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm font-medium">Request changes</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              <Textarea
-                placeholder="e.g. Use a cron trigger instead of manual, add a Slack notification at the end..."
-                value={state.feedbackText}
-                onChange={(e) => dispatch({ type: "SET_FEEDBACK", text: e.target.value })}
-                rows={3}
-                disabled={state.step === "refining_plan"}
-              />
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  disabled={!state.feedbackText.trim() || state.step === "refining_plan"}
-                  onClick={() => void handleRefinePlan()}
-                >
-                  {state.step === "refining_plan" ? "Refining..." : "Request Edits"}
-                </Button>
-                <Button
-                  disabled={state.step === "refining_plan"}
-                  onClick={() => dispatch({ type: "START_BUILDING" })}
-                >
-                  Build it
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
         </div>
       )}
 

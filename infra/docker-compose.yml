@@ -33,6 +33,7 @@ services:
       - "8000:8000"
     volumes:
       - api_data:/app/data
+      - ./data/workspace:/app/data/workspace
       - /var/run/docker.sock:/var/run/docker.sock
 
   web:

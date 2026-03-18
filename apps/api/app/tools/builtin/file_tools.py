@@ -34,7 +34,7 @@ def _resolve_workspace_path(relative_path: str) -> str | None:
 class FileReadInput(BaseModel):
     path: str = Field(min_length=1, max_length=500, description="Path relative to /workspace (e.g. 'src/main.py').")
     offset: int | None = Field(default=None, ge=0, description="Optional line offset (0-based) to start reading.")
-    limit: int | None = Field(default=None, ge=1, le=5000, description="Optional max number of lines to return.")
+    limit: int | None = Field(default=None, ge=1, le=100000, description="Optional max number of lines to return.")
 
 
 class FileWriteInput(BaseModel):

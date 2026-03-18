@@ -333,6 +333,80 @@ class WorkflowListTool:
         }
 
 
+async def _validate_built_workflow(user_id: str, workflow_id: str) -> list[str]:
+    """Read a freshly-built workflow graph and return a list of issues that may prevent execution."""
+    from app.tools.factory import build_tool_registry
+
+    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+    if wf is None or not wf.graph:
+        return []
+
+    import json as _json
+
+    try:
+        graph = _json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph
+    except Exception:
+        return ["Graph could not be parsed as JSON — the workflow may be empty."]
+
+    nodes: list[dict[str, Any]] = graph.get("nodes", [])
+    edges: list[dict[str, Any]] = graph.get("edges", [])
+    issues: list[str] = []
+
+    # Build a set of valid node IDs
+    node_ids = {n.get("id") for n in nodes if n.get("id")}
+
+    # Check edge references
+    for edge in edges:
+        if edge.get("source") not in node_ids:
+            issues.append(
+                f"Edge '{edge.get('id')}' references missing source node '{edge.get('source')}'"
+            )
+        if edge.get("target") not in node_ids:
+            issues.append(
+                f"Edge '{edge.get('id')}' references missing target node '{edge.get('target')}'"
+            )
+
+    # Build sets of valid agent IDs and tool names
+    agents_in_db = await prisma.agent.find_many(where={"userId": user_id})
+    known_agent_ids = {a.id for a in agents_in_db}
+    try:
+        registry = build_tool_registry()
+        known_tool_names = {t.name for t in registry.list_tools()}
+    except Exception:
+        known_tool_names = set()
+
+    _INVALID_TEMPLATE_RE = re.compile(r"\{\{[^}]+\.variables\.[^}]+\}\}")
+
+    for node in nodes:
+        ntype = node.get("type", "")
+        data = node.get("data", {})
+        nid = node.get("id", "?")
+
+        if ntype == "agent_call":
+            agent_id = data.get("agentId")
+            if agent_id and _OBJECT_ID_RE.match(str(agent_id)):
+                if agent_id not in known_agent_ids:
+                    issues.append(
+                        f"Node '{nid}': agentId '{agent_id}' does not exist — "
+                        "create the agent or update this node with a valid agentId"
+                    )
+            prompt = data.get("prompt", "")
+            for bad_ref in _INVALID_TEMPLATE_RE.findall(prompt):
+                issues.append(
+                    f"Node '{nid}': invalid template reference '{bad_ref}' — "
+                    "use '{{variableName}}' directly, not '{{nodeId.variables.key}}'"
+                )
+
+        elif ntype == "tool_call":
+            tool_name = data.get("toolName")
+            if tool_name and known_tool_names and tool_name not in known_tool_names:
+                issues.append(
+                    f"Node '{nid}': toolName '{tool_name}' is not a recognised built-in tool"
+                )
+
+    return issues
+
+
 class WorkflowBuildInput(BaseModel):
     name: str = Field(min_length=1, max_length=200, description="Name for the workflow.")
     description: str = Field(
@@ -341,7 +415,11 @@ class WorkflowBuildInput(BaseModel):
         description=(
             "Full natural-language description of what the workflow should do: "
             "trigger type, steps, tools/services involved, conditions, outputs, etc. "
-            "The more detail, the better the generated nodes."
+            "The more detail, the better the generated nodes. "
+            "IMPORTANT: Always name native tools explicitly (e.g. 'use gmail_send_email', "
+            "'use gcal_create_event', 'use twitter_post_tweet'). "
+            "Only mention http_request when no native tool covers the need. "
+            "Only mention browser_task as a last resort."
         ),
     )
     trigger_type: str = Field(
@@ -364,12 +442,49 @@ class WorkflowBuildTool:
         "This tool creates the workflow AND uses AI to generate all the nodes and edges "
         "based on the description — no manual graph building required. "
         "Use this after you have gathered enough requirements from the user. "
-        "Returns a URL the user can open to see and run the workflow."
+        "Returns a URL the user can open to see and run the workflow.\n\n"
+        "## Tool Selection Priority (include in your description)\n"
+        "When writing the description, ALWAYS specify tools in this priority order:\n"
+        "1. NATIVE integrations first — name them explicitly:\n"
+        "   - Email: gmail_send_email, gmail_list_emails, gmail_search_emails, gmail_get_email, send_email_from_app\n"
+        "   - Calendar: gcal_create_event, gcal_list_events, gcal_update_event, gcal_delete_event\n"
+        "   - Twitter/X: twitter_fetch_tweet, twitter_fetch_timeline, twitter_post_tweet\n"
+        "   - Storage: data_store, file_read, file_write\n"
+        "   - Processing: code_execute, json_transform, text_transform\n"
+        "   - Research: web_search, firecrawl_scrape, firecrawl_crawl\n"
+        "   - Notifications: notification_send, telegram_send_message\n"
+        "2. http_request — ONLY when no native tool covers the API\n"
+        "3. browser_task — LAST RESORT, only when http_request cannot work\n\n"
+        "Example: 'Use gmail_send_email (not http_request) to send the email. "
+        "Use gcal_create_event (not http_request) for the calendar entry.'\n\n"
+        "## Graph Design Rules (CRITICAL)\n"
+        "1. **Minimal nodes:** Use the fewest nodes that correctly accomplish the task. "
+        "No intermediate logging, no status-check nodes, no unnecessary helpers. "
+        "Every node must have a direct purpose. One agent_call doing multiple things beats a chain of nodes.\n"
+        "2. **Default notification:** If the user has not specified an output destination, "
+        "always add a `notification_send` tool_call node as the LAST step. "
+        "It should summarise what the workflow completed (e.g. 'Workflow finished: [result summary]').\n\n"
+        "## Node Type Preference (CRITICAL — follow this order)\n"
+        "1. agent_call nodes — use for ALL data transformation, sorting, filtering, organising, "
+        "summarising, classifying, formatting, and any decision-making. They are smarter and self-correcting.\n"
+        "2. tool_call nodes — use for native integrations (email, calendar, search, storage, HTTP calls).\n"
+        "3. code_execute — ONLY for pure numeric computation or format parsing that agents cannot do. "
+        "PREFERRED PATTERN: instead of a bare code_execute node, use an agent_call node with a prompt "
+        "like 'Use the code_execute tool to [task]. Input: {{prevNode.output}}. Return result as JSON.' "
+        "This lets the agent retry and fix failures automatically.\n"
+        "NEVER use code_execute for: text generation, summarisation, classification, API calls.\n\n"
+        "## Tool Argument Limits (MUST respect — exceeding these causes runtime failures)\n"
+        "- web_search: max_results ≤ 50 (default 5)\n"
+        "- file_read: limit ≤ 100000 lines\n"
+        "- code_execute: timeout ≤ 600 seconds (default 60)\n"
+        "Always stay within these bounds when specifying tool arguments in the description."
     )
     input_model: type[BaseModel] = WorkflowBuildInput
 
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         p = cast(WorkflowBuildInput, payload)
+
+        # Step 1: Create the skeleton workflow record
         try:
             wf = await create_workflow(
                 user_id=ctx.user_id,
@@ -381,24 +496,48 @@ class WorkflowBuildTool:
         except WorkflowError as exc:
             return {"error": str(exc), "created": False}
 
+        # Step 2: AI graph generation — distinguish WorkflowError from unexpected errors
+        ai_error: str | None = None
         try:
             await ai_edit_workflow(
                 user_id=ctx.user_id,
                 workflow_id=wf.id,
                 instruction=p.description,
             )
+        except WorkflowError as exc:
+            ai_error = str(exc)
         except Exception as exc:
+            ai_error = f"{type(exc).__name__}: {exc}"
+
+        if ai_error:
             return {
                 "created": True,
                 "workflow_id": wf.id,
-                "warning": f"Workflow created but AI generation failed: {exc}",
+                "name": wf.name,
                 "url": f"/workflows?id={wf.id}",
+                "ai_generation_failed": True,
+                "warning": f"Workflow skeleton created but AI graph generation failed: {ai_error}",
+                "retry_hint": (
+                    f"Call workflow_update with workflow_id='{wf.id}' and a revised, more detailed "
+                    "description to retry graph generation."
+                ),
             }
 
-        return {
+        # Step 3: Validate the generated graph and surface any issues
+        validation_issues = await _validate_built_workflow(ctx.user_id, wf.id)
+
+        result: dict[str, object] = {
             "created": True,
             "workflow_id": wf.id,
             "name": wf.name,
             "url": f"/workflows?id={wf.id}",
-            "message": "Workflow created with AI-generated nodes. The user can open the URL to review and run it.",
+            "ai_generation_failed": False,
+            "message": "Workflow created with AI-generated nodes. Open the URL to review and run it.",
         }
+        if validation_issues:
+            result["validation_warnings"] = validation_issues
+            result["message"] = (
+                "Workflow created but validation found issues that may prevent it from running correctly. "
+                "See validation_warnings for details."
+            )
+        return result

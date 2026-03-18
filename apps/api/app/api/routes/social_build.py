@@ -77,6 +77,16 @@ class BuildRequest(BaseModel):
     target_user_id: str
 
 
+class BuildDirectRequest(BaseModel):
+    """Build without a separate plan review — plan is generated internally and executed immediately."""
+    analysis: str
+    post_content: str
+    questions: list[QuestionSchema] = []
+    answers: list[str] = []
+    research_snippets: list[str] = []
+    target_user_id: str
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -209,6 +219,49 @@ async def social_build_execute(
                     break
         except Exception as exc:
             logger.exception("social_build execute failed")
+            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/build-direct")
+async def social_build_direct(
+    payload: BuildDirectRequest,
+    admin: User = Depends(get_admin_user),
+) -> StreamingResponse:
+    """Generate the plan internally and execute immediately — no plan review step."""
+    from app.services.social_build_service import generate_plan, execute_plan
+
+    async def event_stream():
+        try:
+            yield f"data: [EVENT]{json.dumps({'type': 'progress', 'message': 'Analysing and generating workflow plan…'})}\n\n"
+            plan = await generate_plan(
+                admin_user_id=admin.id,
+                analysis=payload.analysis,
+                post_content=payload.post_content,
+                questions=[q.model_dump() for q in payload.questions],
+                answers=payload.answers,
+                research_snippets=payload.research_snippets,
+                target_user_id=payload.target_user_id,
+            )
+            async for event in execute_plan(
+                admin_user_id=admin.id,
+                target_user_id=payload.target_user_id,
+                plan_json=plan["plan_json"],
+            ):
+                yield f"data: [EVENT]{json.dumps(event)}\n\n"
+                if event.get("type") == "error":
+                    break
+        except Exception as exc:
+            logger.exception("social_build build-direct failed")
             yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
         yield "data: [DONE]\n\n"
 

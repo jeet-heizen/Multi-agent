@@ -14,7 +14,7 @@ from app.tools.types import ToolContext
 class CodeExecuteInput(BaseModel):
     code: str = Field(min_length=1, max_length=50000, description="Code to execute.")
     language: str = Field(pattern="^(python|javascript)$", description="Language: python or javascript.")
-    timeout: int = Field(default=60, ge=1, le=120, description="Execution timeout in seconds.")
+    timeout: int = Field(default=60, ge=1, le=600, description="Execution timeout in seconds (max 10 minutes).")
 
 
 @dataclass(frozen=True)
@@ -47,10 +47,13 @@ class CodeExecuteTool:
                     result_value = json.loads(lines[-1])
                 except Exception:
                     pass
+        failed = exit_code != 0 or result.get("timedOut", False)
         return {
             "stdout": stdout,
             "stderr": stderr,
             "exitCode": exit_code,
             "result": result_value,
             "timedOut": result.get("timedOut", False),
+            "status": "failed" if failed else "completed",
+            **({"error": stderr or f"Process exited with code {exit_code}"} if failed else {}),
         }

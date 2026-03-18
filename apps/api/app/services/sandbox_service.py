@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import anyio
 import docker
 from docker.errors import ImageNotFound, NotFound as ContainerNotFound
 
 from app.core.settings import settings
+
+WORKSPACE_ROOT = Path("data/workspace")
 
 
 def _container_name(user_id: str) -> str:
@@ -40,6 +43,11 @@ def _ensure_sandbox_sync(user_id: str) -> str:
             "Build it with: docker build -t clawbot-sandbox:latest -f infra/Dockerfile.sandbox ."
         )
 
+    # Ensure per-user workspace directory exists and get its absolute path for bind mount
+    safe_id = user_id.replace("/", "_").replace("\\", "_")
+    workspace_path = (WORKSPACE_ROOT / safe_id).resolve()
+    workspace_path.mkdir(parents=True, exist_ok=True)
+
     container = client.containers.create(
         image=settings.SANDBOX_IMAGE,
         name=name,
@@ -50,6 +58,7 @@ def _ensure_sandbox_sync(user_id: str) -> str:
         nano_cpus=1_000_000_000,  # 1 CPU
         network_mode="bridge",
         labels={"managed-by": "clawbot", "user-id": user_id},
+        volumes={str(workspace_path): {"bind": "/workspace", "mode": "rw"}},
     )
     container.start()
     return container.id  # type: ignore[no-any-return]

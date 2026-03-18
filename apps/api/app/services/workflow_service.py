@@ -388,7 +388,7 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
     from app.llm.langgraph.usage_tracker import RunUsageTracker
     from app.services.usage_service import log_usage
     from app.tools.factory import build_tool_registry
-    from langchain_core.messages import HumanMessage, SystemMessage
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
@@ -493,7 +493,10 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 8. For tool_call nodes: set toolName to EXACTLY one of the names from the catalog above. Fill args with the correct keys.
 9. Keep existing nodes/edges unless the instruction says to remove or replace them.
 10. NEVER use `{{{{nodeId.variables.key}}}}` — always use `{{{{variableName}}}}` for start-node variables.
-11. When the user provides a concrete value, ALWAYS set it as the variable's default_value — never leave defaults blank."""
+11. When the user provides a concrete value, ALWAYS set it as the variable's default_value — never leave defaults blank.
+12. AGENT EXISTENCE: Only use `agent_call` nodes with agents listed in the "Available agents" section above. If the instruction references an agent that is NOT in that list, set agentId to null and label to "[MISSING: AgentName — create the agent before running this workflow]". Do NOT invent or guess agent IDs.
+13. TEMPLATE VARIABLE COMPLETENESS: Every `{{{{variableName}}}}` reference used anywhere in any prompt, arg, url, or condition field MUST have a corresponding entry in the start node's `variables` dict. Scan every node before returning and add any missing variable definitions with a sensible non-empty default_value.
+14. TOOL NAME ACCURACY: Only use `toolName` values that appear EXACTLY in the "Available tools" catalog listed above. Never invent or approximate tool names. If you are unsure which tool to use, use an `agent_call` node instead."""
 
     user_msg = f"Instruction: {instruction}"
 
@@ -537,8 +540,32 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
 
     try:
         new_graph = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise WorkflowError(f"AI returned invalid JSON: {exc}") from exc
+    except json.JSONDecodeError as first_exc:
+        # Retry once with an explicit correction prompt before giving up
+        retry_msg = (
+            f"Your previous response was not valid JSON ({first_exc}). "
+            "Return ONLY the JSON object — no explanation, no markdown fences, no leading text."
+        )
+        retry_response = await model.ainvoke(
+            [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_msg),
+                AIMessage(content=raw),
+                HumanMessage(content=retry_msg),
+            ]
+        )
+        raw2 = retry_response.content if hasattr(retry_response, "content") else str(retry_response)
+        raw2 = raw2.strip()
+        for fence in ("```json", "```"):
+            if raw2.startswith(fence):
+                raw2 = raw2[len(fence):]
+        if raw2.endswith("```"):
+            raw2 = raw2[:-3]
+        raw2 = _sanitize_json_control_chars(raw2.strip())
+        try:
+            new_graph = json.loads(raw2)
+        except json.JSONDecodeError as exc:
+            raise WorkflowError(f"AI returned invalid JSON after retry: {exc}") from exc
 
     if not isinstance(new_graph, dict) or "nodes" not in new_graph:
         raise WorkflowError("AI returned unexpected graph structure")
@@ -1394,12 +1421,27 @@ async def _execute_tool_node(
                 )
                 rendered_args = {**rendered_args, "command": prelude + cmd}
 
+        # For code_execute nodes: prepend a `workflow_inputs` dict so the user's code can
+        # reference outputs from previous nodes without needing {{placeholder}} syntax.
+        if tool_name == "code_execute" and isinstance(rendered_args, dict) and previous_outputs:
+            code = rendered_args.get("code", "")
+            language = rendered_args.get("language", "python")
+            if code:
+                inputs_repr = json.dumps(previous_outputs, default=str)
+                if language == "python":
+                    prelude = f"import json as _json\nworkflow_inputs = _json.loads({repr(inputs_repr)})\n"
+                else:
+                    prelude = f"const workflow_inputs = JSON.parse({repr(inputs_repr)});\n"
+                rendered_args = {**rendered_args, "code": prelude + code}
+
         result = await registry.invoke(
             name=tool_name,
             ctx=ctx,
             arguments_json=json.dumps(rendered_args) if rendered_args else "{}",
         )
-        return {"output": result, "status": "completed"}
+        # Respect status reported by the tool itself (e.g. code_execute sets "failed" on non-zero exit)
+        tool_status = result.get("status", "completed") if isinstance(result, dict) else "completed"
+        return {"output": result, "status": tool_status}
     except Exception as exc:
         logger.exception("Tool call failed for node %s", node.get("id"))
         return {"error": str(exc), "status": "failed"}

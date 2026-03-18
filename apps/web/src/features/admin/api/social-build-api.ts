@@ -84,6 +84,55 @@ export async function socialBuildRefinePlan(payload: {
   });
 }
 
+export async function* socialBuildExecuteDirect(payload: {
+  analysis: string;
+  post_content: string;
+  questions: QuestionSchema[];
+  answers: string[];
+  research_snippets: string[];
+  target_user_id: string;
+}): AsyncGenerator<BuildStreamEvent> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  if (!token) throw new ApiError("Not authenticated", 401);
+
+  const res = await fetch(`${baseUrl}/admin/social-build/build-direct`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || res.statusText, res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const rawEvent = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const dataLine = rawEvent.split("\n").map((l) => l.trim()).find((l) => l.startsWith("data:"));
+      const data = dataLine ? dataLine.replace(/^data:\s?/, "") : "";
+      if (data === "[DONE]") { yield { type: "done" }; return; }
+      if (data.startsWith("[EVENT]")) {
+        try { yield JSON.parse(data.slice("[EVENT]".length)) as BuildStreamEvent; } catch { /* ignore */ }
+      }
+    }
+  }
+}
+
 export async function* socialBuildExecute(
   plan_json: BuildPlanJSON,
   target_user_id: string,
