@@ -20,6 +20,7 @@ import {
   PanelLeftClose,
   PanelLeft,
   FolderOpen,
+  Phone,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/hooks/auth-context";
 import { useTheme } from "@/components/theme-provider";
@@ -38,6 +39,7 @@ const navItems: NavItem[] = [
   { href: "/usage", icon: PieChart, label: "Usage" },
   { href: "/cron", icon: ListTodo, label: "Tasks" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
+  { href: "/phone", icon: Phone, label: "Phone" },
   { href: "/workspace", icon: FolderOpen, label: "Workspace" },
   { href: "/library", icon: Library, label: "Library" },
   { href: "/notifications", icon: Bell, label: "Notifications" },

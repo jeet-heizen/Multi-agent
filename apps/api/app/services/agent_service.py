@@ -291,7 +291,9 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "Before asking questions or building anything, gather context silently:\n\n"
         "1. Call `agents_list` — you need existing agent names to build correctly.\n"
         "2. If Gmail, Google Calendar, or Drive is involved: call `connectors_status`.\n"
-        "3. If an external service is mentioned that you are not certain about "
+        "3. If Twitter/X is involved (monitoring a tweet, fetching replies, analyzing content): "
+        "call `twitter_fetch_tweet` with the tweet URL to preview the data structure before building.\n"
+        "4. If an external service is mentioned that you are not certain about "
         "(Stripe, Notion, Slack, Twilio, HubSpot, etc.): call `web_search` for its API structure.\n\n"
         "After Phase 1, always proceed to Phase 2.\n\n"
         "---\n\n"
@@ -392,6 +394,11 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- `workflow_run` — Run an existing workflow by ID\n"
         "- `workflow_update` — Update name, graph, trigger type, or cron schedule; also use to retry failed graph generation\n"
         "- `workflow_list_runs` — See past run history and outputs for troubleshooting\n"
+        "- `twitter_fetch_tweet` — Fetch a tweet and its replies from X.com (Twitter) given a tweet URL. "
+        "Use this in Phase 1 whenever the workflow involves Twitter/X data — e.g. monitoring a tweet, "
+        "analyzing replies, fetching tweet content for summarisation, or routing based on tweet engagement. "
+        "Pass the full tweet URL (https://x.com/user/status/ID). "
+        "Requires X_BEARER_TOKEN to be configured; if the fetch fails, note this in the summary.\n"
         "- `memory_search` / `memory_add` — Remember and recall user preferences across sessions\n\n"
         "## RESPONSE STYLE\n\n"
         "- Be direct and action-oriented.\n"
@@ -412,6 +419,7 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "agents_list",
         "agents_create",
         "web_search",
+        "twitter_fetch_tweet",
     ]
 
     if existing_workflow is None:

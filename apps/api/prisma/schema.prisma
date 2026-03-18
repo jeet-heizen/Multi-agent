@@ -570,6 +570,27 @@ model Booking {
   @@index([hostUserId, status])
 }
 
+model CallRecord {
+  id                      String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId                  String?  @db.ObjectId
+  callSid                 String   @unique
+  phoneNumber             String?
+  fromNumber              String?
+  direction               String   @default("outbound")
+  duration                Int      @default(0)
+  status                  String   @default("completed")
+  recordingUrl            String?
+  recordingKey            String?
+  transcript              String?
+  mainTopicsSummary       String?
+  recruiterSummary        String?
+  questionsAnswersSummary String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@index([userId, createdAt])
+}
+
 model MeetingDeployment {
   id                 String   @id @default(auto()) @map("_id") @db.ObjectId
   userId             String   @db.ObjectId

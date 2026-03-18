@@ -141,5 +141,11 @@ class Settings(BaseSettings):
     # Gmail Agent external service URL
     GMAIL_AGENT_API_URL: str = "http://localhost:8001"
 
+    # Self-hosted VoIP API (Flask)
+    VOIP_API_URL: str = "https://voip.pags.ai"
+
+    # Whisper diarization stream
+    WHISPER_STREAM_URL: str = "http://54.85.25.206:8008/transcribe/stream"
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

@@ -32,6 +32,7 @@ from app.api.routes.social_build import router as social_build_router
 from app.api.routes.memory import router as memory_router
 from app.api.routes.gmail_agent import router as gmail_agent_router
 from app.api.routes.workspace import router as workspace_router
+from app.api.routes.phone import router as phone_router
 
 api_router = APIRouter()
 
@@ -67,4 +68,5 @@ api_router.include_router(social_build_router, prefix="/admin/social-build", tag
 api_router.include_router(memory_router, prefix="/memory", tags=["memory"])
 api_router.include_router(gmail_agent_router, prefix="/gmail-agent", tags=["gmail-agent"])
 api_router.include_router(workspace_router, prefix="/workspace", tags=["workspace"])
+api_router.include_router(phone_router, prefix="/phone", tags=["phone"])
 
