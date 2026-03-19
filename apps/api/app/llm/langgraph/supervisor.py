@@ -264,11 +264,15 @@ async def stream_events_from_app(
             tool_result: dict[str, Any] | None = None
             raw_for_parse = raw_output
             if not isinstance(raw_for_parse, str):
-                raw_for_parse = (
-                    getattr(raw_for_parse, "content", "")
-                    if hasattr(raw_for_parse, "content")
-                    else ""
-                )
+                content = getattr(raw_for_parse, "content", None) if hasattr(raw_for_parse, "content") else None
+                if isinstance(content, list):
+                    # Newer LangChain: content can be a list of blocks [{type, text}]
+                    text_parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+                    raw_for_parse = "".join(text_parts)
+                elif isinstance(content, str):
+                    raw_for_parse = content
+                else:
+                    raw_for_parse = ""
             if isinstance(raw_for_parse, str) and raw_for_parse:
                 try:
                     parsed = json.loads(raw_for_parse)

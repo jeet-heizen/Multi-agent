@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Literal, cast
 
 import httpx
@@ -12,6 +13,23 @@ from app.core.settings import settings
 from app.tools.types import ToolContext
 
 _TWITTER_API_BASE = "https://api.twitter.com/2"
+
+# X API requires end_time to be at least 10 seconds before the request time.
+_END_TIME_BUFFER_SECONDS = 15
+
+
+def _safe_end_time(end_time: str | None) -> str | None:
+    """Clamp end_time so it's never within 15 s of now (X API requirement)."""
+    if not end_time:
+        return end_time
+    try:
+        dt = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
+        cutoff = datetime.now(tz=timezone.utc) - timedelta(seconds=_END_TIME_BUFFER_SECONDS)
+        if dt > cutoff:
+            return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        pass
+    return end_time
 
 # Matches https://x.com/user/status/ID and https://twitter.com/user/status/ID
 _TWEET_URL_RE = re.compile(
@@ -286,8 +304,9 @@ class TwitterSearchTool:
         }
         if p.start_time:
             params["start_time"] = p.start_time
-        if p.end_time:
-            params["end_time"] = p.end_time
+        safe_end = _safe_end_time(p.end_time)
+        if safe_end:
+            params["end_time"] = safe_end
         if p.next_token:
             params["next_token"] = p.next_token
         if p.include_media:
@@ -502,8 +521,9 @@ class TwitterUserTimelineTool:
                 params["exclude"] = p.exclude
             if p.start_time:
                 params["start_time"] = p.start_time
-            if p.end_time:
-                params["end_time"] = p.end_time
+            safe_end = _safe_end_time(p.end_time)
+            if safe_end:
+                params["end_time"] = safe_end
             if p.pagination_token:
                 params["pagination_token"] = p.pagination_token
             if p.include_media:

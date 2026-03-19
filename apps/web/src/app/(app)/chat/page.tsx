@@ -1049,6 +1049,9 @@ function ChatInner(): React.JSX.Element {
           setStreamActivities((prev) => [...prev, { kind: "delegate_end", agent: ev.agent, ts: Date.now() }]);
         } else if (ev.type === "artifact") {
           setStreamArtifacts((prev) => [...prev, ev.artifact]);
+          if (ev.artifact.type === "workflow_created" || ev.artifact.type === "workflow_updated") {
+            void listWorkflows().then((w) => setWorkflows(w)).catch(() => {});
+          }
         } else if (ev.type === "browser_panel") {
           setBrowserViewerUrl(ev.viewer_url);
         } else if (ev.type === "browser_panel_close") {
