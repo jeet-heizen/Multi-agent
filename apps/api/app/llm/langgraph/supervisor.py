@@ -59,6 +59,7 @@ class WorkerSpec:
     registry: ToolRegistry
     context_messages: tuple = ()  # Last N messages from the main conversation for context
     model_config: ModelConfig | None = None  # Per-agent model override; None = env default
+    delegation_context: str | None = None  # Extra context prepended when delegating (e.g. capabilities for Workflow Manager)
 
 
 def build_supervisor_app(
@@ -125,23 +126,30 @@ def build_supervisor_app(
             _supervisor_ctx: ToolContext = ctx,
             _delegated_agent_id: str = w.id,
             _delegated_agent_name: str = w.name,
+            _delegation_context: str | None = w.delegation_context,
         ) -> str:
             start = time.monotonic()
             status = "ok"
             try:
                 if not hasattr(_worker_app, "ainvoke"):
                     return "Worker unavailable"
+                # Prepend delegation context (e.g. capabilities for Workflow Manager) if provided
+                user_content = task
+                if _delegation_context:
+                    user_content = f"{_delegation_context}\n\n---\n\n**User request:**\n{task}"
                 # Prepend recent conversation context so the sub-agent has background
-                messages: list[dict[str, str]] = [*_ctx, {"role": "user", "content": task}]
-                result = await getattr(_worker_app, "ainvoke")({"messages": messages})
+                messages: list[dict[str, str]] = [*_ctx, {"role": "user", "content": user_content}]
+                # Workflow creation and other multi-step flows need more than the default 25 steps
+                config = {"recursion_limit": 75}
+                result = await getattr(_worker_app, "ainvoke")({"messages": messages}, config=config)
                 if isinstance(result, dict) and "messages" in result:
                     msgs = result.get("messages")
                     if isinstance(msgs, list) and msgs:
-                        # If request_clarification was called, return ONLY the formatted
-                        # questions — discard whatever the LLM generated afterwards.
-                        for msg in msgs:
+                        # If request_clarification or workflow_session_clarify was called,
+                        # return ONLY the formatted questions — discard whatever the LLM generated.
+                        for msg in reversed(msgs):
                             msg_name = getattr(msg, "name", None)
-                            if msg_name == "request_clarification":
+                            if msg_name in ("request_clarification", "workflow_session_clarify"):
                                 try:
                                     raw = (
                                         msg.content
@@ -149,18 +157,18 @@ def build_supervisor_app(
                                         else str(msg.content)
                                     )
                                     data = json.loads(raw)
-                                    if isinstance(data, dict) and "formatted_questions" in data:
+                                    if isinstance(data, dict) and data.get("formatted_questions"):
                                         logger.info(
-                                            "Intercepted request_clarification — returning formatted questions only"
+                                            "Intercepted %s — returning formatted questions only",
+                                            msg_name,
                                         )
-                                        # Return ONLY the questions with a relay hint
                                         return (
                                             "[RELAY VERBATIM — do not add any text before or after]\n\n"
                                             + data["formatted_questions"]
                                         )
                                 except Exception as exc:
                                     logger.warning(
-                                        "Failed to parse request_clarification result: %s", exc
+                                        "Failed to parse %s result: %s", msg_name, exc
                                     )
 
                         last = msgs[-1]
@@ -219,7 +227,8 @@ async def stream_events_from_app(
     if not hasattr(app, "astream_events"):
         return
 
-    async for ev in getattr(app, "astream_events")(input_state, version="v2"):
+    config = {"recursion_limit": 75}
+    async for ev in getattr(app, "astream_events")(input_state, config=config, version="v2"):
         if not isinstance(ev, dict):
             continue
 

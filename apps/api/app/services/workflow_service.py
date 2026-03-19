@@ -730,11 +730,21 @@ async def run_workflow(
                     elif node.get("type") == "condition":
                         cond_result = result.get("result", False)
                         preferred = "true" if cond_result else "false"
+                        protected = {
+                            e["target"]
+                            for e in outgoing.get(nid, [])
+                            if str(e.get("sourceHandle", "")).lower() == preferred
+                        }
                         for e in outgoing.get(nid, []):
-                            handle = e.get("sourceHandle", "")
+                            handle = str(e.get("sourceHandle", "")).lower()
                             if handle and handle != preferred:
                                 _mark_subtree_skipped(
-                                    e["target"], outgoing, incoming, completed, skipped
+                                    e["target"],
+                                    outgoing,
+                                    incoming,
+                                    completed,
+                                    skipped,
+                                    protected=protected,
                                 )
                 if hit_end:
                     break
@@ -909,11 +919,21 @@ async def stream_workflow_run(
                     elif node.get("type") == "condition":
                         cond_result = result.get("result", False)
                         preferred = "true" if cond_result else "false"
+                        protected = {
+                            e["target"]
+                            for e in outgoing.get(nid, [])
+                            if str(e.get("sourceHandle", "")).lower() == preferred
+                        }
                         for e in outgoing.get(nid, []):
-                            handle = e.get("sourceHandle", "")
+                            handle = str(e.get("sourceHandle", "")).lower()
                             if handle and handle != preferred:
                                 _mark_subtree_skipped(
-                                    e["target"], outgoing, incoming, completed, skipped
+                                    e["target"],
+                                    outgoing,
+                                    incoming,
+                                    completed,
+                                    skipped,
+                                    protected=protected,
                                 )
                 if hit_end:
                     break
@@ -977,15 +997,17 @@ def _mark_subtree_skipped(
     incoming: dict[str, set[str]],
     completed: set[str],
     skipped: set[str],
+    protected: set[str] | None = None,
 ) -> None:
     """Recursively mark nodes reachable from start_nid as skipped
-    when they have no non-skipped/non-completed predecessors left."""
-    # Mark start_nid first so children see it as skipped when checking their own predecessors
+    when they have no non-skipped/non-completed predecessors left.
+    Nodes in 'protected' (e.g. targets of the condition's preferred branch) are never skipped."""
+    protected = protected or set()
     skipped.add(start_nid)
     queue = [e["target"] for e in outgoing.get(start_nid, [])]
     while queue:
         nid = queue.pop()
-        if nid in completed or nid in skipped:
+        if nid in completed or nid in skipped or nid in protected:
             continue
         # Only skip if every incoming source is completed or skipped
         if all(src in completed or src in skipped for src in incoming.get(nid, set())):

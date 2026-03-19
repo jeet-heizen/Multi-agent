@@ -92,6 +92,34 @@ class WorkflowRunResponse(BaseModel):
     missingSecrets: list[str] = []
 
 
+# ---------------------------------------------------------------------------
+# Workflow Creation Session (Phase 1 — deterministic workflow building)
+# ---------------------------------------------------------------------------
+
+
+class WorkflowCreationSessionPublic(BaseModel):
+    id: str
+    conversationId: str
+    status: str
+    rawPrompt: str
+    capabilitiesSnapshot: Any
+    clarificationResult: Any | None = None
+    planJson: Any | None = None
+    provisioningResult: Any | None = None
+    workflowId: str | None = None
+    verificationResult: Any | None = None
+    secretsRequired: list[str] = []
+    testRunResult: Any | None = None
+    errorMessage: str | None = None
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class WorkflowSessionCreateRequest(BaseModel):
+    rawPrompt: str = Field(min_length=1, max_length=10000)
+    conversationId: str = Field(min_length=1)
+
+
 class WorkflowPublishRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=1000)

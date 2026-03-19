@@ -203,6 +203,11 @@ class WorkflowListRunsTool:
 class WorkflowUpdateInput(BaseModel):
     workflow_id: str = Field(description="The ID of the workflow to update. Must be the 24-character hex ObjectID, NOT the workflow name.")
     name: str | None = Field(default=None, max_length=200, description="New name for the workflow.")
+    description: str | None = Field(
+        default=None,
+        max_length=5000,
+        description="Natural-language instruction to regenerate the workflow graph via AI. Use when ai_generation_failed or to retry graph generation with a revised description.",
+    )
 
     @field_validator("workflow_id")
     @classmethod
@@ -252,6 +257,24 @@ class WorkflowUpdateTool:
         data: dict[str, Any] = {}
         if p.name is not None:
             data["name"] = p.name
+        if p.description is not None:
+            try:
+                updated_wf = await ai_edit_workflow(
+                    user_id=ctx.user_id,
+                    workflow_id=p.workflow_id,
+                    instruction=p.description,
+                )
+            except WorkflowError as exc:
+                return {"error": f"AI graph regeneration failed: {exc}", "updated": False}
+            return {
+                "updated": True,
+                "workflow_id": updated_wf.id,
+                "name": updated_wf.name,
+                "trigger_type": updated_wf.triggerType,
+                "cron_expression": updated_wf.cronExpression,
+                "url": f"/workflows?id={updated_wf.id}",
+                "message": "Workflow graph regenerated from description.",
+            }
         if p.graph is not None:
             data["graph"] = p.graph
         if p.trigger_type is not None:
@@ -542,3 +565,111 @@ class WorkflowBuildTool:
                 "See validation_warnings for details."
             )
         return result
+
+
+# ---------------------------------------------------------------------------
+# workflow_verify_intent
+# ---------------------------------------------------------------------------
+
+
+class WorkflowVerifyIntentInput(BaseModel):
+    workflow_id: str = Field(description="The workflow ID to verify.")
+    user_request: str = Field(
+        min_length=1,
+        max_length=5000,
+        description="The user's original workflow request to compare against.",
+    )
+
+    @field_validator("workflow_id")
+    @classmethod
+    def validate_object_id(cls, v: str) -> str:
+        if not _OBJECT_ID_RE.match(v):
+            raise ValueError("workflow_id must be a 24-character hex ObjectID")
+        return v
+
+
+@dataclass(frozen=True)
+class WorkflowVerifyIntentTool:
+    name: str = "workflow_verify_intent"
+    description: str = (
+        "Verify whether a workflow fulfills the user's original request. "
+        "Uses AI to compare the workflow graph to the user intent. "
+        "Returns passed, issues, and suggested_corrections. Use before workflow_session_verify."
+    )
+    input_model: type[BaseModel] = WorkflowVerifyIntentInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        from app.llm.langgraph.model import build_chat_model, resolve_provider_model
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
+        from app.services.usage_service import log_usage
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        import json as _json
+
+        p = cast(WorkflowVerifyIntentInput, payload)
+        wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
+        if wf is None or wf.userId != ctx.user_id:
+            return {"error": "Workflow not found", "passed": False}
+
+        graph = _json.loads(wf.graph) if isinstance(wf.graph, str) else (wf.graph or {})
+        nodes = graph.get("nodes", [])
+        node_summaries = []
+        for n in nodes:
+            ntype = n.get("type", "")
+            label = (n.get("data") or {}).get("label", ntype)
+            if ntype not in ("start", "end"):
+                node_summaries.append(f"{ntype}: {label}")
+        workflow_summary = ", ".join(node_summaries) if node_summaries else "no steps"
+
+        system_prompt = """You are a workflow verification assistant. Compare the workflow to the user's request.
+Return ONLY valid JSON with no markdown fences:
+{"passed": true|false, "issues": ["issue1", "issue2"], "suggested_corrections": ["correction1"]}
+
+- passed: true if the workflow fulfills the request, false if it misses key requirements.
+- issues: list of what's wrong or missing.
+- suggested_corrections: brief natural-language corrections for ai_edit_workflow (empty if passed)."""
+
+        user_msg = f"User request: {p.user_request}\n\nWorkflow steps: {workflow_summary}"
+
+        usage = RunUsageTracker()
+        provider, model_name = resolve_provider_model(config=None)
+        model = build_chat_model(
+            streaming=False,
+            callbacks=[usage.handler(provider=provider, model=model_name)],
+        )
+        response = await model.ainvoke(
+            [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]
+        )
+        try:
+            for totals in usage.grouped().values():
+                await log_usage(
+                    user_id=ctx.user_id,
+                    provider=totals.provider,
+                    model=totals.model,
+                    input_tokens=totals.input_tokens,
+                    output_tokens=totals.output_tokens,
+                    conversation_id=None,
+                    agent_id=ctx.agent_id,
+                    reason="workflow",
+                )
+        except Exception:
+            pass
+
+        raw = response.content if hasattr(response, "content") else str(response)
+        raw = raw.strip()
+        for fence in ("```json", "```"):
+            if raw.startswith(fence):
+                raw = raw[len(fence):]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+
+        try:
+            parsed = _json.loads(raw)
+            return {
+                "passed": bool(parsed.get("passed", False)),
+                "issues": parsed.get("issues", []),
+                "suggested_corrections": parsed.get("suggested_corrections", []),
+            }
+        except (_json.JSONDecodeError, TypeError):
+            return {"passed": False, "issues": ["Could not parse verification result"], "suggested_corrections": []}

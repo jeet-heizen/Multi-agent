@@ -17,6 +17,39 @@ class SkillsListInput(BaseModel):
     pass
 
 
+class SkillsEnableBundledInput(BaseModel):
+    skill_name: str = Field(min_length=1, max_length=64, description="Name of the bundled skill to enable.")
+
+
+@dataclass(frozen=True)
+class SkillsEnableBundledTool:
+    name: str = "skills_enable_bundled"
+    description: str = (
+        "Enable a bundled skill for the current user. "
+        "Bundled skills are pre-installed (e.g. summarize, memory, project-context, create-sub-agent, agents, skills). "
+        "Use this when a workflow plan requires a skill that is not yet enabled."
+    )
+    input_model: type[BaseModel] = SkillsEnableBundledInput
+
+    async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
+        from app.services.skills.install import SkillInstallError, set_skill_enabled
+        from app.services.skills.loader import discover_bundled_skill_dirs
+
+        p = cast(SkillsEnableBundledInput, payload)
+        bundled = discover_bundled_skill_dirs()
+        skill_names = [d.name for d in bundled]
+        if p.skill_name not in skill_names:
+            return {
+                "enabled": False,
+                "error": f"Skill '{p.skill_name}' not found in bundled skills. Available: {skill_names}",
+            }
+        try:
+            await set_skill_enabled(user_id=ctx.user_id, skill_name=p.skill_name, enabled=True)
+        except SkillInstallError as exc:
+            return {"enabled": False, "error": str(exc)}
+        return {"enabled": True, "skill": p.skill_name}
+
+
 class SkillsLoadInput(BaseModel):
     skillName: str = Field(min_length=1, max_length=64)
 
