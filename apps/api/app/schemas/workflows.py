@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class WorkflowNodeData(BaseModel):
@@ -16,6 +16,14 @@ class WorkflowNodeData(BaseModel):
     args: dict[str, Any] | None = None
     # Optional workflow-level variables (only used on start nodes)
     variables: dict[str, str] | None = None
+
+    @field_validator("variables", mode="before")
+    @classmethod
+    def coerce_variable_values_to_str(cls, v: Any) -> Any:
+        """Coerce non-string variable default values (e.g. integers from AI) to strings."""
+        if isinstance(v, dict):
+            return {k: str(val) if not isinstance(val, str) else val for k, val in v.items()}
+        return v
     # api_call node fields
     url: str | None = None
     method: str | None = None          # GET, POST, PUT, DELETE, PATCH

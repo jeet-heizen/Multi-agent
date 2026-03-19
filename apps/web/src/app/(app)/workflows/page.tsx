@@ -53,6 +53,7 @@ import {
   runWorkflowStream,
   listWorkflowRuns,
   listTools,
+  getWorkflow,
   aiEditWorkflow,
   rerunWorkflowNode,
   generateWorkflowDescription,
@@ -1600,6 +1601,15 @@ export default function WorkflowsPage() {
   const [toolArgsRaw, setToolArgsRaw] = React.useState(false);
   const [missingSecrets, setMissingSecrets] = React.useState<string[]>([]);
   const [currentRunningNodeId, setCurrentRunningNodeId] = React.useState<string | null>(null);
+  const [selfImprovingState, setSelfImprovingState] = React.useState<
+    | null
+    | { phase: "detecting" }
+    | { phase: "classifying" }
+    | { phase: "fixing" }
+    | { phase: "fixed"; explanation: string }
+    | { phase: "user_action_required"; explanation: string; requiredAction: string }
+    | { phase: "error"; message: string }
+  >(null);
   const [showPublishDialog, setShowPublishDialog] = React.useState(false);
   const [publishForm, setPublishForm] = React.useState({ name: "", description: "", category: "Custom" });
   const [publishing, setPublishing] = React.useState(false);
@@ -2013,6 +2023,7 @@ export default function WorkflowsPage() {
     setError(null);
     setMissingSecrets([]);
     setShowCostEstimate(false);
+    setSelfImprovingState(null);
 
     // Reset all nodes to idle first, then mark start-reachable nodes as pending
     setNodes((nds) =>
@@ -2083,6 +2094,53 @@ export default function WorkflowsPage() {
           }).catch(() => {});
           setViewMode("runs");
           if (dryRun) setShowCostEstimate(true);
+
+        } else if (event.type === "self_improve_start") {
+          setSelfImprovingState({ phase: "detecting" });
+
+        } else if (event.type === "self_improve_classifying") {
+          setSelfImprovingState({ phase: "classifying" });
+
+        } else if (event.type === "self_improve_fixing") {
+          setSelfImprovingState({ phase: "fixing" });
+
+        } else if (event.type === "self_improve_done") {
+          if (event.outcome === "fixed") {
+            setSelfImprovingState({ phase: "fixed", explanation: event.explanation });
+            // Refresh the workflow graph since the backend patched it
+            try {
+              const updated = await getWorkflow(selectedWorkflowId);
+              const rawNodes = updated.graph.nodes.map((n) => ({
+                id: n.id,
+                type: n.type,
+                position: n.position,
+                data: n.data ?? {},
+              }));
+              const rawEdges = updated.graph.edges.map((e) => ({
+                id: e.id,
+                source: e.source,
+                target: e.target,
+                sourceHandle: e.sourceHandle ?? undefined,
+                label: e.label ?? undefined,
+                type: "smoothstep",
+                markerEnd: { type: MarkerType.ArrowClosed },
+              }));
+              const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
+              setNodes(allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes);
+              setEdges(rawEdges);
+            } catch {
+              // Graph refresh is best-effort; the fix was still applied
+            }
+          } else if (event.outcome === "user_action_required") {
+            setSelfImprovingState({
+              phase: "user_action_required",
+              explanation: event.explanation,
+              requiredAction: event.required_action ?? "",
+            });
+          }
+
+        } else if (event.type === "self_improve_error") {
+          setSelfImprovingState({ phase: "error", message: event.message });
 
         } else if (event.type === "error") {
           setError(event.message);
@@ -3270,6 +3328,82 @@ export default function WorkflowsPage() {
 
           {/* Run timeline main area */}
           <div className="flex-1 overflow-hidden flex flex-col">
+            {/* Self-improvement status banner */}
+            {selfImprovingState && (() => {
+              const { phase } = selfImprovingState;
+              const isSpinning = phase === "detecting" || phase === "classifying" || phase === "fixing";
+              const spinnerLabel =
+                phase === "fixing"
+                  ? "We caught the issue and are fixing it..."
+                  : "Self-improving agent is running...";
+              return (
+                <div className={`shrink-0 mx-4 mt-3 rounded-lg border px-4 py-3 text-sm flex gap-3 items-start ${
+                  phase === "fixed"
+                    ? "border-green-500/40 bg-green-500/5 text-green-300"
+                    : phase === "user_action_required"
+                      ? "border-yellow-500/40 bg-yellow-500/5 text-yellow-300"
+                      : phase === "error"
+                        ? "border-red-500/40 bg-red-500/5 text-red-300"
+                        : "border-blue-500/40 bg-blue-500/5 text-blue-300"
+                }`}>
+                  {isSpinning && (
+                    <svg className="size-4 mt-0.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                    </svg>
+                  )}
+                  {phase === "fixed" && (
+                    <svg className="size-4 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" />
+                    </svg>
+                  )}
+                  {phase === "user_action_required" && (
+                    <svg className="size-4 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                      <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+                    </svg>
+                  )}
+                  {phase === "error" && (
+                    <svg className="size-4 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" />
+                    </svg>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    {isSpinning && <p className="font-medium">{spinnerLabel}</p>}
+                    {phase === "fixed" && (
+                      <>
+                        <p className="font-medium">Fixed! Workflow has been updated.</p>
+                        <p className="mt-1 text-xs text-green-400/80">{selfImprovingState.explanation}</p>
+                      </>
+                    )}
+                    {phase === "user_action_required" && (
+                      <>
+                        <p className="font-medium">Action required</p>
+                        <p className="mt-1 text-xs text-yellow-400/80">{selfImprovingState.explanation}</p>
+                        {selfImprovingState.requiredAction && (
+                          <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 text-xs text-yellow-200/90 whitespace-pre-wrap">
+                            {selfImprovingState.requiredAction}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {phase === "error" && (
+                      <p className="font-medium">Self-improvement failed: {selfImprovingState.message}</p>
+                    )}
+                  </div>
+                  {(phase === "fixed" || phase === "user_action_required" || phase === "error") && (
+                    <button
+                      className="shrink-0 text-xs opacity-60 hover:opacity-100 transition-opacity"
+                      onClick={() => setSelfImprovingState(null)}
+                      aria-label="Dismiss"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
             {selectedRun || (running && lastRun) ? (() => {
               const displayRun = selectedRun ?? lastRun!;
               const isLive = running && displayRun.id === lastRun?.id;

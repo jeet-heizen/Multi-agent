@@ -34,6 +34,7 @@ from app.services.workflow_service import (
     update_workflow,
 )
 from app.services.secrets_service import list_secrets
+from app.db.client import prisma
 
 router = APIRouter()
 
@@ -269,6 +270,7 @@ async def post_workflow_run_stream(
         # Emit missing secrets warning first
         if missing_secrets:
             yield f"data: [EVENT]{json.dumps({'type': 'missing_secrets', 'keys': missing_secrets})}\n\n"
+        run_done_event: dict | None = None
         try:
             async for event in stream_workflow_run(
                 user_id=current_user.id,
@@ -276,12 +278,47 @@ async def post_workflow_run_stream(
                 variables=variables,
                 dry_run=dry_run,
             ):
+                if event.get("type") == "run_done":
+                    run_done_event = event
                 yield f"data: [EVENT]{json.dumps(event)}\n\n"
         except WorkflowError as exc:
             yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
         except Exception as exc:
             logger.exception("Workflow stream error for %s", workflow_id)
             yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+
+        # Self-improvement phase: runs after the workflow finishes if there were failures
+        if run_done_event and run_done_event.get("status") in ("partially_completed", "failed"):
+            try:
+                from app.services.workflow_self_improve_service import run_self_improvement
+
+                run_id = run_done_event.get("runId", "")
+                stored = await prisma.workflowrun.find_unique(where={"id": run_id})
+                if stored and stored.output:
+                    node_outputs = (
+                        json.loads(stored.output)
+                        if isinstance(stored.output, str)
+                        else stored.output
+                    )
+                    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+                    if wf:
+                        wf_graph = (
+                            json.loads(wf.graph)
+                            if isinstance(wf.graph, str)
+                            else wf.graph
+                        )
+                        async for si_event in run_self_improvement(
+                            user_id=current_user.id,
+                            workflow_id=workflow_id,
+                            run_id=run_id,
+                            node_outputs=node_outputs,
+                            graph=wf_graph,
+                        ):
+                            yield f"data: [EVENT]{json.dumps(si_event)}\n\n"
+            except Exception as exc:
+                logger.exception("Self-improvement error for workflow %s", workflow_id)
+                yield f"data: [EVENT]{json.dumps({'type': 'self_improve_error', 'message': str(exc)})}\n\n"
+
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

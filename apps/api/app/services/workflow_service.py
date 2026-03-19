@@ -721,11 +721,14 @@ async def run_workflow(
                 results = await asyncio.gather(*[_run_node(nid) for nid in ready])
 
                 hit_end = False
+                hit_failure = False
                 for nid, result in results:
                     node_outputs[nid] = result
                     completed.add(nid)
                     node = nodes_by_id[nid]
-                    if node.get("type") == "end":
+                    if isinstance(result, dict) and result.get("status") == "failed":
+                        hit_failure = True
+                    elif node.get("type") == "end":
                         hit_end = True
                     elif node.get("type") == "condition":
                         cond_result = result.get("result", False)
@@ -746,13 +749,14 @@ async def run_workflow(
                                     skipped,
                                     protected=protected,
                                 )
-                if hit_end:
+                if hit_end or hit_failure:
                     break
 
-            has_failures = any(
-                isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
+            final_status = (
+                "failed"
+                if any(isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values())
+                else "completed"
             )
-            final_status = "completed" if not has_failures else "partially_completed"
             run = await prisma.workflowrun.update(
                 where={"id": run.id},
                 data={
@@ -885,6 +889,7 @@ async def stream_workflow_run(
                 results = await asyncio.gather(*[_run_node(nid) for nid in ready])
 
                 hit_end = False
+                hit_failure = False
                 for nid, result in results:
                     node_outputs[nid] = result
                     completed.add(nid)
@@ -914,7 +919,9 @@ async def stream_workflow_run(
                         "output": safe_out,
                     }
 
-                    if node.get("type") == "end":
+                    if status == "failed":
+                        hit_failure = True
+                    elif node.get("type") == "end":
                         hit_end = True
                     elif node.get("type") == "condition":
                         cond_result = result.get("result", False)
@@ -935,13 +942,14 @@ async def stream_workflow_run(
                                     skipped,
                                     protected=protected,
                                 )
-                if hit_end:
+                if hit_end or hit_failure:
                     break
 
-            has_failures = any(
-                isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values()
+            final_status = (
+                "failed"
+                if any(isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values())
+                else "completed"
             )
-            final_status = "completed" if not has_failures else "partially_completed"
             run = await prisma.workflowrun.update(
                 where={"id": run.id},
                 data={

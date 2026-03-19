@@ -203,7 +203,12 @@ export type WorkflowStreamEvent =
   | { type: "run_done"; runId: string; status: string }
   | { type: "missing_secrets"; keys: string[] }
   | { type: "error"; message: string }
-  | { type: "done" };
+  | { type: "done" }
+  | { type: "self_improve_start" }
+  | { type: "self_improve_classifying" }
+  | { type: "self_improve_fixing" }
+  | { type: "self_improve_done"; outcome: "fixed" | "user_action_required" | "no_issues"; explanation: string; required_action?: string; patch_applied?: boolean }
+  | { type: "self_improve_error"; message: string };
 
 export async function* runWorkflowStream(
   id: string,
