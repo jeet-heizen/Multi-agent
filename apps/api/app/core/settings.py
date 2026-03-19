@@ -147,5 +147,9 @@ class Settings(BaseSettings):
     # Whisper diarization stream
     WHISPER_STREAM_URL: str = "http://54.85.25.206:8008/transcribe/stream"
 
+    # Shared secret that Whisper includes as X-Callback-Secret on async callbacks.
+    # If unset, the webhook accepts callbacks without authentication (dev mode).
+    TRANSCRIPTION_CALLBACK_SECRET: str | None = None
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

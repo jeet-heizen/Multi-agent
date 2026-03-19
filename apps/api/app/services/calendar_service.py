@@ -23,8 +23,10 @@ def _meeting_bot_base_url() -> str:
     return os.getenv("MEETING_BOT_API_URL", "https://meeting.pags.ai")
 
 
-def _transcription_base_url() -> str:
-    return os.getenv("TRANSCRIPTION_API_URL", "").rstrip("/")
+def _whisper_async_url() -> str:
+    """Derive the async Whisper URL from WHISPER_STREAM_URL."""
+    from app.core.settings import settings
+    return settings.WHISPER_STREAM_URL.replace("/transcribe/stream", "/transcribe/async")
 
 
 # ── Meeting recording helpers ────────────────────────────────────────
@@ -93,18 +95,12 @@ async def _trigger_transcription(
     booking_id: str | None = None,
     deployment_db_id: str | None = None,
 ) -> None:
-    """Download recording, convert to WAV, and POST to the transcription service.
+    """Download recording, convert to WAV, and POST to the self-hosted Whisper async endpoint.
 
-    The transcription service is expected to call back our webhook at
-    ``/webhooks/meeting/transcription`` with the completed transcript.
+    Whisper will POST the completed transcript back to our webhook at
+    ``/webhooks/meeting/transcription``.
     """
-    transcription_url = _transcription_base_url()
-    if not transcription_url:
-        logger.warning(
-            "TRANSCRIPTION_API_URL not configured; skipping transcription for deployment %s",
-            external_deployment_id,
-        )
-        return
+    whisper_async_url = _whisper_async_url()
 
     # Mark as processing before the API call to prevent duplicate triggers.
     if booking_id:
@@ -141,21 +137,20 @@ async def _trigger_transcription(
     callback_url = f"{api_base}/webhooks/meeting/transcription"
 
     form_data: dict[str, str] = {
-        "webhook_url": callback_url,
-        "deployment_id": external_deployment_id,
+        "meeting_id": external_deployment_id,
+        "callback_url": callback_url,
     }
-    if booking_id:
-        form_data["booking_id"] = booking_id
 
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(
-            f"{transcription_url}/transcribe",
-            files={"audio": ("recording.wav", wav_bytes, "audio/wav")},
+            whisper_async_url,
+            files={"file": ("recording.wav", wav_bytes, "audio/wav")},
             data=form_data,
+            params={"speakers": "true", "language": "en"},
         )
     if resp.status_code >= 400:
         raise ValueError(
-            f"Transcription API error {resp.status_code} for deployment {external_deployment_id}: {resp.text[:200]}"
+            f"Whisper async error {resp.status_code} for deployment {external_deployment_id}: {resp.text[:200]}"
         )
 
     logger.info(

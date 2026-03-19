@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 
 from app.db.client import prisma
 from app.services import calendar_service
@@ -15,26 +16,45 @@ router = APIRouter()
 
 
 @router.post("/transcription")
-async def meeting_transcription_webhook(request: Request) -> dict[str, Any]:
-    """Webhook endpoint to receive meeting transcription results.
+async def meeting_transcription_webhook(
+    request: Request,
+    x_callback_secret: str | None = Header(default=None, alias="x-callback-secret"),
+) -> dict[str, Any]:
+    """Webhook endpoint to receive meeting transcription results from Whisper async.
 
-    Expected payload (example, flexible keys):
+    Whisper callback payload:
     {
-      "deploymentId": "123",
-      "bookingId": "abc",           # optional
-      "meetingId": "123",           # optional alias for deploymentId
+      "meeting_id": "123",          # deployment ID sent when submitting the job
+      "ok": true,
       "transcript": "full text",
-      "segments": [ { ... } ]       # optional speaker-segment list
+      "segments": [ { ... } ],      # optional speaker segments
+      "error": "..."                # present when ok is false
     }
     """
+    expected_secret = os.environ.get("TRANSCRIPTION_CALLBACK_SECRET")
+    if expected_secret and x_callback_secret != expected_secret:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid callback secret")
+
     payload = await request.json()
 
+    # Accept meeting_id (Whisper) or legacy camelCase keys
     deployment_id = str(
-        payload.get("deploymentId")
+        payload.get("meeting_id")
+        or payload.get("deploymentId")
         or payload.get("meetingId")
         or ""
     ).strip()
     booking_id = payload.get("bookingId")
+
+    # Handle Whisper failure callbacks
+    if not payload.get("ok", True):
+        error_detail = payload.get("error", "unknown error")
+        logger.warning(
+            "Whisper transcription failed for deployment %s: %s",
+            deployment_id,
+            error_detail,
+        )
+        return {"status": "error", "detail": error_detail}
 
     booking = None
     deployment = None
