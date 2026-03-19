@@ -531,11 +531,18 @@ function StreamingMessage({
   content,
   activities,
   artifacts,
+  onSendMessage,
 }: {
   content: string;
   activities: ActivityItem[];
   artifacts: Artifact[];
+  onSendMessage?: (text: string) => void;
 }) {
+  const mcq = React.useMemo(
+    () => (content ? parseMCQQuestions(content) : null),
+    [content],
+  );
+
   return (
     <div className="flex justify-start">
       <div className="max-w-[85%] rounded-2xl px-4 py-3 text-sm bg-card border border-border">
@@ -545,11 +552,20 @@ function StreamingMessage({
             {artifacts.map((a, i) => <ArtifactCard key={i} artifact={a} />)}
           </div>
         )}
-        <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-            {content || "..."}
-          </ReactMarkdown>
-        </div>
+        {mcq ? (
+          <MCQOptions
+            questions={mcq.questions}
+            preamble={mcq.preamble}
+            onSubmit={(answers) => onSendMessage?.(answers)}
+            disabled={false}
+          />
+        ) : (
+          <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#0d1117] prose-pre:text-sm prose-code:before:content-none prose-code:after:content-none">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+              {content || "..."}
+            </ReactMarkdown>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1581,7 +1597,12 @@ function ChatInner(): React.JSX.Element {
                 );
               })}
               {runningConversationId === selectedConversationId && runningConversationId !== null && (
-                <StreamingMessage content={streamContent} activities={streamActivities} artifacts={streamArtifacts} />
+                <StreamingMessage
+                  content={streamContent}
+                  activities={streamActivities}
+                  artifacts={streamArtifacts}
+                  onSendMessage={(text) => void onSend(text)}
+                />
               )}
               {error ? <p className="text-sm text-destructive">{error}</p> : null}
 

@@ -1,0 +1,37 @@
+---
+description: Use interactive pill/button UX for multiple-choice questions so users can select and submit without typing
+globs: "**/*.tsx"
+alwaysApply: false
+---
+
+# Interactive Multiple-Choice UX
+
+When presenting multiple-choice questions to users, **always use interactive selectable options** (pills/buttons) so users can click to choose and submit without typing their selection back.
+
+## Pattern
+
+1. **Render each option as a clickable button/pill** — not plain text with "Reply with A, B, or C"
+2. **Highlight the selected option** — use border/background to show selection state
+3. **Auto-submit or show a Continue button** — once all questions are answered, let users submit with one click
+4. **Support "Other"** — when the last option is "Other", show a text input for custom answers
+
+## Reference Implementation
+
+See `apps/web/src/app/(app)/chat/page.tsx`:
+- `parseMCQQuestions()` — parses assistant content for lettered options (A), B), etc.)
+- `MCQOptions` — renders interactive pills, handles selection, and `onSubmit(answers)` with formatted string (e.g. `"1. A, 2. A, 3. A, 4. B"`)
+
+## Where to Apply
+
+- Chat messages with clarification questions
+- Streaming responses that contain MCQ format
+- Wizards, onboarding flows, or any form with multiple-choice questions
+- Admin panels (e.g. SocialBuildPanel) that ask configuration questions
+
+## Backend Format
+
+Tools like `request_clarification` output markdown with:
+- Numbered questions: `**1.** Question text`
+- Lettered options: `**A)** Option text`, `**B)** Option text`, etc.
+
+The frontend parses this and renders the interactive UI. Do not rely on users typing "A" or "1. A" — they should click to select.
