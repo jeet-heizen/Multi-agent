@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Any
@@ -287,37 +288,51 @@ async def post_workflow_run_stream(
             logger.exception("Workflow stream error for %s", workflow_id)
             yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
 
-        # Self-improvement phase: runs after the workflow finishes if there were failures
+        # Self-improvement phase: runs in background so feedback is persisted even if client disconnects
         if run_done_event and run_done_event.get("status") in ("partially_completed", "failed"):
-            try:
-                from app.services.workflow_self_improve_service import run_self_improvement
+            run_id = run_done_event.get("runId", "")
+            run_status = run_done_event.get("status", "failed")
+            user_id = current_user.id
 
-                run_id = run_done_event.get("runId", "")
-                stored = await prisma.workflowrun.find_unique(where={"id": run_id})
-                if stored and stored.output:
-                    node_outputs = (
+            async def _run_self_improvement_background() -> None:
+                try:
+                    from app.services.workflow_self_improve_service import run_self_improvement
+
+                    stored = await prisma.workflowrun.find_unique(where={"id": run_id})
+                    if not stored or not stored.output:
+                        return
+                    raw = (
                         json.loads(stored.output)
                         if isinstance(stored.output, str)
                         else stored.output
                     )
+                    # Handle exception format: {"error": "...", "node_outputs": {...}}
+                    node_outputs = raw.get("node_outputs", raw) if isinstance(raw, dict) else raw
+                    if not isinstance(node_outputs, dict):
+                        return
                     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
-                    if wf:
-                        wf_graph = (
-                            json.loads(wf.graph)
-                            if isinstance(wf.graph, str)
-                            else wf.graph
-                        )
-                        async for si_event in run_self_improvement(
-                            user_id=current_user.id,
-                            workflow_id=workflow_id,
-                            run_id=run_id,
-                            node_outputs=node_outputs,
-                            graph=wf_graph,
-                        ):
-                            yield f"data: [EVENT]{json.dumps(si_event)}\n\n"
-            except Exception as exc:
-                logger.exception("Self-improvement error for workflow %s", workflow_id)
-                yield f"data: [EVENT]{json.dumps({'type': 'self_improve_error', 'message': str(exc)})}\n\n"
+                    if not wf:
+                        return
+                    wf_graph = (
+                        json.loads(wf.graph)
+                        if isinstance(wf.graph, str)
+                        else wf.graph
+                    )
+                    async for _ in run_self_improvement(
+                        user_id=user_id,
+                        workflow_id=workflow_id,
+                        run_id=run_id,
+                        run_status=run_status,
+                        node_outputs=node_outputs,
+                        graph=wf_graph,
+                    ):
+                        pass  # consume; persistence happens inside run_self_improvement
+                except Exception as exc:
+                    logger.exception(
+                        "Self-improvement background task failed for workflow %s", workflow_id
+                    )
+
+            asyncio.create_task(_run_self_improvement_background())
 
         yield "data: [DONE]\n\n"
 

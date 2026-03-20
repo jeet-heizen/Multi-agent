@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from prisma.models import User
 
 from app.api.deps import get_admin_user
@@ -29,6 +31,21 @@ from app.services.credit_service import admin_set_plan
 from app.services.balance_service import admin_set_balance
 
 router = APIRouter()
+
+
+class WorkflowBuilderIssuePublic(BaseModel):
+    id: str
+    workflowId: str
+    runId: str
+    runStatus: str
+    classification: str
+    patchApplied: bool
+    issues: list[dict[str, Any]]
+    explanation: str | None
+    fixInstruction: str | None
+    requiredAction: str | None
+    workflowName: str | None
+    createdAt: datetime
 
 
 def _to_public(t: object) -> AgentTemplatePublic:
@@ -336,3 +353,33 @@ async def admin_usage_user_detail(
         conversations=conv_summaries,
         logs=public_logs,
     )
+
+
+@router.get("/workflow-builder-issues", response_model=list[WorkflowBuilderIssuePublic])
+async def admin_list_workflow_builder_issues(
+    limit: int = 100,
+    _admin: User = Depends(get_admin_user),
+) -> list[WorkflowBuilderIssuePublic]:
+    """List workflow run feedback (learnings from failed/partial runs). Most recent first."""
+    feedbacks = await prisma.workflowrunfeedback.find_many(
+        order={"createdAt": "desc"},
+        take=max(1, min(500, limit)),
+        include={"workflow": True},
+    )
+    return [
+        WorkflowBuilderIssuePublic(
+            id=f.id,
+            workflowId=f.workflowId,
+            runId=f.runId,
+            runStatus=f.runStatus,
+            classification=f.classification,
+            patchApplied=f.patchApplied,
+            issues=f.issues if isinstance(f.issues, list) else [],
+            explanation=f.explanation,
+            fixInstruction=f.fixInstruction,
+            requiredAction=f.requiredAction,
+            workflowName=f.workflow.name if f.workflow else None,
+            createdAt=f.createdAt,
+        )
+        for f in feedbacks
+    ]

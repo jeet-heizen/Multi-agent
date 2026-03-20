@@ -435,6 +435,44 @@ async def classify_and_fix(
 
 
 # ---------------------------------------------------------------------------
+# Persist feedback (PII-sanitized) for admin view and future learning
+# ---------------------------------------------------------------------------
+
+def _persist_feedback(
+    *,
+    user_id: str,
+    workflow_id: str,
+    run_id: str,
+    run_status: str,
+    classification: str,
+    patch_applied: bool,
+    issues: list[dict[str, Any]],
+    result: dict[str, Any],
+) -> None:
+    """Persist workflow run feedback. Best-effort; logs and swallows errors."""
+    try:
+        from app.db.client import prisma
+        from app.services.workflow_feedback_sanitizer import sanitize_issues, sanitize_text
+
+        await prisma.workflowrunfeedback.create(
+            data={
+                "userId": user_id,
+                "workflowId": workflow_id,
+                "runId": run_id,
+                "runStatus": run_status,
+                "classification": classification,
+                "patchApplied": patch_applied,
+                "issues": sanitize_issues(issues),
+                "explanation": sanitize_text(result.get("explanation")),
+                "fixInstruction": sanitize_text(result.get("fix_instruction")),
+                "requiredAction": sanitize_text(result.get("required_action")),
+            }
+        )
+    except Exception:
+        logger.exception("Failed to persist workflow run feedback")
+
+
+# ---------------------------------------------------------------------------
 # Main orchestrator — async generator that yields SSE event dicts
 # ---------------------------------------------------------------------------
 
@@ -443,6 +481,7 @@ async def run_self_improvement(
     user_id: str,
     workflow_id: str,
     run_id: str,
+    run_status: str,
     node_outputs: dict[str, Any],
     graph: dict[str, Any],
 ) -> AsyncIterator[dict[str, Any]]:
@@ -477,6 +516,16 @@ async def run_self_improvement(
             fix_instruction = result.get("fix_instruction", "")
             if not fix_instruction:
                 # Fallback: treat as user action if no instruction was generated
+                _persist_feedback(
+                    user_id=user_id,
+                    workflow_id=workflow_id,
+                    run_id=run_id,
+                    run_status=run_status,
+                    classification=classification,
+                    patch_applied=False,
+                    issues=issues,
+                    result=result,
+                )
                 yield {
                     "type": "self_improve_done",
                     "outcome": "user_action_required",
@@ -498,6 +547,16 @@ async def run_self_improvement(
                 instruction=fix_instruction,
             )
 
+            _persist_feedback(
+                user_id=user_id,
+                workflow_id=workflow_id,
+                run_id=run_id,
+                run_status=run_status,
+                classification=classification,
+                patch_applied=True,
+                issues=issues,
+                result=result,
+            )
             yield {
                 "type": "self_improve_done",
                 "outcome": "fixed",
@@ -507,6 +566,16 @@ async def run_self_improvement(
 
         else:
             # user_action_required
+            _persist_feedback(
+                user_id=user_id,
+                workflow_id=workflow_id,
+                run_id=run_id,
+                run_status=run_status,
+                classification=classification,
+                patch_applied=False,
+                issues=issues,
+                result=result,
+            )
             required_action = result.get(
                 "required_action",
                 "Please review the workflow configuration and ensure all required credentials and inputs are provided.",
