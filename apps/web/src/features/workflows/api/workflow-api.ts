@@ -210,6 +210,106 @@ export type WorkflowStreamEvent =
   | { type: "self_improve_done"; outcome: "fixed" | "user_action_required" | "no_issues"; explanation: string; required_action?: string; patch_applied?: boolean }
   | { type: "self_improve_error"; message: string };
 
+// ─── Smart Builder types ─────────────────────────────────────────────────────
+
+export type BuilderQuestion = {
+  id: string;
+  text: string;
+  options: string[];
+};
+
+export type BuilderEvent =
+  | { type: "builder_start"; message: string }
+  | { type: "thinking"; text: string }
+  | { type: "clarification_needed"; questions: BuilderQuestion[] }
+  | { type: "plan_ready"; plan: { nodes: BuilderPlanNode[]; trigger: string; cron_expression: string | null; name: string; description: string } }
+  | { type: "node_building"; nodeId: string; label: string; nodeType: string }
+  | { type: "node_ready"; nodeId: string; testResult: Record<string, unknown> }
+  | { type: "node_failed"; nodeId: string; error: string }
+  | { type: "workflow_ready"; workflowId: string; workflowUrl: string; name: string }
+  | { type: "builder_done" }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
+export type BuilderPlanNode = {
+  id: string;
+  type: string;
+  label: string;
+  purpose?: string;
+  toolName?: string;
+  agentId?: string;
+};
+
+export async function startSmartBuilder(prompt: string): Promise<{ session_id: string }> {
+  return apiFetch<{ session_id: string }>("/workflow-builder", {
+    method: "POST",
+    body: { prompt },
+  });
+}
+
+export async function submitBuilderClarification(
+  sessionId: string,
+  answers: Record<string, string>,
+): Promise<void> {
+  await apiFetch<{ status: string }>(`/workflow-builder/${sessionId}/clarify`, {
+    method: "POST",
+    body: { answers },
+  });
+}
+
+export async function* streamBuilderEvents(
+  sessionId: string,
+): AsyncGenerator<BuilderEvent> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const token = getAccessToken();
+  if (!token) throw new ApiError("Not authenticated", 401);
+
+  const res = await fetch(`${baseUrl}/workflow-builder/${sessionId}/stream`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || res.statusText, res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const rawEvent = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+
+      const dataLine = rawEvent
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.startsWith("data:"));
+
+      const data = dataLine ? dataLine.replace(/^data:\s?/, "") : "";
+      if (data === "[DONE]") {
+        yield { type: "done" };
+        return;
+      }
+      if (data.startsWith("[EVENT]")) {
+        try {
+          const parsed = JSON.parse(data.slice("[EVENT]".length));
+          yield parsed as BuilderEvent;
+        } catch {
+          // ignore malformed events
+        }
+      }
+    }
+  }
+}
+
 export async function* runWorkflowStream(
   id: string,
   variables?: Record<string, string>,

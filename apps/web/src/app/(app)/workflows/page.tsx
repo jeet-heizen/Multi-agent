@@ -22,7 +22,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2, Sparkles, ArrowRight, Search, FlaskConical, Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -57,6 +57,9 @@ import {
   aiEditWorkflow,
   rerunWorkflowNode,
   generateWorkflowDescription,
+  startSmartBuilder,
+  streamBuilderEvents,
+  submitBuilderClarification,
   type WorkflowNode,
   type WorkflowPublic,
   type WorkflowRunPublic,
@@ -65,6 +68,9 @@ import {
   type JsonSchema,
   type JsonSchemaProperty,
   type ApiHeader,
+  type BuilderEvent,
+  type BuilderQuestion,
+  type BuilderPlanNode,
 } from "@/features/workflows/api/workflow-api";
 import { publishWorkflowAsTemplate } from "@/features/library/api/library-api";
 
@@ -719,6 +725,21 @@ function TagInput({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Normalize a variable map — values may be strings or objects like {defaultValue: "x"} from the AI builder. */
+function normalizeVariables(raw: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(raw).map(([k, v]) => {
+      if (typeof v === "string") return [k, v];
+      if (v !== null && typeof v === "object") {
+        const obj = v as Record<string, unknown>;
+        const dv = obj.defaultValue ?? obj.default ?? obj.value ?? "";
+        return [k, typeof dv === "string" ? dv : String(dv)];
+      }
+      return [k, v == null ? "" : String(v)];
+    })
   );
 }
 
@@ -1532,6 +1553,452 @@ function describeCron(expr: string): string {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Smart Build Panel                                                          */
+/* -------------------------------------------------------------------------- */
+
+type SmartBuildPhase =
+  | "idle"
+  | "understanding"
+  | "clarifying"
+  | "researching"
+  | "planning"
+  | "building"
+  | "done"
+  | "error";
+
+type NodeBuildStatus = "building" | "ready" | "failed";
+
+type NodeBuildCard = {
+  nodeId: string;
+  label: string;
+  nodeType: string;
+  status: NodeBuildStatus;
+  error?: string;
+};
+
+function PhaseStep({
+  label,
+  icon: Icon,
+  phase,
+  currentPhase,
+  phases,
+}: {
+  label: string;
+  icon: React.ElementType;
+  phase: SmartBuildPhase;
+  currentPhase: SmartBuildPhase;
+  phases: SmartBuildPhase[];
+}) {
+  const phaseOrder = phases.indexOf(phase);
+  const currentOrder = phases.indexOf(currentPhase);
+  const isDone = phaseOrder < currentOrder;
+  const isActive = phase === currentPhase;
+  const isPending = phaseOrder > currentOrder;
+
+  return (
+    <div className={`flex flex-col items-center gap-1.5 ${isPending ? "opacity-35" : ""}`}>
+      <div
+        className={`w-9 h-9 rounded-full flex items-center justify-center transition-all duration-300 ${
+          isDone
+            ? "bg-emerald-500/20 border border-emerald-500/50"
+            : isActive
+            ? "bg-indigo-500/20 border border-indigo-500/60 shadow-lg shadow-indigo-500/20"
+            : "bg-muted/40 border border-border/40"
+        }`}
+      >
+        {isDone ? (
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+        ) : isActive ? (
+          <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
+        ) : (
+          <Icon className="w-4 h-4 text-muted-foreground" />
+        )}
+      </div>
+      <span
+        className={`text-[10px] font-medium whitespace-nowrap ${
+          isDone ? "text-emerald-400" : isActive ? "text-indigo-400" : "text-muted-foreground"
+        }`}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function NodeTestCard({ card }: { card: NodeBuildCard }) {
+  const typeColors: Record<string, string> = {
+    tool_call: "text-violet-400 bg-violet-500/10 border-violet-500/30",
+    agent_call: "text-indigo-400 bg-indigo-500/10 border-indigo-500/30",
+    api_call: "text-sky-400 bg-sky-500/10 border-sky-500/30",
+    condition: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+    start: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+    end: "text-rose-400 bg-rose-500/10 border-rose-500/30",
+  };
+  const colorClass = typeColors[card.nodeType] ?? "text-muted-foreground bg-muted/20 border-border/40";
+
+  return (
+    <div
+      className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-all duration-300 ${
+        card.status === "ready"
+          ? "border-emerald-500/40 bg-emerald-500/5"
+          : card.status === "failed"
+          ? "border-rose-500/40 bg-rose-500/5"
+          : "border-indigo-500/30 bg-indigo-500/5 animate-pulse"
+      }`}
+    >
+      <div className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest border ${colorClass}`}>
+        {card.nodeType.replace("_call", "")}
+      </div>
+      <span className="text-xs text-foreground font-medium flex-1 truncate">{card.label}</span>
+      <div className="shrink-0">
+        {card.status === "building" && <Loader2 className="w-3.5 h-3.5 text-indigo-400 animate-spin" />}
+        {card.status === "ready" && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+        {card.status === "failed" && <XCircle className="w-3.5 h-3.5 text-rose-400" />}
+      </div>
+      {card.status === "failed" && card.error && (
+        <p className="w-full text-[10px] text-rose-400 mt-0.5 truncate">{card.error}</p>
+      )}
+    </div>
+  );
+}
+
+function SmartBuildPanel({
+  open,
+  onClose,
+  onWorkflowReady,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onWorkflowReady: (workflowId: string) => void;
+}) {
+  const [prompt, setPrompt] = React.useState("");
+  const [sessionId, setSessionId] = React.useState<string | null>(null);
+  const [phase, setPhase] = React.useState<SmartBuildPhase>("idle");
+  const [thinkingText, setThinkingText] = React.useState("");
+  const [questions, setQuestions] = React.useState<BuilderQuestion[]>([]);
+  const [answers, setAnswers] = React.useState<Record<string, string>>({});
+  const [planNodes, setPlanNodes] = React.useState<BuilderPlanNode[]>([]);
+  const [nodeCards, setNodeCards] = React.useState<NodeBuildCard[]>([]);
+  const [doneWorkflow, setDoneWorkflow] = React.useState<{ id: string; name: string } | null>(null);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [submittingAnswers, setSubmittingAnswers] = React.useState(false);
+  const feedEndRef = React.useRef<HTMLDivElement>(null);
+
+  const PHASES: SmartBuildPhase[] = ["understanding", "clarifying", "researching", "planning", "building", "done"];
+
+  React.useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [nodeCards, thinkingText, phase]);
+
+  const handleStart = React.useCallback(async () => {
+    if (!prompt.trim()) return;
+    setPhase("understanding");
+    setThinkingText("");
+    setQuestions([]);
+    setAnswers({});
+    setPlanNodes([]);
+    setNodeCards([]);
+    setDoneWorkflow(null);
+    setErrorMsg(null);
+
+    try {
+      const { session_id } = await startSmartBuilder(prompt.trim());
+      setSessionId(session_id);
+
+      for await (const evt of streamBuilderEvents(session_id)) {
+        handleBuilderEvent(evt);
+        if (evt.type === "workflow_ready" || evt.type === "error" || evt.type === "done") break;
+      }
+    } catch (err) {
+      setPhase("error");
+      setErrorMsg(err instanceof Error ? err.message : "Unknown error");
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prompt]);
+
+  function handleBuilderEvent(evt: BuilderEvent) {
+    switch (evt.type) {
+      case "builder_start":
+        setPhase("understanding");
+        break;
+      case "thinking":
+        setThinkingText(evt.text.slice(0, 200));
+        break;
+      case "clarification_needed":
+        setPhase("clarifying");
+        setQuestions(evt.questions);
+        break;
+      case "plan_ready":
+        setPhase("planning");
+        setPlanNodes(evt.plan.nodes ?? []);
+        setTimeout(() => setPhase("building"), 600);
+        break;
+      case "node_building":
+        setPhase("building");
+        setNodeCards((prev) => {
+          if (prev.find((c) => c.nodeId === evt.nodeId)) return prev;
+          return [...prev, { nodeId: evt.nodeId, label: evt.label, nodeType: evt.nodeType, status: "building" }];
+        });
+        break;
+      case "node_ready":
+        setNodeCards((prev) =>
+          prev.map((c) => (c.nodeId === evt.nodeId ? { ...c, status: "ready" } : c)),
+        );
+        break;
+      case "node_failed":
+        setNodeCards((prev) =>
+          prev.map((c) => (c.nodeId === evt.nodeId ? { ...c, status: "failed", error: evt.error } : c)),
+        );
+        break;
+      case "workflow_ready":
+        setPhase("done");
+        setDoneWorkflow({ id: evt.workflowId, name: evt.name });
+        break;
+      case "error":
+        setPhase("error");
+        setErrorMsg(evt.message);
+        break;
+      case "builder_done":
+      case "done":
+        if (phase !== "done" && phase !== "error") setPhase("done");
+        break;
+    }
+  }
+
+  const handleSubmitAnswers = React.useCallback(async () => {
+    if (!sessionId) return;
+    setSubmittingAnswers(true);
+    try {
+      await submitBuilderClarification(sessionId, answers);
+      setPhase("researching");
+      setQuestions([]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to submit answers");
+    } finally {
+      setSubmittingAnswers(false);
+    }
+  }, [sessionId, answers]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="relative w-full max-w-2xl mx-4 rounded-2xl border border-border bg-card shadow-2xl shadow-black/40 flex flex-col max-h-[90vh]">
+        {/* Header */}
+        <div className="flex items-center gap-3 px-6 py-4 border-b border-border/60">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center">
+            <Sparkles className="w-4 h-4 text-indigo-400" />
+          </div>
+          <div className="flex-1">
+            <h2 className="text-sm font-semibold">Smart Workflow Builder</h2>
+            <p className="text-[11px] text-muted-foreground">Powered by Claude AI — understands, plans, builds & tests each node</p>
+          </div>
+          <button
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+            onClick={onClose}
+          >
+            <XCircle className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Phase timeline */}
+        {phase !== "idle" && (
+          <div className="px-6 py-3 border-b border-border/40 bg-muted/10">
+            <div className="flex items-center justify-between gap-1">
+              {[
+                { phase: "understanding" as SmartBuildPhase, label: "Understand", icon: Bot },
+                { phase: "clarifying" as SmartBuildPhase, label: "Clarify", icon: Bot },
+                { phase: "researching" as SmartBuildPhase, label: "Research", icon: Search },
+                { phase: "planning" as SmartBuildPhase, label: "Plan", icon: Layers },
+                { phase: "building" as SmartBuildPhase, label: "Build & Test", icon: FlaskConical },
+                { phase: "done" as SmartBuildPhase, label: "Done", icon: CheckCircle2 },
+              ].map(({ phase: p, label, icon }, i, arr) => (
+                <React.Fragment key={p}>
+                  <PhaseStep
+                    label={label}
+                    icon={icon}
+                    phase={p}
+                    currentPhase={phase}
+                    phases={PHASES}
+                  />
+                  {i < arr.length - 1 && (
+                    <div className={`flex-1 h-px ${PHASES.indexOf(p) < PHASES.indexOf(phase) ? "bg-emerald-500/40" : "bg-border/40"}`} />
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {/* Prompt input */}
+          {phase === "idle" && (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Describe what you want to automate. Be as detailed as you like — the builder will ask if anything is unclear.
+              </p>
+              <Textarea
+                className="min-h-[100px] resize-none text-sm"
+                placeholder="e.g. Every morning at 8am, fetch today's weather and top 3 tech news headlines, summarise them using an AI agent, and send me a notification"
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void handleStart();
+                }}
+              />
+              <p className="text-[11px] text-muted-foreground">⌘ + Enter to start</p>
+            </div>
+          )}
+
+          {/* Thinking indicator */}
+          {thinkingText && phase !== "clarifying" && phase !== "done" && phase !== "error" && (
+            <div className="rounded-lg bg-muted/20 border border-border/40 px-3 py-2.5">
+              <p className="text-[11px] text-muted-foreground font-medium mb-1">Thinking…</p>
+              <p className="text-xs text-foreground/70 line-clamp-3">{thinkingText}</p>
+            </div>
+          )}
+
+          {/* Clarification MCQ */}
+          {phase === "clarifying" && questions.length > 0 && (
+            <div className="space-y-4">
+              <p className="text-sm font-medium">A few quick questions to build this right:</p>
+              {questions.map((q) => (
+                <div key={q.id} className="space-y-2">
+                  <p className="text-xs font-medium text-foreground/90">{q.text}</p>
+                  <div className="space-y-1.5">
+                    {q.options.map((opt) => (
+                      <button
+                        key={opt}
+                        onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                        className={`w-full text-left rounded-lg border px-3 py-2 text-xs transition-all ${
+                          answers[q.id] === opt
+                            ? "border-indigo-500/60 bg-indigo-500/10 text-indigo-300"
+                            : "border-border/40 hover:border-border/80 hover:bg-muted/40 text-muted-foreground"
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <Button
+                size="sm"
+                className="w-full"
+                disabled={submittingAnswers || questions.some((q) => !answers[q.id])}
+                onClick={() => void handleSubmitAnswers()}
+              >
+                {submittingAnswers ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin mr-2" /> Submitting…</>
+                ) : (
+                  <><ArrowRight className="w-3.5 h-3.5 mr-2" /> Continue Building</>
+                )}
+              </Button>
+            </div>
+          )}
+
+          {/* Plan preview */}
+          {planNodes.length > 0 && phase !== "clarifying" && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Plan — {planNodes.length} nodes</p>
+              <div className="space-y-1">
+                {planNodes.filter(n => !["start", "end"].includes(n.type)).map((n) => (
+                  <div key={n.id} className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <div className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
+                    <span className="font-medium text-foreground/80">{n.label}</span>
+                    <span className="text-muted-foreground/60">— {n.purpose ?? n.type}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Node test cards */}
+          {nodeCards.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Building & Testing Nodes</p>
+              <div className="space-y-1.5">
+                {nodeCards.map((card) => (
+                  <NodeTestCard key={card.nodeId} card={card} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Done state */}
+          {phase === "done" && doneWorkflow && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 px-4 py-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-emerald-300">{doneWorkflow.name}</p>
+                  <p className="text-[11px] text-emerald-400/70">Workflow created and all nodes validated</p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => {
+                    onWorkflowReady(doneWorkflow.id);
+                    onClose();
+                  }}
+                >
+                  <Play className="w-3.5 h-3.5 mr-1.5 fill-current" />
+                  Open Workflow
+                </Button>
+                <Button size="sm" variant="outline" onClick={onClose}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Error state */}
+          {phase === "error" && errorMsg && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-500/5 px-3 py-3 space-y-2">
+              <div className="flex items-center gap-2 text-rose-400">
+                <XCircle className="w-4 h-4 shrink-0" />
+                <p className="text-xs font-medium">Builder encountered an error</p>
+              </div>
+              <p className="text-xs text-rose-300/80">{errorMsg}</p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setPhase("idle");
+                  setSessionId(null);
+                  setErrorMsg(null);
+                }}
+              >
+                Try Again
+              </Button>
+            </div>
+          )}
+
+          <div ref={feedEndRef} />
+        </div>
+
+        {/* Footer action */}
+        {phase === "idle" && (
+          <div className="px-6 py-4 border-t border-border/40">
+            <Button
+              className="w-full"
+              disabled={!prompt.trim()}
+              onClick={() => void handleStart()}
+            >
+              <Sparkles className="w-4 h-4 mr-2" />
+              Start Building
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Default graph                                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -1624,6 +2091,7 @@ export default function WorkflowsPage() {
   const [workflowDescription, setWorkflowDescription] = React.useState<string | null>(null);
   const [generatingDescription, setGeneratingDescription] = React.useState(false);
   const [favoriteWorkflowIds, setFavoriteWorkflowIds] = React.useState<Set<string>>(new Set());
+  const [showSmartBuilder, setShowSmartBuilder] = React.useState(false);
 
   React.useEffect(() => {
     try {
@@ -1736,9 +2204,10 @@ export default function WorkflowsPage() {
     setPendingTrial(false);
     // Check if start node defines variables that need values
     const startNode = nodes.find((n) => n.type === "start");
-    const vars = (startNode?.data as Record<string, unknown>)?.variables as Record<string, string> | undefined;
+    const varsRaw = (startNode?.data as Record<string, unknown>)?.variables as Record<string, unknown> | undefined;
+    const vars = varsRaw ? normalizeVariables(varsRaw) : undefined;
     if (vars && Object.keys(vars).length > 0) {
-      setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+      setRunVariables(vars);
       setShowRunVariables(true);
       setPendingRunIsTrial(true);
     } else {
@@ -1959,7 +2428,8 @@ export default function WorkflowsPage() {
   // Variables defined in the start node
   const workflowVariables = React.useMemo(() => {
     const startNode = nodes.find((n) => n.type === "start");
-    return (startNode?.data as Record<string, unknown>)?.variables as Record<string, string> | undefined;
+    const raw = (startNode?.data as Record<string, unknown>)?.variables as Record<string, unknown> | undefined;
+    return raw ? normalizeVariables(raw) : undefined;
   }, [nodes]);
 
   const handleSave = React.useCallback(async () => {
@@ -2247,16 +2717,27 @@ export default function WorkflowsPage() {
             {workflows.length} workflow{workflows.length !== 1 ? "s" : ""}
           </p>
         </div>
-        <Button
-          size="sm"
-          onClick={() => {
-            selectWorkflow(null);
-            setViewMode("editor");
-            setDrawerOpen(true);
-          }}
-        >
-          + New Workflow
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-indigo-500/40 text-indigo-400 hover:bg-indigo-500/10 hover:border-indigo-500/60"
+            onClick={() => setShowSmartBuilder(true)}
+          >
+            <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+            Build with AI
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              selectWorkflow(null);
+              setViewMode("editor");
+              setDrawerOpen(true);
+            }}
+          >
+            + New Workflow
+          </Button>
+        </div>
       </div>
 
       {/* Workflow grid */}
@@ -2267,16 +2748,27 @@ export default function WorkflowsPage() {
               <svg className="size-14 text-muted-foreground/25 mb-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25"><rect x="2" y="3" width="20" height="14" rx="2"/><circle cx="8" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="10" r="1.5" fill="currentColor" stroke="none"/><circle cx="16" cy="10" r="1.5" fill="currentColor" stroke="none"/><path d="M8 21h8M12 17v4"/></svg>
               <p className="text-sm font-medium">No workflows yet</p>
               <p className="text-xs text-muted-foreground mt-1 mb-5">Build your first automated workflow to get started</p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  selectWorkflow(null);
-                  setViewMode("editor");
-                  setDrawerOpen(true);
-                }}
-              >
-                + New Workflow
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white"
+                  onClick={() => setShowSmartBuilder(true)}
+                >
+                  <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                  Build with AI
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    selectWorkflow(null);
+                    setViewMode("editor");
+                    setDrawerOpen(true);
+                  }}
+                >
+                  + New Workflow
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -2459,7 +2951,7 @@ export default function WorkflowsPage() {
                 onClick={() => {
                   const vars = workflowVariables;
                   if (vars && Object.keys(vars).length) {
-                    setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+                    setRunVariables(vars);
                     setShowRunVariables(true);
                   } else {
                     void handleRun();
@@ -3013,7 +3505,7 @@ export default function WorkflowsPage() {
                               Define variables that can be referenced as <code>{"{{variableName}}"}</code> in prompts and tool args.
                             </p>
                             <KeyValueEditor
-                              value={(nodeData?.variables as Record<string, string>) ?? {}}
+                              value={normalizeVariables((nodeData?.variables as Record<string, unknown>) ?? {})}
                               onChange={(kv) => updateNodeData("variables", kv)}
                             />
                           </div>
@@ -3659,7 +4151,7 @@ export default function WorkflowsPage() {
                       onClick={() => {
                         const vars = workflowVariables;
                         if (vars && Object.keys(vars).length) {
-                          setRunVariables(Object.fromEntries(Object.keys(vars).map((k) => [k, vars[k] ?? ""])));
+                          setRunVariables(vars);
                           setShowRunVariables(true);
                           setViewMode("editor");
                         } else {
@@ -3793,6 +4285,23 @@ export default function WorkflowsPage() {
           onClose={() => setRunsModalNode(null)}
         />
       )}
+
+      {/* Smart Build Panel */}
+      <SmartBuildPanel
+        open={showSmartBuilder}
+        onClose={() => setShowSmartBuilder(false)}
+        onWorkflowReady={(workflowId) => {
+          void listWorkflows().then((wfs) => {
+            setWorkflows(wfs);
+            const wf = wfs.find((w) => w.id === workflowId);
+            if (wf) {
+              selectWorkflow(wf);
+              setViewMode("editor");
+              setDrawerOpen(true);
+            }
+          });
+        }}
+      />
     </div>
   );
 }

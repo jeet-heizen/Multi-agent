@@ -138,6 +138,15 @@ async def create_workflow(
         }
     )
 
+    logger.info(
+        "create_workflow created workflow_id=%s user_id=%s name=%r trigger_type=%s enabled=%s",
+        wf.id,
+        user_id,
+        name,
+        trigger_type,
+        getattr(wf, "enabled", None),
+    )
+
     if wf.triggerType == "cron" and wf.enabled:
         await register_workflow_cron(wf.id)  # type: ignore[arg-type]
 
@@ -394,6 +403,13 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
     if wf is None or wf.userId != user_id:
         raise WorkflowError("Workflow not found")
 
+    logger.info(
+        "ai_edit_workflow start workflow_id=%s user_id=%s instruction_len=%d",
+        workflow_id,
+        user_id,
+        len(instruction or ""),
+    )
+
     graph = _parse_graph(wf.graph)  # type: ignore[arg-type]
 
     # Gather user's agents for context
@@ -420,7 +436,10 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
 
     tools_catalog = "\n\n".join(tool_lines)
 
-    system_prompt = f"""You are a workflow graph editor. The user will give you a natural language instruction to modify a workflow graph.
+    _agents_info_str = agents_info if agents_info else "  (none configured yet)"
+    _graph_str = json.dumps(graph, indent=2)
+
+    system_prompt = """You are a workflow graph editor. The user will give you a natural language instruction to modify a workflow graph.
 
 ## TRIGGER / SCHEDULE CHANGES — READ THIS FIRST
 If the user wants to change WHEN the workflow runs (e.g. "run every Monday at 9am", "trigger every 8 hours", "set to manual", "schedule at 10am daily"), you MUST:
@@ -463,8 +482,12 @@ CORRECT option B (variable): start node has `{{"variables": {{"domain": "pags.ai
 WRONG: start node has `{{"variables": {{"domain": ""}}}}` and prompt uses `{{{{start-1.variables.domain}}}}`
 
 ### When to use variables vs. literals
-- Use a start-node variable when the value is something the user will want to change between runs (e.g. a domain to research, a recipient email, a search query).
-- Always set the default_value to the concrete value the user mentioned — never leave it blank.
+- Use a start-node variable when the value is something the user will want to change between runs (e.g. a domain to research, a recipient email, a search query, Twitter handles, thresholds).
+- ALWAYS set the default_value to the concrete value the user mentioned — NEVER leave it blank or empty string.
+- If the user said "monitor @elonmusk" → variable default must be "elonmusk", NOT "".
+- If the user said "likes above 100" → variable default must be "100", NOT "".
+- If the user said "search for AI news" → variable default must be "AI news", NOT "".
+- Variables with empty defaults are a DEFECT. The workflow must be runnable immediately without user edits.
 - Use a literal when the value is fixed and will never change.
 
 ## Edge format
@@ -474,29 +497,73 @@ WRONG: start node has `{{"variables": {{"domain": ""}}}}` and prompt uses `{{{{s
 Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and x=550.
 
 ## Available agents
-{agents_info if agents_info else "  (none configured yet)"}
+__AGENTS_INFO__
 
 ## Available tools (for tool_call nodes — use EXACT toolName values)
-{tools_catalog}
+__TOOLS_CATALOG__
 
 ## Current graph
-{json.dumps(graph, indent=2)}
+__GRAPH_JSON__
 
 ## Rules
+
+### Output format
 1. Return ONLY a valid JSON object — no markdown fences, no explanation.
-2. For trigger/schedule changes: return {{ "nodes": [...], "edges": [...], "triggerType": "cron", "cronExpression": "0 9 * * 1" }}. Keep nodes/edges unchanged unless also asked to modify them.
-3. For graph-only changes: return {{ "nodes": [...], "edges": [...] }}.
-4. Preserve existing node IDs unless explicitly asked to change.
-5. New node IDs: "<type>-1001", "<type>-1002", etc.
-6. Every node needs: id, type, position ({{x, y}}), data (with at least "label").
-7. Every edge needs: id (format "e-<source>-<target>"), source, target.
-8. For tool_call nodes: set toolName to EXACTLY one of the names from the catalog above. Fill args with the correct keys.
-9. Keep existing nodes/edges unless the instruction says to remove or replace them.
-10. NEVER use `{{{{nodeId.variables.key}}}}` — always use `{{{{variableName}}}}` for start-node variables.
-11. When the user provides a concrete value, ALWAYS set it as the variable's default_value — never leave defaults blank.
-12. AGENT EXISTENCE: Only use `agent_call` nodes with agents listed in the "Available agents" section above. If the instruction references an agent that is NOT in that list, set agentId to null and label to "[MISSING: AgentName — create the agent before running this workflow]". Do NOT invent or guess agent IDs.
-13. TEMPLATE VARIABLE COMPLETENESS: Every `{{{{variableName}}}}` reference used anywhere in any prompt, arg, url, or condition field MUST have a corresponding entry in the start node's `variables` dict. Scan every node before returning and add any missing variable definitions with a sensible non-empty default_value.
-14. TOOL NAME ACCURACY: Only use `toolName` values that appear EXACTLY in the "Available tools" catalog listed above. Never invent or approximate tool names. If you are unsure which tool to use, use an `agent_call` node instead."""
+2. Trigger/schedule changes: return `{{ "nodes": [...], "edges": [...], "triggerType": "cron", "cronExpression": "..." }}`. Leave nodes/edges unchanged unless also asked.
+3. Graph-only changes: return `{{ "nodes": [...], "edges": [...] }}`.
+
+### Node structure
+4. Every node needs: id, type, position (`{{x, y}}`), data (with at least `label`).
+5. Every edge needs: id (`e-<source>-<target>`), source, target.
+6. Preserve existing node IDs. New node IDs: `<type>-1001`, `<type>-1002`, etc.
+7. Keep existing nodes/edges unless the instruction explicitly says to remove or replace them.
+
+### MINIMAL NODES — CRITICAL
+8. Use the FEWEST nodes that correctly accomplish the task. Every node must justify its existence.
+   - Do NOT add logging nodes, status-check nodes, pass-through nodes, or unnecessary agent_call nodes that just relay data.
+   - If a tool_call already returns the needed data, do NOT add another node to "process" or "format" it unless transformation is genuinely required.
+   - Typical complete workflow: start + 1–3 action nodes + end. Adding extra nodes is a defect.
+
+### No placeholders — MANDATORY
+9. Every tool arg, prompt, url, or condition value MUST be a real concrete value or a valid `{{{{variableName}}}}` / `{{{{nodeId.field}}}}` reference.
+   FORBIDDEN placeholder strings (never use these): `example.com`, `your-domain.com`, `YOUR_EMAIL`, `<recipient>`, `INSERT_HERE`, `test@test.com`, `placeholder`, `YOUR_API_KEY`, `ENTER_VALUE`, `TODO`, `<value>`, `yourusername`, `your_token`.
+   - If the instruction contains a real value (email, URL, keyword, handle), embed it as a literal string OR set it as a start-node variable default.
+   - If a required arg value is unknown and not provided by the user, use a start-node variable with a descriptive name and a non-empty example default.
+
+### Variable references — EXACT SYNTAX ONLY
+10. Start-node variable: `{{{{variableName}}}}` (e.g. `{{{{searchQuery}}}}`). NEVER `{{{{start-1.variables.key}}}}`.
+11. Prior node output: `{{{{nodeId.field}}}}` (e.g. `{{{{agent-1001.output}}}}`). Use the actual node id.
+12. TEMPLATE COMPLETENESS: Scan every node before returning. Every `{{{{variableName}}}}` used anywhere MUST have a matching entry in the start node’s `variables` dict with a NON-EMPTY default value. Empty string "" defaults are FORBIDDEN — always use the real value the user provided or a sensible example.
+
+### Tool accuracy
+13. `toolName` MUST match EXACTLY a name from the "Available tools" catalog. Never invent or approximate. If unsure, use `agent_call` instead.
+14. Fill ALL required args for every tool_call. Check the schema — missing required args cause runtime failures.
+
+### Agent call vs code_execute — IMPORTANT
+15. For ANY text processing (summarising, reformatting, classifying, extracting, filtering, translating, composing messages, analysing sentiment, comparing, ranking) — ALWAYS use `agent_call`, NEVER `code_execute`.
+16. `code_execute` is ONLY for: mathematical computation, numeric aggregation (sums/averages/stats), CSV/JSON parsing that needs exact numeric precision, or algorithm-heavy tasks that an LLM cannot do reliably.
+17. If you need to reformat, filter, or transform text output from a previous node — use `agent_call` with a prompt that references `{{nodeId.output}}`.
+
+### Agent accuracy
+18. Only use `agent_call` with agents listed in "Available agents". If an agent is not in that list, set `agentId` to null and `label` to `[MISSING: AgentName]`.
+
+### URL hygiene
+19. `url` fields and URL-like args MUST NOT be placeholders. Never use `example.com`, `localhost`, `0.0.0.0`, `YOUR_*`. Use only real URLs from the instruction or outputs of prior nodes.
+
+### Twitter/X — EXACT PARAMS
+20. Never use `api_call` or `http_request` for Twitter/X. Use only the native tools below with EXACT arg names:
+    - `twitter_search`: query (str, REQUIRED — supports X operators: 'from:user', '#hashtag', 'keyword lang:en -is:retweet'), max_results (int, 1-100, default 10), sort_order ('recency'|'relevancy')
+    - `twitter_user_timeline`: username (str, REQUIRED — WITHOUT @, e.g. 'elonmusk'), max_results (int, 1-100, default 10), exclude ('retweets'|'replies'|'none')
+    - `twitter_fetch_tweet`: tweet_url (str, REQUIRED — full URL e.g. https://x.com/user/status/123), max_replies (int, 1-100, default 20)
+    - `twitter_batch_lookup`: tweet_ids (list of str, REQUIRED — 1-100 tweet IDs)
+    - `twitter_conversation_count`: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')"""
+
+    system_prompt = (
+        system_prompt
+        .replace("__AGENTS_INFO__", _agents_info_str)
+        .replace("__TOOLS_CATALOG__", tools_catalog)
+        .replace("__GRAPH_JSON__", _graph_str)
+    )
 
     user_msg = f"Instruction: {instruction}"
 
@@ -541,6 +608,12 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
     try:
         new_graph = json.loads(raw)
     except json.JSONDecodeError as first_exc:
+        logger.warning(
+            "ai_edit_workflow json parse failed (first attempt) workflow_id=%s error=%s raw_prefix=%r",
+            workflow_id,
+            first_exc,
+            raw[:200],
+        )
         # Retry once with an explicit correction prompt before giving up
         retry_msg = (
             f"Your previous response was not valid JSON ({first_exc}). "
@@ -565,9 +638,20 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
         try:
             new_graph = json.loads(raw2)
         except json.JSONDecodeError as exc:
+            logger.exception(
+                "ai_edit_workflow json parse failed (second attempt) workflow_id=%s error=%s",
+                workflow_id,
+                exc,
+            )
             raise WorkflowError(f"AI returned invalid JSON after retry: {exc}") from exc
 
     if not isinstance(new_graph, dict) or "nodes" not in new_graph:
+        logger.error(
+            "ai_edit_workflow unexpected graph structure workflow_id=%s type=%s keys=%s",
+            workflow_id,
+            type(new_graph).__name__,
+            list(new_graph.keys()) if isinstance(new_graph, dict) else None,
+        )
         raise WorkflowError("AI returned unexpected graph structure")
 
     # Extract optional trigger fields before resolving the graph
@@ -600,6 +684,7 @@ Top-to-bottom, x=350, y increments by 160 per row. Parallel branches: x=150 and 
         else:
             await unregister_workflow_cron(updated.id)  # type: ignore[arg-type]
 
+    logger.info("ai_edit_workflow updated workflow_id=%s", workflow_id)
     return updated
 
 
@@ -1572,3 +1657,89 @@ def _scan_graph_for_secret_refs(graph: dict[str, Any]) -> set[str]:
     for node in graph.get("nodes", []):
         scan_value(node.get("data", {}))
     return found
+
+
+async def test_workflow_node(
+    *,
+    node: dict[str, Any],
+    user_id: str,
+    test_input: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Lightweight validation/dry-run of a single workflow node during build-time testing.
+
+    Does NOT create permanent DB records or cause real side effects. Returns
+    {"ok": True/False, "result": ..., "error": ...} so the builder agent can
+    decide whether to fix the node config.
+    """
+    node_type = node.get("type", "")
+    data = node.get("data", {}) or {}
+
+    # start/end always pass
+    if node_type in ("start", "end"):
+        return {"ok": True, "result": "start/end nodes always pass", "node_type": node_type}
+
+    # condition — evaluate with sample values to check expression syntax
+    if node_type == "condition":
+        condition_expr = data.get("condition") or ""
+        if not condition_expr:
+            return {"ok": False, "error": "No condition expression set", "node_type": node_type}
+        dummy_previous: dict[str, Any] = {}
+        dummy_vars = test_input or {}
+        try:
+            rendered = _render(condition_expr, dummy_previous, dummy_vars)
+            result = _evaluate_condition(rendered)
+            return {"ok": True, "result": f"Expression evaluates to {result}", "node_type": node_type}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "node_type": node_type}
+
+    # agent_call — verify agent exists in DB (no full execution to avoid cost/side effects)
+    if node_type == "agent_call":
+        raw_agent_id = data.get("agentId")
+        if not raw_agent_id:
+            return {"ok": False, "error": "No agentId configured on agent_call node", "node_type": node_type}
+        resolved = await _resolve_agent_id(str(raw_agent_id), user_id)
+        if not resolved:
+            return {"ok": False, "error": f"Agent '{raw_agent_id}' not found in user's agents", "node_type": node_type}
+        prompt = data.get("prompt") or ""
+        if not prompt.strip():
+            return {"ok": False, "error": "Agent prompt is empty", "node_type": node_type}
+        return {"ok": True, "result": f"Agent '{raw_agent_id}' resolved to id={resolved}", "node_type": node_type}
+
+    # tool_call — validate tool exists and args schema is satisfied
+    if node_type == "tool_call":
+        tool_name = data.get("toolName")
+        if not tool_name:
+            return {"ok": False, "error": "No toolName configured on tool_call node", "node_type": node_type}
+        try:
+            from app.tools.factory import build_tool_registry
+            registry = build_tool_registry()
+            tool = registry.get_tool(str(tool_name))
+            if tool is None:
+                return {"ok": False, "error": f"Tool '{tool_name}' does not exist in the registry", "node_type": node_type}
+            # Check required args are present in node data
+            schema = tool.input_model.model_json_schema()
+            required_fields = set(schema.get("required", []))
+            node_args = data.get("args") or {}
+            missing = [f for f in required_fields if not node_args.get(f)]
+            if missing:
+                return {
+                    "ok": False,
+                    "error": f"Missing required args for '{tool_name}': {', '.join(missing)}",
+                    "node_type": node_type,
+                }
+            return {"ok": True, "result": f"Tool '{tool_name}' exists and required args present", "node_type": node_type}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "node_type": node_type}
+
+    # api_call — validate URL syntax and headers structure
+    if node_type == "api_call":
+        url = data.get("url") or ""
+        if not url.strip():
+            return {"ok": False, "error": "No URL configured on api_call node", "node_type": node_type}
+        if not (url.startswith("http://") or url.startswith("https://") or url.startswith("{{")):
+            return {"ok": False, "error": f"URL '{url}' does not look like a valid HTTP URL", "node_type": node_type}
+        method = (data.get("method") or "GET").upper()
+        return {"ok": True, "result": f"{method} {url} — URL syntax looks valid", "node_type": node_type}
+
+    # Unknown node type
+    return {"ok": True, "result": f"Node type '{node_type}' has no specific test", "node_type": node_type}

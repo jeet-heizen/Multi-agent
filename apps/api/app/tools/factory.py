@@ -49,18 +49,6 @@ from app.tools.builtin.workflows_tools import (
     WorkflowUpdateTool,
     WorkflowVerifyIntentTool,
 )
-from app.tools.builtin.workflow_session_tools import (
-    WorkflowSessionBuildTool,
-    WorkflowSessionClarifyTool,
-    WorkflowSessionGetActiveTool,
-    WorkflowSessionPlanTool,
-    WorkflowSessionProvisionTool,
-    WorkflowSessionScanSecretsTool,
-    WorkflowSessionStartTool,
-    WorkflowSessionSubmitClarificationTool,
-    WorkflowSessionTestRunTool,
-    WorkflowSessionVerifyTool,
-)
 from app.tools.builtin.chat_channels_tools import ChatChannelsListTool
 from app.tools.builtin.connectors_tools import ConnectorsStatusTool
 from app.tools.builtin.pages_tools import PageCreateTool, PageEditTool, PageUpsertTool
@@ -133,16 +121,6 @@ def _builtin_tool_instances() -> list:
             WorkflowRunTool(),
             WorkflowUpdateTool(),
             WorkflowVerifyIntentTool(),
-            WorkflowSessionStartTool(),
-            WorkflowSessionGetActiveTool(),
-            WorkflowSessionClarifyTool(),
-            WorkflowSessionSubmitClarificationTool(),
-            WorkflowSessionPlanTool(),
-            WorkflowSessionProvisionTool(),
-            WorkflowSessionBuildTool(),
-            WorkflowSessionVerifyTool(),
-            WorkflowSessionScanSecretsTool(),
-            WorkflowSessionTestRunTool(),
             PageCreateTool(),
             PageEditTool(),
             PageUpsertTool(),
