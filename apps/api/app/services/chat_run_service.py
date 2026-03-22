@@ -224,6 +224,21 @@ async def build_conversation_turn_app(
                 capabilities_for_wm = format_capabilities_for_delegation(caps)
             except Exception:
                 capabilities_for_wm = None
+        # Add user email/timezone so Workflow Manager never needs to ask for them
+        try:
+            from app.services.user_service import get_user_by_id
+            _u = await get_user_by_id(user_id=user_id)
+            if _u:
+                _user_lines: list[str] = []
+                if getattr(_u, "email", None):
+                    _user_lines.append(f"- User email: {_u.email}")
+                _tz = getattr(_u, "timezone", None) or "UTC"
+                _user_lines.append(f"- User timezone: {_tz}")
+                if _user_lines:
+                    _user_block = "\n## User Context\n" + "\n".join(_user_lines) + "\nNever ask the user for their email or timezone — use these values directly."
+                    capabilities_for_wm = (capabilities_for_wm or "") + _user_block
+        except Exception:
+            pass
 
         worker_specs = []
         for a in sub_agents:

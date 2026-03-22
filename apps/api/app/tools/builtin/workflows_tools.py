@@ -462,51 +462,78 @@ class WorkflowBuildTool:
     name: str = "workflow_build"
     description: str = (
         "Create a complete workflow from a natural-language description. "
-        "This tool creates the workflow AND uses AI to generate all the nodes and edges "
-        "based on the description — no manual graph building required. "
-        "Use this after you have gathered enough requirements from the user. "
-        "Returns a URL the user can open to see and run the workflow.\n\n"
-        "## Tool Selection Priority (include in your description)\n"
-        "When writing the description, ALWAYS specify tools in this priority order:\n"
-        "1. NATIVE integrations first — name them explicitly:\n"
-        "   - Email: gmail_send_email, gmail_list_emails, gmail_search_emails, gmail_get_email, send_email_from_app\n"
-        "   - Calendar: gcal_create_event, gcal_list_events, gcal_update_event, gcal_delete_event\n"
-        "   - Twitter/X: twitter_fetch_tweet, twitter_search, twitter_user_timeline, "
-        "twitter_batch_lookup (fetch up to 100 tweets by ID), twitter_conversation_count (reply count)\n"
-        "   - Storage: data_store, file_read, file_write\n"
-        "   - Processing: code_execute, json_transform, text_transform\n"
-        "   - Research: web_search, firecrawl_scrape, firecrawl_crawl\n"
-        "   - Notifications: notification_send, telegram_send_message\n"
-        "2. http_request — ONLY when no native tool covers the API\n"
-        "3. browser_task — LAST RESORT, only when http_request cannot work\n\n"
-        "Example: 'Use gmail_send_email (not http_request) to send the email. "
-        "Use gcal_create_event (not http_request) for the calendar entry.'\n\n"
-        "## Graph Design Rules (CRITICAL)\n"
-        "1. **Minimal nodes:** Use the fewest nodes that correctly accomplish the task. "
-        "No intermediate logging, no status-check nodes, no unnecessary helpers. "
-        "Every node must have a direct purpose. One agent_call doing multiple things beats a chain of nodes.\n"
-        "2. **Default notification:** If the user has not specified an output destination, "
-        "always add a `notification_send` tool_call node as the LAST step. "
-        "It should summarise what the workflow completed (e.g. 'Workflow finished: [result summary]').\n\n"
-        "## Node Type Preference (CRITICAL — follow this order)\n"
-        "1. agent_call nodes — use for ALL data transformation, sorting, filtering, organising, "
-        "summarising, classifying, formatting, and any decision-making. They are smarter and self-correcting.\n"
-        "2. tool_call nodes — use for native integrations (email, calendar, search, storage, HTTP calls).\n"
-        "3. code_execute — ONLY for pure numeric computation or format parsing that agents cannot do. "
-        "PREFERRED PATTERN: instead of a bare code_execute node, use an agent_call node with a prompt "
-        "like 'Use the code_execute tool to [task]. Input: {{prevNode.output}}. Return result as JSON.' "
-        "This lets the agent retry and fix failures automatically.\n"
-        "NEVER use code_execute for: text generation, summarisation, classification, API calls.\n\n"
-        "## Tool Argument Limits (MUST respect — exceeding these causes runtime failures)\n"
-        "- web_search: max_results ≤ 50 (default 5)\n"
+        "The description is used by an AI graph builder to generate all nodes and edges — write it precisely.\n\n"
+        "## MINIMAL NODES — MOST IMPORTANT RULE\n"
+        "Use the FEWEST nodes that correctly accomplish the task. Every node must have a direct purpose.\n"
+        "- NO logging nodes, status-check nodes, pass-through nodes, or unnecessary helpers.\n"
+        "- One agent_call that fetches + summarises beats two separate nodes.\n"
+        "- A tool_call that already returns structured data does NOT need a follow-up agent_call to 'process' it.\n"
+        "- Typical workflow: 2–4 nodes total (start + 1–2 action nodes + end). Never add nodes just to look complete.\n\n"
+        "## NO PLACEHOLDERS — MANDATORY\n"
+        "Every tool argument must be a REAL value or a valid variable reference. NEVER use:\n"
+        "- Dummy strings: example.com, YOUR_EMAIL, <recipient>, INSERT_HERE, test@test.com, placeholder, YOUR_API_KEY\n"
+        "- If the user gave a value (email, URL, keyword), embed it directly or set it as a start-node variable default.\n"
+        "- The user's email is already known — use it directly when an address is needed and not specified.\n\n"
+        "## VARIABLE REFERENCING — USE EXACTLY\n"
+        "- Prior node output: `{{nodeId.output}}` — e.g. `{{agent-1001.output}}`\n"
+        "- Start-node variable: `{{variableName}}` — e.g. `{{searchQuery}}`\n"
+        "- NEVER write `{{start-1.variables.key}}` — this never resolves.\n"
+        "- Every `{{variableName}}` used anywhere MUST have a start-node variable entry with a NON-EMPTY default.\n"
+        "- Variable defaults MUST contain the real value the user mentioned (e.g. user says 'monitor @elonmusk' → default is 'elonmusk', NOT empty).\n"
+        "- Empty string defaults are a DEFECT — the workflow must be runnable immediately without edits.\n\n"
+        "## TOOL SELECTION ORDER\n"
+        "1. Native tool (name it explicitly): gmail_send_email, gmail_search_emails, gcal_create_event, gcal_list_events, "
+        "twitter_fetch_tweet, twitter_search, twitter_user_timeline, twitter_batch_lookup, twitter_conversation_count, "
+        "web_search, firecrawl_scrape, data_store, file_read, file_write, "
+        "notification_send, telegram_send_message, json_transform\n"
+        "2. http_request — only when no native tool covers the API\n"
+        "3. browser_task — last resort only\n\n"
+        "## NODE TYPE ORDER\n"
+        "1. tool_call — for all native integrations\n"
+        "2. agent_call — for reasoning, summarisation, filtering, formatting, decisions, any text reformatting/analysis\n"
+        "3. condition — for branching\n"
+        "4. api_call — only when no native tool exists\n\n"
+        "## WHEN TO USE agent_call vs code_execute\n"
+        "- For ANY text processing: summarising, reformatting, classifying, extracting, filtering, translating, "
+        "composing emails/messages, analysing sentiment, comparing, ranking — ALWAYS use `agent_call`.\n"
+        "- `code_execute` is ONLY for mathematical computation, data aggregation (sums/averages), "
+        "CSV/JSON parsing that needs exact numeric precision, or algorithm-heavy tasks.\n"
+        "- If in doubt, use `agent_call`. An agent can do everything code_execute does for text, but better.\n\n"
+        "## TWITTER TOOL PARAMS — USE EXACTLY\n"
+        "- twitter_search: query (str, REQUIRED — use X operators: 'from:user', '#hashtag', 'keyword lang:en -is:retweet'), "
+        "max_results (int, 1-100, default 10), sort_order ('recency'|'relevancy')\n"
+        "- twitter_user_timeline: username (str, REQUIRED — WITHOUT @), max_results (int, 1-100, default 10), "
+        "exclude ('retweets'|'replies'|'none', default 'none')\n"
+        "- twitter_fetch_tweet: tweet_url (str, REQUIRED — full URL like https://x.com/user/status/123), "
+        "max_replies (int, 1-100, default 20)\n"
+        "- twitter_batch_lookup: tweet_ids (list[str], REQUIRED — 1-100 tweet IDs)\n"
+        "- twitter_conversation_count: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')\n\n"
+        "## OUTPUT DEFAULT\n"
+        "If the user did not specify an output destination, add `notification_send` as the LAST node.\n\n"
+        "## TOOL ARG LIMITS\n"
+        "- web_search: max_results ≤ 50\n"
         "- file_read: limit ≤ 100000 lines\n"
-        "- code_execute: timeout ≤ 600 seconds (default 60)\n"
-        "Always stay within these bounds when specifying tool arguments in the description."
+        "- code_execute: timeout ≤ 600 seconds"
     )
     input_model: type[BaseModel] = WorkflowBuildInput
 
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         p = cast(WorkflowBuildInput, payload)
+
+        # Fetch user email and timezone to include in build context
+        user_ctx_lines = ""
+        try:
+            from app.db.client import prisma as _prisma
+            _user = await _prisma.user.find_unique(where={"id": ctx.user_id})
+            if _user:
+                _email = getattr(_user, "email", None) or ""
+                _tz = getattr(_user, "timezone", None) or "UTC"
+                if _email:
+                    user_ctx_lines += f"\nUser email: {_email}"
+                if _tz and _tz != "UTC":
+                    user_ctx_lines += f"\nUser timezone: {_tz}"
+        except Exception:
+            pass
 
         # Step 1: Create the skeleton workflow record
         try:
@@ -519,52 +546,86 @@ class WorkflowBuildTool:
             )
         except WorkflowError as exc:
             return {"error": str(exc), "created": False}
-
-        # Step 2: AI graph generation — distinguish WorkflowError from unexpected errors
-        ai_error: str | None = None
-        try:
-            await ai_edit_workflow(
-                user_id=ctx.user_id,
-                workflow_id=wf.id,
-                instruction=p.description,
-            )
-        except WorkflowError as exc:
-            ai_error = str(exc)
         except Exception as exc:
-            ai_error = f"{type(exc).__name__}: {exc}"
+            return {"error": f"{type(exc).__name__}: {exc}", "created": False}
 
-        if ai_error:
-            return {
-                "created": True,
-                "workflow_id": wf.id,
-                "name": wf.name,
-                "url": f"/workflows?id={wf.id}",
-                "ai_generation_failed": True,
-                "warning": f"Workflow skeleton created but AI graph generation failed: {ai_error}",
-                "retry_hint": (
-                    f"Call workflow_update with workflow_id='{wf.id}' and a revised, more detailed "
-                    "description to retry graph generation."
-                ),
-            }
+        # Step 2: AI graph generation + validation retries
+        # If ANY attempt fails or validation finds issues, retry locally.
+        max_attempts = 3
+        last_error: str | None = None
 
-        # Step 3: Validate the generated graph and surface any issues
-        validation_issues = await _validate_built_workflow(ctx.user_id, wf.id)
+        # Ensure agent receives actionable context on what to fix.
+        base_instruction = (
+            f"User workflow request:\n{p.description}\n"
+            + user_ctx_lines
+            + "\n\nYou are editing a workflow graph. You MUST produce a runnable graph.\n"
+            "Rules:\n"
+            "- Ensure every edge references existing nodes.\n"
+            "- Ensure agentId values are valid (do not leave placeholder IDs).\n"
+            "- Ensure toolName values match exactly the recognized built-in tool names.\n"
+            "- Avoid invalid template syntax.\n"
+        )
 
-        result: dict[str, object] = {
-            "created": True,
+        validation_issues: list[str] = []
+        for attempt in range(1, max_attempts + 1):
+            attempt_ctx = f"(attempt {attempt}/{max_attempts})"
+            instruction = base_instruction
+            if last_error:
+                instruction += f"\n\nPrevious failure {attempt_ctx}:\n{last_error}\n\nFix it and re-generate the full graph."
+            if validation_issues:
+                instruction += (
+                    f"\n\nValidation issues found {attempt_ctx}:\n"
+                    + "\n".join(f"- {iss}" for iss in validation_issues)
+                    + "\n\nFix all issues and re-generate the full graph."
+                )
+
+            try:
+                await ai_edit_workflow(
+                    user_id=ctx.user_id,
+                    workflow_id=wf.id,
+                    instruction=instruction,
+                )
+            except WorkflowError as exc:
+                last_error = f"AI graph generation failed: {exc}"
+                validation_issues = []
+                continue
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                validation_issues = []
+                continue
+
+            # Validate the generated graph; if issues exist, treat as failure and retry.
+            validation_issues = await _validate_built_workflow(ctx.user_id, wf.id)
+            if not validation_issues:
+                return {
+                    "created": True,
+                    "workflow_id": wf.id,
+                    "name": wf.name,
+                    "url": f"/workflows?id={wf.id}",
+                    "ai_generation_failed": False,
+                    "message": "Workflow created with AI-generated nodes. Open the URL to review and run it.",
+                }
+
+            last_error = "Validation failed: generated workflow graph had issues."
+
+        # Step 3: Fail hard after retries
+        # Disable the partially-built workflow so it won't silently appear.
+        try:
+            await prisma.workflow.update(where={"id": wf.id}, data={"enabled": False})
+        except Exception:
+            # Best-effort only; we still return the failure.
+            pass
+
+        return {
+            "error": "Workflow build failed after retries.",
+            "created": False,
             "workflow_id": wf.id,
             "name": wf.name,
             "url": f"/workflows?id={wf.id}",
-            "ai_generation_failed": False,
-            "message": "Workflow created with AI-generated nodes. Open the URL to review and run it.",
+            "attempts": max_attempts,
+            "last_error": last_error,
+            "validation_issues": validation_issues,
         }
-        if validation_issues:
-            result["validation_warnings"] = validation_issues
-            result["message"] = (
-                "Workflow created but validation found issues that may prevent it from running correctly. "
-                "See validation_warnings for details."
-            )
-        return result
 
 
 # ---------------------------------------------------------------------------

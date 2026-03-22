@@ -12,12 +12,20 @@ async def build_capabilities_snapshot(*, user_id: str) -> dict:
     Build a structured snapshot of the user's current capabilities for workflow creation.
 
     Returns a dict with:
+      - user: {email, timezone} — user profile info
       - agents: list of {id, name, kind}
       - tools: list of {name, description} from builtin registry
       - skills: list of {name, enabled} from user's skills
       - connectors: status from connectors_status logic
       - user_tools: list of {name, description} from user-defined tools
     """
+    # User profile (email, timezone)
+    user_record = await prisma.user.find_unique(where={"id": user_id})
+    user_info = {
+        "email": getattr(user_record, "email", None) or "",
+        "timezone": getattr(user_record, "timezone", None) or "UTC",
+    }
+
     # Agents
     agents = await prisma.agent.find_many(where={"userId": user_id})
     agents_list = [
@@ -75,6 +83,7 @@ async def build_capabilities_snapshot(*, user_id: str) -> dict:
     ]
 
     return {
+        "user": user_info,
         "agents": agents_list,
         "tools": tools_list,
         "skills": skills_list,
@@ -89,6 +98,15 @@ def format_capabilities_for_delegation(capabilities: dict) -> str:
     Used when the main agent delegates to inject context into the delegation.
     """
     lines = ["## Platform Capabilities (injected for workflow creation)\n"]
+
+    user_info = capabilities.get("user", {})
+    if user_info.get("email") or user_info.get("timezone"):
+        lines.append("### User")
+        if user_info.get("email"):
+            lines.append(f"- Email: {user_info['email']}")
+        if user_info.get("timezone"):
+            lines.append(f"- Timezone: {user_info['timezone']}")
+        lines.append("")
 
     agents = capabilities.get("agents", [])
     if agents:

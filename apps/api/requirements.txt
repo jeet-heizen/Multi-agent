@@ -103,3 +103,4 @@ langchain-anthropic
 langchain-google-genai
 psutil
 boto3
+claude-agent-sdk

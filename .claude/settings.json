@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"from app.services.workflow_service import ai_edit_workflow; from app.tools.builtin.workflows_tools import WorkflowBuildTool; from app.services.agent_service import ensure_default_sub_agents; print\\(''Import OK''\\)\")",
+      "Bash(python3.14 -c \"from app.services.workflow_service import ai_edit_workflow; from app.tools.builtin.workflows_tools import WorkflowBuildTool; from app.services.agent_service import ensure_default_sub_agents; print\\(''Import OK''\\)\")",
+      "Bash(python3.14 -c \":*)"
+    ]
+  }
+}

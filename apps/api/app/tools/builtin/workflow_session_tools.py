@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
+from app.db.client import prisma
 from app.services.workflow_capabilities_service import build_capabilities_snapshot
 from app.services.workflow_creation_service import (
     WorkflowCreationError,
@@ -31,6 +33,9 @@ from app.services.workflow_service import (
     run_workflow,
 )
 from app.tools.types import ToolContext
+from app.tools.builtin.workflows_tools import _validate_built_workflow
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +341,13 @@ class WorkflowSessionBuildTool:
         session = await get_session(session_id=p.session_id, user_id=ctx.user_id)
         if session is None:
             return {"error": "Session not found", "workflow_id": None}
+
+        logger.info(
+            "workflow_session_build start session=%s user=%s workflow_name=%r",
+            p.session_id,
+            ctx.user_id,
+            p.name,
+        )
         try:
             wf = await create_workflow(
                 user_id=ctx.user_id,
@@ -346,26 +358,112 @@ class WorkflowSessionBuildTool:
             )
         except WorkflowError as exc:
             await fail_session(session_id=p.session_id, user_id=ctx.user_id, error_message=str(exc))
+            logger.exception(
+                "workflow_session_build create_workflow failed session=%s user=%s error=%s",
+                p.session_id,
+                ctx.user_id,
+                exc,
+            )
             return {"error": str(exc), "workflow_id": None}
 
-        ai_error: str | None = None
-        try:
-            await ai_edit_workflow(
-                user_id=ctx.user_id,
-                workflow_id=wf.id,
-                instruction=p.description,
-            )
-        except WorkflowError as exc:
-            ai_error = str(exc)
-        except Exception as exc:
-            ai_error = f"{type(exc).__name__}: {exc}"
+        logger.info(
+            "workflow_session_build created skeleton workflow_id=%s session=%s",
+            wf.id,
+            p.session_id,
+        )
 
-        if ai_error:
-            await fail_session(session_id=p.session_id, user_id=ctx.user_id, error_message=ai_error)
+        max_attempts = 3
+        last_error: str | None = None
+        validation_issues: list[str] = []
+
+        # Retry loop: if AI generation is invalid, validate and ask the model to fix.
+        for attempt in range(1, max_attempts + 1):
+            attempt_ctx = f"(attempt {attempt}/{max_attempts})"
+            instruction = p.description
+            if last_error:
+                instruction += f"\n\nPrevious failure {attempt_ctx}:\n{last_error}\n\nFix the workflow graph and regenerate it fully."
+            if validation_issues:
+                instruction += (
+                    f"\n\nValidation issues found {attempt_ctx}:\n"
+                    + "\n".join(f"- {iss}" for iss in validation_issues)
+                    + "\n\nFix all validation issues and regenerate the full graph."
+                )
+
+            logger.info(
+                "workflow_session_build ai_edit_workflow start workflow_id=%s session=%s %s",
+                wf.id,
+                p.session_id,
+                attempt_ctx,
+            )
+
+            try:
+                await ai_edit_workflow(
+                    user_id=ctx.user_id,
+                    workflow_id=wf.id,
+                    instruction=instruction,
+                )
+            except WorkflowError as exc:
+                last_error = str(exc)
+                validation_issues = []
+                logger.exception(
+                    "workflow_session_build ai_edit_workflow WorkflowError workflow_id=%s session=%s %s error=%s",
+                    wf.id,
+                    p.session_id,
+                    attempt_ctx,
+                    exc,
+                )
+                continue
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                validation_issues = []
+                logger.exception(
+                    "workflow_session_build ai_edit_workflow Exception workflow_id=%s session=%s %s error=%s",
+                    wf.id,
+                    p.session_id,
+                    attempt_ctx,
+                    exc,
+                )
+                continue
+
+            validation_issues = await _validate_built_workflow(ctx.user_id, wf.id)
+            if not validation_issues:
+                logger.info(
+                    "workflow_session_build validation passed workflow_id=%s session=%s attempt=%s",
+                    wf.id,
+                    p.session_id,
+                    attempt,
+                )
+                last_error = None
+                break
+
+            last_error = "Validation failed: generated workflow graph had issues."
+            logger.warning(
+                "workflow_session_build validation failed workflow_id=%s session=%s attempt=%s issues=%d",
+                wf.id,
+                p.session_id,
+                attempt,
+                len(validation_issues),
+            )
+
+            # Try again if we still have attempts left.
+            if attempt < max_attempts:
+                continue
+
+        if last_error:
+            # Disable the broken workflow so it won't show as runnable.
+            try:
+                await prisma.workflow.update(where={"id": wf.id}, data={"enabled": False})
+            except Exception:
+                logger.exception("workflow_session_build failed to disable workflow_id=%s", wf.id)
+
+            error_message = f"AI graph generation/validation failed: {last_error}"
+            await fail_session(session_id=p.session_id, user_id=ctx.user_id, error_message=error_message)
             return {
-                "error": f"AI graph generation failed: {ai_error}",
+                "error": error_message,
                 "workflow_id": wf.id,
                 "url": f"/workflows?id={wf.id}",
+                "attempts": max_attempts,
+                "validation_issues": validation_issues,
             }
 
         try:
@@ -375,8 +473,20 @@ class WorkflowSessionBuildTool:
                 workflow_id=wf.id,
             )
         except WorkflowCreationError as exc:
+            logger.exception(
+                "workflow_session_build advance_build failed session=%s user=%s workflow_id=%s error=%s",
+                p.session_id,
+                ctx.user_id,
+                wf.id,
+                exc,
+            )
             return {"error": str(exc), "workflow_id": wf.id}
 
+        logger.info(
+            "workflow_session_build success session=%s workflow_id=%s now verifying",
+            p.session_id,
+            wf.id,
+        )
         return {
             "workflow_id": wf.id,
             "url": f"/workflows?id={wf.id}",
@@ -484,6 +594,10 @@ class WorkflowSessionScanSecretsTool:
 
 class WorkflowSessionTestRunInput(BaseModel):
     session_id: str = Field(description="Session ID.")
+    run_test: bool = Field(
+        default=False,
+        description="Whether to execute the final test run. Set false to skip testing and complete the session.",
+    )
     sample_variables: dict[str, Any] = Field(
         default_factory=dict,
         description="Optional sample variable values for the start node.",
@@ -494,7 +608,7 @@ class WorkflowSessionTestRunInput(BaseModel):
 class WorkflowSessionTestRunTool:
     name: str = "workflow_session_test_run"
     description: str = (
-        "Run the workflow once with sample variables and advance to completed. "
+        "Final testing phase (configurable): run once with sample variables OR skip test, then advance to completed. "
         "Call this after user has configured required secrets (or if none needed)."
     )
     input_model: type[BaseModel] = WorkflowSessionTestRunInput
@@ -507,6 +621,27 @@ class WorkflowSessionTestRunTool:
         workflow_id = getattr(session, "workflowId", None)
         if not workflow_id:
             return {"error": "No workflow in session", "run_id": None}
+
+        # Allow callers to explicitly skip test execution and still close the session.
+        if not p.run_test:
+            try:
+                await advance_test_run(
+                    session_id=p.session_id,
+                    user_id=ctx.user_id,
+                    run_id="skipped",
+                    status="skipped",
+                    output_summary={"status": "skipped", "reason": "test_run_disabled"},
+                )
+            except WorkflowCreationError as exc:
+                return {"error": str(exc), "run_id": None, "status": "skipped"}
+
+            return {
+                "run_id": None,
+                "status": "skipped",
+                "session_id": p.session_id,
+                "completed": True,
+                "message": "Final test phase skipped (run_test=false). Workflow creation complete.",
+            }
 
         try:
             await advance_to_test_running(session_id=p.session_id, user_id=ctx.user_id)
