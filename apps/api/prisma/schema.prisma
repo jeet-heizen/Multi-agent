@@ -48,6 +48,7 @@ model User {
   bookings          Booking[]
   meetingDeployments MeetingDeployment[]
   workflowCreationSessions WorkflowCreationSession[]
+  workflowRunFeedbacks     WorkflowRunFeedback[]
   workflowBuilderSessions  WorkflowBuilderSession[]
 }
 
@@ -307,8 +308,31 @@ model Workflow {
   user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   runs WorkflowRun[]
   workflowCreationSessions WorkflowCreationSession[]
+  workflowRunFeedbacks     WorkflowRunFeedback[]
 
   @@index([userId])
+}
+
+model WorkflowRunFeedback {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId           String   @db.ObjectId
+  workflowId       String   @db.ObjectId
+  runId           String   @db.ObjectId
+  runStatus       String   // "failed" | "partially_completed"
+  classification  String   // "auto_fixable" | "user_action_required"
+  patchApplied    Boolean  @default(false)
+  issues          Json     // sanitized list: [{ issue_type, node_type, node_label, error_type?, error_category? }]
+  explanation     String?
+  fixInstruction  String?
+  requiredAction  String?
+  createdAt       DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([workflowId])
+  @@index([userId, createdAt])
 }
 
 model WorkflowCreationSession {

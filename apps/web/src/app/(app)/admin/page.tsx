@@ -33,6 +33,7 @@ import type { BuiltinTool } from "@/features/agents/types/tools-types";
 import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
 import { SocialBuildPanel } from "@/features/admin/components/SocialBuildPanel"
+import { WorkflowBuilderIssuesPanel } from "@/features/admin/components/WorkflowBuilderIssuesPanel"
 
 const PLANS = ["free", "plus", "pro"] as const;
 const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
@@ -587,6 +588,12 @@ export default function AdminPage(): React.JSX.Element {
             >
               Build from Post
             </TabsTrigger>
+            <TabsTrigger
+              value="workflow-builder-issues"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Workflow Builder Issues
+            </TabsTrigger>
           </TabsList>
         </div>
 
@@ -808,6 +815,11 @@ export default function AdminPage(): React.JSX.Element {
         {/* ── Build from Post tab ── */}
         <TabsContent value="social-build" className="m-0 flex-1 min-h-0 overflow-y-auto">
           <SocialBuildPanel />
+        </TabsContent>
+
+        {/* ── Workflow Builder Issues tab ── */}
+        <TabsContent value="workflow-builder-issues" className="m-0 flex-1 min-h-0 overflow-y-auto">
+          <WorkflowBuilderIssuesPanel />
         </TabsContent>
       </Tabs>
     </div>

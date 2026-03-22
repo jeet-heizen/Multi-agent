@@ -23,6 +23,22 @@ from app.utils.crypto import decrypt_str, derive_aes256_key
 
 logger = logging.getLogger(__name__)
 
+# Built-in variable names that are auto-populated at runtime (not user secrets)
+_BUILTIN_VARIABLE_NAMES = frozenset(
+    {"CURRENT_DATE_YYYY_MM_DD", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_DATETIME"}
+)
+
+
+def _get_builtin_variables() -> dict[str, str]:
+    """Return built-in variables (current date/time) for workflow template substitution."""
+    now = datetime.now(timezone.utc)
+    return {
+        "CURRENT_DATE_YYYY_MM_DD": now.strftime("%Y-%m-%d"),
+        "CURRENT_DATE": now.strftime("%Y-%m-%d"),
+        "CURRENT_TIME": now.strftime("%H:%M:%S"),
+        "CURRENT_DATETIME": now.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
 
 async def _log_workflow_run_best_effort(
     *,
@@ -738,6 +754,7 @@ async def rerun_workflow_node(
             node_vars = n.get("data", {}).get("variables", {})
             if isinstance(node_vars, dict):
                 variables = {**node_vars, **variables}
+    variables = {**_get_builtin_variables(), **variables}
 
     result = await _execute_single_node(
         user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables, workflow_name=wf.name
@@ -770,6 +787,7 @@ async def run_workflow(
                 if isinstance(node_vars, dict):
                     variables = {**node_vars, **variables}
                 break
+        variables = {**_get_builtin_variables(), **variables}
 
         run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running"})
 
@@ -919,6 +937,7 @@ async def stream_workflow_run(
                 if isinstance(node_vars, dict):
                     variables = {**node_vars, **variables}
                 break
+        variables = {**_get_builtin_variables(), **variables}
 
         run = await prisma.workflowrun.create(
             data={"workflowId": workflow_id, "status": "running", "isTrial": dry_run}
@@ -1639,7 +1658,8 @@ async def _execute_api_call_node(
 
 
 def _scan_graph_for_secret_refs(graph: dict[str, Any]) -> set[str]:
-    """Scan all node data in the graph for {{UPPERCASE_KEY}} style secret references."""
+    """Scan all node data in the graph for {{UPPERCASE_KEY}} style secret references.
+    Excludes built-in variables (CURRENT_DATE_YYYY_MM_DD, etc.) which are auto-populated."""
     found: set[str] = set()
     secret_pattern = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 

@@ -136,3 +136,33 @@ export async function adminGetUserUsage(
     { method: "GET" },
   );
 }
+
+export type WorkflowBuilderIssuePublic = {
+  id: string;
+  workflowId: string;
+  runId: string;
+  runStatus: string;
+  classification: string;
+  patchApplied: boolean;
+  issues: Array<{
+    issue_type?: string;
+    node_type?: string;
+    node_label?: string;
+    error_type?: string | null;
+    error_category?: string | null;
+  }>;
+  explanation: string | null;
+  fixInstruction: string | null;
+  requiredAction: string | null;
+  workflowName: string | null;
+  createdAt: string;
+};
+
+export async function adminListWorkflowBuilderIssues(
+  limit = 100,
+): Promise<WorkflowBuilderIssuePublic[]> {
+  return apiFetch<WorkflowBuilderIssuePublic[]>(
+    `/admin/workflow-builder-issues?limit=${limit}`,
+    { method: "GET" },
+  );
+}
