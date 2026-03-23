@@ -684,3 +684,28 @@ model MeetingDeployment {
   @@index([userId, createdAt])
   @@index([deploymentId])
 }
+
+// ---------------------------------------------------------------------------
+// Tool Documentation RAG — embeddings stored in MongoDB
+// ---------------------------------------------------------------------------
+
+/// Tracks the content hash of TOOLS_DOCUMENTATION.md so we only re-index on change.
+model ToolDocMeta {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  key       String   @unique // always "tools_doc_hash"
+  hash      String   // MD5 of the file content
+  chunkCount Int
+  updatedAt DateTime @updatedAt
+}
+
+/// Individual chunks of tool documentation with their embedding vectors.
+model ToolDocChunk {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  toolName  String   // e.g. "gmail_send", or "section:HTTP & Web"
+  heading   String   // section heading for display
+  content   String   // the raw markdown chunk
+  embedding Json     // float[] stored as JSON array (1536 dims)
+  createdAt DateTime @default(now())
+
+  @@index([toolName])
+}

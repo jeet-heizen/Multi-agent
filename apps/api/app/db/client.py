@@ -35,6 +35,12 @@ async def prisma_lifespan(_: object) -> AsyncIterator[None]:
         except Exception as exc:
             logger.warning("init_scheduler failed (non-fatal): %s", exc)
 
+        try:
+            from app.services.tool_docs_index_service import check_and_reindex_tool_docs
+            await check_and_reindex_tool_docs()
+        except Exception as exc:
+            logger.warning("check_and_reindex_tool_docs failed (non-fatal): %s", exc)
+
         yield
     finally:
         from app.services.cron_service import shutdown_scheduler

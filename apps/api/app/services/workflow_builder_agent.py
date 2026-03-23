@@ -143,7 +143,7 @@ Given a user's workflow request and their platform capabilities, analyse it and 
 
 Return ONLY valid JSON (no markdown):
 {
-  "needs_clarification": <true if 2+ important details are genuinely ambiguous, else false>,
+  "needs_clarification": <true if ANY important detail is missing or ambiguous — e.g. trigger type, frequency, which service/tool to use, input sources, output destination, specific values like emails/URLs/thresholds — set true>,
   "questions": [
     {
       "id": "q1",
@@ -157,9 +157,15 @@ Return ONLY valid JSON (no markdown):
 }
 
 Rules:
-- Only ask questions if genuinely ambiguous (trigger type, key service choice, output destination).
+- Default to asking clarification questions. A well-built workflow needs precise details. Ask about:
+  * Trigger type (manual vs scheduled) and frequency if not specified
+  * Which specific tool/service to use when multiple options exist
+  * Input parameters, thresholds, or filters the user didn't specify
+  * Where to send output (email, notification, Slack, etc.) if not stated
+  * Any missing concrete values (recipient emails, search queries, URLs, etc.)
 - NEVER ask for the user's email or timezone — these are already known.
-- Max 3 questions, each with 2-4 options, last option always "C/D: Other".
+- Ask 1-3 questions, each with 2-4 options, last option always "C/D: Other".
+- Only skip clarification (needs_clarification=false) if the request is FULLY specified with no ambiguity at all.
 - search_terms: list 1-3 web search queries to find API docs / integration details for external services mentioned. Empty list if no external services.
 - Keep inferred_intent under 15 words."""
 
@@ -247,9 +253,11 @@ async def _generate_plan(
     agents_info = "\n".join(f'  - name: "{a.get("name")}", id: "{a.get("id")}"' for a in agents_list)
 
     tools_info_lines = []
+    all_tool_names: list[str] = []
     from app.tools.factory import build_tool_registry
     registry = build_tool_registry()
     for t in registry.list_tools():
+        all_tool_names.append(t.name)
         schema = t.input_model.model_json_schema()
         props = schema.get("properties", {})
         required = set(schema.get("required", []))
@@ -259,6 +267,19 @@ async def _generate_plan(
         tools_info_lines.append(f'  "{t.name}": {t.description[:80]} | args: {args_summary}')
 
     tools_info = "\n".join(tools_info_lines[:60])
+
+    # --- RAG: fetch detailed docs for tools most relevant to the user's request ---
+    rag_docs_section = ""
+    try:
+        from app.services.tool_docs_index_service import search_tool_docs
+        rag_results = await search_tool_docs(raw_prompt, limit=8)
+        if rag_results:
+            rag_lines = []
+            for r in rag_results:
+                rag_lines.append(f"### {r['heading']}\n{r['content'].strip()}")
+            rag_docs_section = "\n\n## Detailed Tool Documentation (from RAG search — use these exact parameter names)\n" + "\n\n".join(rag_lines)
+    except Exception as exc:
+        logger.debug("RAG tool doc search failed in _generate_plan: %s", exc)
 
     answers_text = ""
     if answers:
@@ -283,14 +304,23 @@ Create a precise, executable workflow plan as JSON.
 
 ## Available tools (* = required arg)
 {tools_info}
+{rag_docs_section}
+
+## MINIMAL NODES — CRITICAL
+- Use the FEWEST nodes possible. Every node must justify its existence.
+- Typical workflow: 1–3 action nodes. More than 4 action nodes is almost always wrong.
+- Do NOT add: logging nodes, status-check nodes, pass-through nodes, formatting nodes, or unnecessary agent_call nodes that just relay data.
+- If a tool_call already returns the needed data, do NOT add another node to "process" or "format" it unless genuine transformation is required.
+- Combine related work into a single agent_call prompt instead of splitting into multiple agent_call nodes.
+- NEVER add a separate "send result" node if the previous tool already delivers output (e.g. email_send already sends — no need for a notification node after it).
 
 ## Rules
 - Use tool_call nodes for simple deterministic tasks (search, notify, calendar, email)
-- Use agent_call nodes when AI reasoning / text generation is needed
+- Use agent_call nodes ONLY when AI reasoning / text generation is genuinely needed
 - Use api_call when calling an external REST API directly
 - Every workflow starts with a start node and ends with an end node (do NOT include them in nodes list)
 - Give each node a clear descriptive label and purpose
-- For tool_call nodes, include toolName (exact name from list) and args dict with all required args
+- For tool_call nodes, include toolName (exact name from list) and args dict with all required args. Refer to the "Detailed Tool Documentation" section above for exact parameter names, types, and constraints.
 - For agent_call nodes include the agent name in agentId (will be resolved to real ID)
 
 Return ONLY valid JSON:
@@ -475,6 +505,24 @@ async def run_builder(
                 )
             if research_context:
                 build_instruction += f"\n\nResearch context:\n{research_context[:1000]}"
+
+            # --- RAG: Fetch exact docs for tools referenced in the plan ---
+            try:
+                from app.services.tool_docs_index_service import get_tool_docs_for_names
+                planned_tool_names = [
+                    pn["toolName"] for pn in planned_nodes if pn.get("toolName")
+                ]
+                if planned_tool_names:
+                    tool_docs = await get_tool_docs_for_names(planned_tool_names)
+                    if tool_docs:
+                        docs_text = "\n\n".join(
+                            f"### {name}\n{doc.strip()}" for name, doc in tool_docs.items()
+                        )
+                        build_instruction += (
+                            f"\n\n## Detailed Tool Documentation (use these exact parameter names and types):\n{docs_text}"
+                        )
+            except Exception as exc:
+                logger.debug("RAG tool doc fetch failed in run_builder: %s", exc)
 
             await ai_edit_workflow(
                 user_id=user_id,

@@ -452,6 +452,22 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
 
     tools_catalog = "\n\n".join(tool_lines)
 
+    # --- RAG: Enrich with detailed tool documentation for relevant tools ---
+    rag_tool_docs_section = ""
+    try:
+        from app.services.tool_docs_index_service import search_tool_docs
+        rag_results = await search_tool_docs(instruction, limit=10)
+        if rag_results:
+            rag_lines = []
+            for r in rag_results:
+                rag_lines.append(f"### {r['heading']}\n{r['content'].strip()}")
+            rag_tool_docs_section = (
+                "\n\n## Detailed Tool Documentation (from RAG — use these exact parameter names, types, and constraints)\n"
+                + "\n\n".join(rag_lines)
+            )
+    except Exception as exc:
+        logger.debug("RAG tool doc search failed in ai_edit_workflow: %s", exc)
+
     _agents_info_str = agents_info if agents_info else "  (none configured yet)"
     _graph_str = json.dumps(graph, indent=2)
 
@@ -577,7 +593,7 @@ __GRAPH_JSON__
     system_prompt = (
         system_prompt
         .replace("__AGENTS_INFO__", _agents_info_str)
-        .replace("__TOOLS_CATALOG__", tools_catalog)
+        .replace("__TOOLS_CATALOG__", tools_catalog + rag_tool_docs_section)
         .replace("__GRAPH_JSON__", _graph_str)
     )
 
