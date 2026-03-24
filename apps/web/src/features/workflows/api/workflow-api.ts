@@ -61,7 +61,37 @@ export type WorkflowRunPublic = {
   isTrial: boolean;
   startedAt: string;
   finishedAt: string | null;
+  totalCostDollars?: number | null;
+  llmCostDollars?: number | null;
+  xApiCostDollars?: number | null;
 };
+
+type WorkflowRunWire = WorkflowRunPublic & {
+  // Back-compat with alternate server field naming
+  total_cost_dollars?: number | string | null;
+  llm_cost_dollars?: number | string | null;
+  x_api_cost_dollars?: number | string | null;
+};
+
+function coerceNumber(v: unknown): number | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string") {
+    const n = Number.parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function normalizeWorkflowRunCosts(run: WorkflowRunWire): WorkflowRunPublic {
+  return {
+    ...run,
+    totalCostDollars: coerceNumber(run.totalCostDollars ?? run.total_cost_dollars),
+    llmCostDollars: coerceNumber(run.llmCostDollars ?? run.llm_cost_dollars),
+    xApiCostDollars: coerceNumber(run.xApiCostDollars ?? run.x_api_cost_dollars),
+  };
+}
 
 export type WorkflowRunResponse = {
   run: WorkflowRunPublic;
@@ -154,14 +184,20 @@ export async function runWorkflow(
   id: string,
   variables?: Record<string, string>,
 ): Promise<WorkflowRunResponse> {
-  return apiFetch<WorkflowRunResponse>(`/workflows/${id}/run`, {
+  const res = await apiFetch<{ run: WorkflowRunWire; missingSecrets: string[] }>(`/workflows/${id}/run`, {
     method: "POST",
     body: variables ? { variables } : {},
   });
+
+  return {
+    ...res,
+    run: normalizeWorkflowRunCosts(res.run),
+  };
 }
 
 export async function listWorkflowRuns(id: string): Promise<WorkflowRunPublic[]> {
-  return apiFetch<WorkflowRunPublic[]>(`/workflows/${id}/runs`, { method: "GET" });
+  const runs = await apiFetch<WorkflowRunWire[]>(`/workflows/${id}/runs`, { method: "GET" });
+  return runs.map(normalizeWorkflowRunCosts);
 }
 
 export async function rerunWorkflowNode(

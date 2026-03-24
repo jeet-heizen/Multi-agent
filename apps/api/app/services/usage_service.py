@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.core.settings import settings
 from app.db.client import prisma
@@ -60,3 +60,51 @@ async def log_usage(
     )
     logging.debug(log)
     return log
+
+
+async def get_x_api_usage_time_series(
+    user_id: str,
+    days: int = 90,
+) -> list[dict]:
+    """Get X API usage time series by date."""
+    start_date = datetime.now(UTC) - timedelta(days=days)
+
+    logs = await prisma.xapitokenusage.find_many(
+        where={
+            "userId": user_id,
+            "createdAt": {"gte": start_date},
+        },
+        order={"createdAt": "asc"},
+    )
+
+    by_date: dict[str, dict] = {}
+    for log in logs:
+        date_key = log.createdAt.strftime("%Y-%m-%d")
+        if date_key not in by_date:
+            by_date[date_key] = {"date": date_key, "costDollars": 0, "marginDollars": 0, "count": 0}
+        by_date[date_key]["costDollars"] += log.costDollars
+        by_date[date_key]["marginDollars"] += log.marginDollars
+        by_date[date_key]["count"] += 1
+
+    return list(by_date.values())
+
+
+async def get_x_api_usage_summary(
+    user_id: str,
+    days: int = 30,
+) -> dict:
+    """Get X API usage summary with database aggregation."""
+    start_date = datetime.now(UTC) - timedelta(days=days)
+
+    logs = await prisma.xapitokenusage.find_many(
+        where={"userId": user_id, "createdAt": {"gte": start_date}}
+    )
+
+    total_cost = sum(log.costDollars for log in logs)
+    total_margin = sum(log.marginDollars for log in logs)
+
+    return {
+        "totalCostDollars": total_cost,
+        "totalMarginDollars": total_margin,
+        "totalCalls": len(logs),
+    }

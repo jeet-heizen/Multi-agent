@@ -22,31 +22,31 @@ model User {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  refreshTokens     RefreshToken[]
-  secrets           Secret[]
-  agents            Agent[]
-  conversations     Conversation[]
-  skillInstalls     SkillInstall[]
-  configEntries     UserConfig[]
-  agentTemplates    AgentTemplate[]
-  cronJobs          CronJob[]
-  workflows         Workflow[]
-  userTools         UserTool[]
-  dataStores        DataStore[]
-  workflowTemplates WorkflowTemplate[]
-  googleOAuthToken  GoogleOAuthToken?
-  gmailAgentSettings GmailAgentSettings?
-  chatChannels      ChatChannel[]
-  creditLogs        CreditLog[]
-  tokenUsageLogs    TokenUsageLog[]
-  pages             Page[]
-  notifications     Notification[]
-  todos             Todo[]
-  notes             Note[]
-  availabilities    Availability[]
-  eventTypes        EventType[]
-  bookings          Booking[]
-  meetingDeployments MeetingDeployment[]
+  refreshTokens            RefreshToken[]
+  secrets                  Secret[]
+  agents                   Agent[]
+  conversations            Conversation[]
+  skillInstalls            SkillInstall[]
+  configEntries            UserConfig[]
+  agentTemplates           AgentTemplate[]
+  cronJobs                 CronJob[]
+  workflows                Workflow[]
+  userTools                UserTool[]
+  dataStores               DataStore[]
+  workflowTemplates        WorkflowTemplate[]
+  googleOAuthToken         GoogleOAuthToken?
+  gmailAgentSettings       GmailAgentSettings?
+  chatChannels             ChatChannel[]
+  creditLogs               CreditLog[]
+  tokenUsageLogs           TokenUsageLog[]
+  pages                    Page[]
+  notifications            Notification[]
+  todos                    Todo[]
+  notes                    Note[]
+  availabilities           Availability[]
+  eventTypes               EventType[]
+  bookings                 Booking[]
+  meetingDeployments       MeetingDeployment[]
   workflowCreationSessions WorkflowCreationSession[]
   workflowRunFeedbacks     WorkflowRunFeedback[]
   workflowBuilderSessions  WorkflowBuilderSession[]
@@ -87,19 +87,19 @@ model TokenUsageLog {
 }
 
 model UsageEvent {
-  id             String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId         String?  @db.ObjectId
+  id             String  @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String? @db.ObjectId
   conversationId String?
   agentId        String?
 
-  kind           String   // tool_invocation | skill_invocation | workflow_run | cron_job_run | delegation | library_add
-  name           String?  // toolName / skillName / delegatedAgentName / templateName
-  targetType     String?  // tool | skill | workflow | cronJob | agent | workflowTemplate | agentTemplate
-  targetId       String?
-  status         String   @default("ok") // ok | error
+  kind       String // tool_invocation | skill_invocation | workflow_run | cron_job_run | delegation | library_add
+  name       String? // toolName / skillName / delegatedAgentName / templateName
+  targetType String? // tool | skill | workflow | cronJob | agent | workflowTemplate | agentTemplate
+  targetId   String?
+  status     String  @default("ok") // ok | error
 
-  meta           Json?
-  createdAt      DateTime @default(now())
+  meta      Json?
+  createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
   @@index([kind, createdAt])
@@ -223,9 +223,9 @@ model Conversation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  agent    Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  messages Message[]
+  user                     User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent                    Agent                     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  messages                 Message[]
   workflowCreationSessions WorkflowCreationSession[]
 
   @@index([userId])
@@ -305,8 +305,8 @@ model Workflow {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  runs WorkflowRun[]
+  user                     User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs                     WorkflowRun[]
   workflowCreationSessions WorkflowCreationSession[]
   workflowRunFeedbacks     WorkflowRunFeedback[]
 
@@ -314,18 +314,18 @@ model Workflow {
 }
 
 model WorkflowRunFeedback {
-  id               String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId           String   @db.ObjectId
-  workflowId       String   @db.ObjectId
-  runId           String   @db.ObjectId
-  runStatus       String   // "failed" | "partially_completed"
-  classification  String   // "auto_fixable" | "user_action_required"
-  patchApplied    Boolean  @default(false)
-  issues          Json     // sanitized list: [{ issue_type, node_type, node_label, error_type?, error_category? }]
-  explanation     String?
-  fixInstruction  String?
-  requiredAction  String?
-  createdAt       DateTime @default(now())
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  workflowId     String   @db.ObjectId
+  runId          String   @db.ObjectId
+  runStatus      String // "failed" | "partially_completed"
+  classification String // "auto_fixable" | "user_action_required"
+  patchApplied   Boolean  @default(false)
+  issues         Json // sanitized list: [{ issue_type, node_type, node_label, error_type?, error_category? }]
+  explanation    String?
+  fixInstruction String?
+  requiredAction String?
+  createdAt      DateTime @default(now())
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
@@ -336,22 +336,22 @@ model WorkflowRunFeedback {
 }
 
 model WorkflowCreationSession {
-  id                   String    @id @default(auto()) @map("_id") @db.ObjectId
-  userId               String    @db.ObjectId
-  conversationId       String    @db.ObjectId
-  status               String    // clarifying | planning | provisioning | building | verifying | secrets_pending | test_running | completed | failed
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId               String   @db.ObjectId
+  conversationId       String   @db.ObjectId
+  status               String // clarifying | planning | provisioning | building | verifying | secrets_pending | test_running | completed | failed
   rawPrompt            String
-  capabilitiesSnapshot Json      // { agents, tools, skills, connectors }
-  clarificationResult  Json?     // { questions_asked, answers, assumptions }
-  planJson             Json?     // structured plan
-  provisioningResult  Json?     // { agents_created, skills_enabled, checklist }
-  workflowId           String?   @db.ObjectId
-  verificationResult  Json?     // { passed, issues, corrections_made }
-  secretsRequired      String[]  @default([]) // e.g. ["OPENAI_API_KEY", "X_BEARER_TOKEN"]
-  testRunResult        Json?     // { run_id, status, output_summary }
+  capabilitiesSnapshot Json // { agents, tools, skills, connectors }
+  clarificationResult  Json? // { questions_asked, answers, assumptions }
+  planJson             Json? // structured plan
+  provisioningResult   Json? // { agents_created, skills_enabled, checklist }
+  workflowId           String?  @db.ObjectId
+  verificationResult   Json? // { passed, issues, corrections_made }
+  secretsRequired      String[] @default([]) // e.g. ["OPENAI_API_KEY", "X_BEARER_TOKEN"]
+  testRunResult        Json? // { run_id, status, output_summary }
   errorMessage         String?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -406,8 +406,8 @@ model GoogleOAuthToken {
 }
 
 model GmailAgentSettings {
-  id                      String    @id @default(auto()) @map("_id") @db.ObjectId
-  userId                  String    @unique @db.ObjectId
+  id     String @id @default(auto()) @map("_id") @db.ObjectId
+  userId String @unique @db.ObjectId
 
   // Labeling
   labelingEnabled         Boolean   @default(false)
@@ -430,8 +430,8 @@ model GmailAgentSettings {
   lastFollowupProcessedAt DateTime?
 
   // Shared
-  memories                String    @default("")
-  userName                String    @default("")
+  memories String @default("")
+  userName String @default("")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -491,7 +491,7 @@ model Notification {
 model Page {
   id          String   @id @default(auto()) @map("_id") @db.ObjectId
   userId      String   @db.ObjectId
-  slug        String?  // stable key for workflow hub pages (e.g. "earnings-hub")
+  slug        String? // stable key for workflow hub pages (e.g. "earnings-hub")
   title       String
   description String?
   htmlContent String
@@ -550,21 +550,21 @@ model Availability {
 }
 
 model EventType {
-  id              String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId          String   @db.ObjectId
-  slug            String
-  title           String
-  description     String?
-  durationMinutes Int      @default(30)
-  minNoticeHours  Int      @default(1)
-  location        String   @default("video")
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String   @db.ObjectId
+  slug              String
+  title             String
+  description       String?
+  durationMinutes   Int      @default(30)
+  minNoticeHours    Int      @default(1)
+  location          String   @default("video")
   // Meeting Agent configuration for this event type
-  meetingBotEnabled Boolean @default(false)
+  meetingBotEnabled Boolean  @default(false)
   meetingBotConfig  Json?
-  availabilityId  String?  @db.ObjectId
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  availabilityId    String?  @db.ObjectId
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   availability Availability? @relation(fields: [availabilityId], references: [id], onDelete: SetNull)
@@ -590,32 +590,32 @@ model CustomField {
 }
 
 model Booking {
-  id              String    @id @default(auto()) @map("_id") @db.ObjectId
-  eventTypeId     String    @db.ObjectId
-  hostUserId      String    @db.ObjectId
-  guestName       String
-  guestEmail      String
-  guestPhone      String?
-  guestTimezone   String
-  startTime       DateTime
-  endTime         DateTime
-  status          String    @default("confirmed")
-  customFieldData Json?
-  gcalEventId     String?
+  id                    String    @id @default(auto()) @map("_id") @db.ObjectId
+  eventTypeId           String    @db.ObjectId
+  hostUserId            String    @db.ObjectId
+  guestName             String
+  guestEmail            String
+  guestPhone            String?
+  guestTimezone         String
+  startTime             DateTime
+  endTime               DateTime
+  status                String    @default("confirmed")
+  customFieldData       Json?
+  gcalEventId           String?
   // Meeting Agent / meeting-bot integration fields
-  meetingDeploymentId String?   // external deployment id from meeting-bot service
-  meetingBotName      String?   // bot display name used for this meeting
-  meetingBotStatus    String?   // e.g. deployed | joined | completed | failed
-  recordingStatus     String?   // e.g. pending | available | failed
-  recordingUrl        String?   // S3 or proxy URL for the recording
-  recordingDurationMs Int?      // duration of the recording in milliseconds
-  recordingParticipants Json?   // array of participants as returned by meeting-bot
-  transcriptStatus    String?   // pending | processing | completed | failed
-  transcriptJson      Json?     // raw transcript + optional segments
-  summaryJson         Json?     // structured summary (bullets, decisions, action items)
-  cancelledAt     DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  meetingDeploymentId   String? // external deployment id from meeting-bot service
+  meetingBotName        String? // bot display name used for this meeting
+  meetingBotStatus      String? // e.g. deployed | joined | completed | failed
+  recordingStatus       String? // e.g. pending | available | failed
+  recordingUrl          String? // S3 or proxy URL for the recording
+  recordingDurationMs   Int? // duration of the recording in milliseconds
+  recordingParticipants Json? // array of participants as returned by meeting-bot
+  transcriptStatus      String? // pending | processing | completed | failed
+  transcriptJson        Json? // raw transcript + optional segments
+  summaryJson           Json? // structured summary (bullets, decisions, action items)
+  cancelledAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   eventType EventType @relation(fields: [eventTypeId], references: [id], onDelete: Cascade)
   hostUser  User      @relation(fields: [hostUserId], references: [id], onDelete: Cascade)
@@ -664,20 +664,20 @@ model WorkflowBuilderSession {
 }
 
 model MeetingDeployment {
-  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId             String   @db.ObjectId
-  deploymentId       String
-  meetingUrl         String
-  botName            String?
-  status             String?   // deployed | completed | failed
-  recordingStatus    String?   // pending | available | failed
-  recordingUrl       String?
+  id                  String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId              String   @db.ObjectId
+  deploymentId        String
+  meetingUrl          String
+  botName             String?
+  status              String? // deployed | completed | failed
+  recordingStatus     String? // pending | available | failed
+  recordingUrl        String?
   recordingDurationMs Int?
-  transcriptStatus   String?   // pending | processing | completed | failed
-  transcriptJson     Json?
-  summaryJson        Json?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  transcriptStatus    String? // pending | processing | completed | failed
+  transcriptJson      Json?
+  summaryJson         Json?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -686,25 +686,53 @@ model MeetingDeployment {
 }
 
 // ---------------------------------------------------------------------------
+// X API Usage Tracking
+// ---------------------------------------------------------------------------
+
+enum XApiOperation {
+  TWITTER_SEARCH
+  TWITTER_FETCH_TWEET
+  TWITTER_USER_TIMELINE
+  TWITTER_BATCH_LOOKUP
+  TWITTER_CONVERSATION_COUNT
+}
+
+model XApiTokenUsage {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  conversationId String?
+  agentId        String?
+  operation      String
+  costDollars    Float
+  marginDollars  Float
+  meta           Json?
+  createdAt      DateTime @default(now())
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([userId, operation])
+}
+
+// ---------------------------------------------------------------------------
 // Tool Documentation RAG — embeddings stored in MongoDB
 // ---------------------------------------------------------------------------
 
 /// Tracks the content hash of TOOLS_DOCUMENTATION.md so we only re-index on change.
 model ToolDocMeta {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  key       String   @unique // always "tools_doc_hash"
-  hash      String   // MD5 of the file content
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  key        String   @unique // always "tools_doc_hash"
+  hash       String // MD5 of the file content
   chunkCount Int
-  updatedAt DateTime @updatedAt
+  updatedAt  DateTime @updatedAt
 }
 
 /// Individual chunks of tool documentation with their embedding vectors.
 model ToolDocChunk {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  toolName  String   // e.g. "gmail_send", or "section:HTTP & Web"
-  heading   String   // section heading for display
-  content   String   // the raw markdown chunk
-  embedding Json     // float[] stored as JSON array (1536 dims)
+  toolName  String // e.g. "gmail_send", or "section:HTTP & Web"
+  heading   String // section heading for display
+  content   String // the raw markdown chunk
+  embedding Json // float[] stored as JSON array (1536 dims)
   createdAt DateTime @default(now())
 
   @@index([toolName])

@@ -11,13 +11,22 @@ import {
   getUsageDetails,
   getUsageRankings,
   getUsageTimeSeries,
+  getXApiUsageDetails,
+  getXApiUsageSummary,
+  getXApiUsageTimeSeries,
 } from "@/features/usage/api/usage-api";
 import type {
   RankedIdItem,
   TokenUsageLogPublicUser,
   UsageRankingsResponse,
   UsageTimeSeriesExtendedPoint,
+  XApiTokenUsageLogPublicUser,
+  XApiUsageTimeSeriesResponse,
+  XApiUsageSummary,
 } from "@/features/usage/api/usage-api";
+
+import { listWorkflows } from "@/features/workflows/api/workflow-api";
+import type { WorkflowPublic } from "@/features/workflows/api/workflow-api";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -208,68 +217,51 @@ function MonthlyBarChart(props: {
   );
 }
 
-// ── Top Recurring Jobs ───────────────────────────────────────────────────────
+// ── Top Scheduled Workflows (Cron Trigger) ──────────────────────────────────
 
-function TopRecurringJobs(props: {
-  cronJobs: RankedIdItem[];
-  totalCronCostCents: number;
+function TopScheduledWorkflows(props: {
+  workflows: WorkflowPublic[];
+  rankings: RankedIdItem[];
 }): React.JSX.Element {
-  const { cronJobs, totalCronCostCents } = props;
+  const { workflows, rankings } = props;
 
-  const topN = cronJobs.slice(0, 10);
-  const othersCount = Math.max(0, cronJobs.length - 10);
-  const totalRunCount = cronJobs.reduce((acc, j) => acc + j.count, 0);
+  const cronWorkflowIds = React.useMemo(() => {
+    const s = new Set<string>();
+    for (const w of workflows) {
+      if (w.triggerType === "cron" && w.enabled) s.add(w.id);
+    }
+    return s;
+  }, [workflows]);
 
-  const estimateCost = (runCount: number): number => {
-    if (totalRunCount === 0 || totalCronCostCents === 0) return 0;
-    return (runCount / totalRunCount) * totalCronCostCents;
-  };
+  const rows = React.useMemo(() => {
+    const filtered = rankings.filter((r) => cronWorkflowIds.has(r.id));
+    filtered.sort((a, b) => b.count - a.count);
+    return filtered.slice(0, 10);
+  }, [rankings, cronWorkflowIds]);
 
-  const topNCost = topN.reduce((acc, j) => acc + estimateCost(j.count), 0);
-  const othersCents = Math.max(0, totalCronCostCents - topNCost);
-
-  if (topN.length === 0) {
+  if (rows.length === 0) {
     return (
       <div className="py-8 text-center text-sm text-muted-foreground">
-        No recurring jobs found in the last 30 days.
+        No scheduled workflow runs found in the last 30 days.
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      {topN.map((job, idx) => {
-        const name = job.name ?? job.id.slice(0, 12);
-        const estCost = estimateCost(job.count);
-        return (
-          <div key={job.id} className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-xs text-muted-foreground w-5 shrink-0 text-right">
-                {idx + 1}.
-              </span>
-              <span className="text-sm text-foreground truncate">{name}</span>
-            </div>
-            <div className="flex items-center gap-4 shrink-0">
-              <span className="text-xs text-muted-foreground font-mono">
-                {job.count.toLocaleString()} runs
-              </span>
-              <span className="text-sm font-mono text-foreground w-16 text-right">
-                {totalCronCostCents > 0 ? fmt$(estCost) : "—"}
-              </span>
-            </div>
+      {rows.map((wf, idx) => (
+        <div key={wf.id} className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-xs text-muted-foreground w-5 shrink-0 text-right">
+              {idx + 1}.
+            </span>
+            <span className="text-sm text-foreground truncate">{wf.name ?? wf.id.slice(0, 12)}</span>
           </div>
-        );
-      })}
-      {othersCount > 0 && (
-        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border/50">
-          <span className="text-xs text-muted-foreground italic pl-8">
-            Others ({othersCount} jobs)
-          </span>
-          <span className="text-sm font-mono text-muted-foreground w-16 text-right">
-            {totalCronCostCents > 0 ? fmt$(othersCents) : "—"}
+          <span className="text-xs text-muted-foreground font-mono shrink-0">
+            {wf.count.toLocaleString()} runs
           </span>
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -279,15 +271,19 @@ function TopRecurringJobs(props: {
 const RECENT_DAYS_OPTIONS = [7, 14, 30] as const;
 type RecentDaysOption = (typeof RECENT_DAYS_OPTIONS)[number];
 
+type RecentActivityItem =
+  | { kind: "llm"; log: TokenUsageLogPublicUser }
+  | { kind: "x_api"; log: XApiTokenUsageLogPublicUser };
+
 function RecentActivityTable(props: {
-  logs: TokenUsageLogPublicUser[];
+  items: RecentActivityItem[];
   totalCount: number;
   onSeeMore: () => void;
   recentDays: RecentDaysOption;
   onChangeDays: (d: RecentDaysOption) => void;
   busy: boolean;
 }): React.JSX.Element {
-  const { logs, totalCount, onSeeMore, recentDays, onChangeDays, busy } = props;
+  const { items, totalCount, onSeeMore, recentDays, onChangeDays, busy } = props;
 
   return (
     <div>
@@ -327,10 +323,10 @@ function RecentActivityTable(props: {
             </tr>
           </thead>
           <tbody className="divide-y divide-border/30">
-            {logs.map((l) => (
-              <tr key={l.id} className="hover:bg-muted/20 transition-colors">
+            {items.map((it) => (
+              <tr key={`${it.kind}:${it.log.id}`} className="hover:bg-muted/20 transition-colors">
                 <td className="py-2.5 px-2 text-muted-foreground font-mono whitespace-nowrap">
-                  {new Date(l.createdAt).toLocaleString(undefined, {
+                  {new Date(it.log.createdAt).toLocaleString(undefined, {
                     month: "short",
                     day: "numeric",
                     hour: "2-digit",
@@ -338,19 +334,39 @@ function RecentActivityTable(props: {
                   })}
                 </td>
                 <td className="py-2.5 px-2">
-                  <span className="text-foreground">
-                    {l.provider}:{l.model}
-                  </span>
-                  <Badge variant="secondary" className="ml-2 text-[10px] py-0 h-4">
-                    {l.category}
-                  </Badge>
+                  {it.kind === "llm" ? (
+                    <>
+                      <span className="text-foreground">
+                        {it.log.provider}:{it.log.model}
+                      </span>
+                      <Badge variant="secondary" className="ml-2 text-[10px] py-0 h-4">
+                        {it.log.category}
+                      </Badge>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-teal-400 font-medium">X API</span>
+                      <Badge
+                        variant="secondary"
+                        className="ml-2 text-[10px] py-0 h-4 bg-teal-500/20 text-teal-400 border-teal-500/30"
+                      >
+                        {it.log.operation}
+                      </Badge>
+                    </>
+                  )}
                 </td>
-                <td className="py-2.5 px-2 text-right font-mono text-foreground">
-                  {fmtActivity$(l.costCents)}
-                </td>
+                {it.kind === "llm" ? (
+                  <td className="py-2.5 px-2 text-right font-mono text-foreground">
+                    {fmtActivity$(it.log.costCents)}
+                  </td>
+                ) : (
+                  <td className="py-2.5 px-2 text-right font-mono text-teal-400">
+                    ${it.log.costDollars.toFixed(4)}
+                  </td>
+                )}
               </tr>
             ))}
-            {logs.length === 0 && (
+            {items.length === 0 && (
               <tr>
                 <td colSpan={3} className="py-8 text-center text-muted-foreground">
                   No activity found.
@@ -360,13 +376,13 @@ function RecentActivityTable(props: {
           </tbody>
         </table>
       </div>
-      {logs.length < totalCount && (
+      {items.length < totalCount && (
         <button
           onClick={onSeeMore}
           disabled={busy}
           className="w-full mt-4 py-2.5 text-[10px] font-bold text-muted-foreground hover:text-foreground disabled:opacity-50 transition uppercase border border-dashed border-border rounded-lg"
         >
-          See More Activity ({(totalCount - logs.length).toLocaleString()} more)
+          See More Activity ({(totalCount - items.length).toLocaleString()} more)
         </button>
       )}
     </div>
@@ -388,12 +404,16 @@ export default function UsagePage(): React.JSX.Element {
   const [monthlySliderMonths, setMonthlySliderMonths] = React.useState(3);
 
   const [recentDays, setRecentDays] = React.useState<RecentDaysOption>(7);
-  const [recentOffset, setRecentOffset] = React.useState(0);
+  const [recentLimit, setRecentLimit] = React.useState(20);
 
   const [timeSeries, setTimeSeries] = React.useState<UsageTimeSeriesExtendedPoint[]>([]);
   const [rankings, setRankings] = React.useState<UsageRankingsResponse | null>(null);
-  const [recentLogs, setRecentLogs] = React.useState<TokenUsageLogPublicUser[]>([]);
+  const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
+  const [recentItems, setRecentItems] = React.useState<RecentActivityItem[]>([]);
   const [recentTotal, setRecentTotal] = React.useState(0);
+
+  const [xApiSummary, setXApiSummary] = React.useState<XApiUsageSummary | null>(null);
+  const [xApiTimeSeries, setXApiTimeSeries] = React.useState<XApiUsageTimeSeriesResponse | null>(null);
 
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -403,12 +423,14 @@ export default function UsagePage(): React.JSX.Element {
     setBusy(true);
     setError(null);
     try {
-      const [ts, r] = await Promise.all([
+      const [ts, r, wf] = await Promise.all([
         getUsageTimeSeries({ days: 90, tzOffset: new Date().getTimezoneOffset() }),
         getUsageRankings({ days: 30 }),
+        listWorkflows(),
       ]);
       setTimeSeries(ts.points);
       setRankings(r);
+      setWorkflows(Array.isArray(wf) ? wf : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load usage");
     } finally {
@@ -416,12 +438,21 @@ export default function UsagePage(): React.JSX.Element {
     }
   }
 
-  async function loadRecent(days: number, offset: number, append: boolean) {
+  async function loadRecent(days: number, limit: number) {
     setRecentBusy(true);
     try {
-      const d = await getUsageDetails({ days, limit: 20, offset });
-      setRecentLogs((prev) => (append ? [...prev, ...d.logs] : d.logs));
-      setRecentTotal(d.totalCount);
+      const [llm, xapi] = await Promise.all([
+        getUsageDetails({ days, limit, offset: 0 }),
+        getXApiUsageDetails({ days, limit, offset: 0 }),
+      ]);
+
+      const merged: RecentActivityItem[] = [
+        ...llm.logs.map((l) => ({ kind: "llm" as const, log: l })),
+        ...xapi.logs.map((l) => ({ kind: "x_api" as const, log: l })),
+      ].sort((a, b) => new Date(b.log.createdAt).getTime() - new Date(a.log.createdAt).getTime());
+
+      setRecentItems(merged.slice(0, limit));
+      setRecentTotal(llm.totalCount + xapi.totalCount);
     } catch {
       // swallow
     } finally {
@@ -429,17 +460,31 @@ export default function UsagePage(): React.JSX.Element {
     }
   }
 
+  async function loadXApiUsage() {
+    try {
+      const [summary, timeSeries] = await Promise.all([
+        getXApiUsageSummary({ days: 30 }),
+        getXApiUsageTimeSeries({ days: 90 }),
+      ]);
+      setXApiSummary(summary);
+      setXApiTimeSeries(timeSeries);
+    } catch {
+      // swallow - X API might not be configured
+    }
+  }
+
   React.useEffect(() => {
     if (state.status === "unauthenticated") router.replace("/login");
     if (state.status !== "authenticated") return;
     void loadMain();
+    void loadXApiUsage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.status]);
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
-    setRecentOffset(0);
-    void loadRecent(recentDays, 0, false);
+    setRecentLimit(20);
+    void loadRecent(recentDays, 20);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recentDays, state.status]);
 
@@ -452,21 +497,15 @@ export default function UsagePage(): React.JSX.Element {
     [timeSeries, sliderDays],
   );
 
-  // Total cron cost for L30D (for top recurring jobs cost estimation)
-  const cronTotalCents = React.useMemo(
-    () => timeSeries.slice(-30).reduce((acc, p) => acc + p.cronCostCents, 0),
-    [timeSeries],
-  );
-
   const handleSeeMore = () => {
-    const nextOffset = recentOffset + 20;
-    setRecentOffset(nextOffset);
-    void loadRecent(recentDays, nextOffset, true);
+    const nextLimit = recentLimit + 20;
+    setRecentLimit(nextLimit);
+    void loadRecent(recentDays, nextLimit);
   };
 
   const handleChangeDays = (d: RecentDaysOption) => {
     setRecentDays(d);
-    setRecentOffset(0);
+    setRecentLimit(20);
   };
 
   return (
@@ -508,6 +547,12 @@ export default function UsagePage(): React.JSX.Element {
                 </span>
               )}
             </div>
+            {xApiSummary && xApiSummary.totalCostDollars > 0 && (
+              <div className="text-sm text-muted-foreground mt-1">
+                <span className="text-teal-400">X API: </span>
+                ${xApiSummary.totalCostDollars.toFixed(4)}
+              </div>
+            )}
           </div>
           <div className="rounded-2xl border border-primary/20 bg-primary/5 p-6">
             <p className="text-xs font-medium text-primary mb-2">
@@ -521,6 +566,12 @@ export default function UsagePage(): React.JSX.Element {
                 Est. bill date: {mtdData.billDate}
               </span>
             </div>
+            {xApiSummary && xApiSummary.totalCostDollars > 0 && (
+              <div className="text-sm text-primary/60 mt-1">
+                <span className="text-teal-400">X API projected: </span>
+                ${(xApiSummary.totalCostDollars / mtdData.dayOfMonth * mtdData.totalDays).toFixed(4)}
+              </div>
+            )}
           </div>
         </div>
 
@@ -596,7 +647,7 @@ export default function UsagePage(): React.JSX.Element {
           )}
 
           {/* Legend */}
-          <div className="flex gap-6 mt-5 pt-4 border-t border-border/50">
+          <div className="flex gap-6 mt-5 pt-4 border-t border-border/50 flex-wrap">
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-sm bg-blue-500 shrink-0" />
               <span className="text-xs font-semibold text-muted-foreground">
@@ -609,29 +660,37 @@ export default function UsagePage(): React.JSX.Element {
                 Recurring Jobs
               </span>
             </div>
+            {xApiSummary && xApiSummary.totalCostDollars > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-sm bg-teal-500 shrink-0" />
+                <span className="text-xs font-semibold text-muted-foreground">
+                  X API
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
         {/* ── Two-column grid ── */}
         <div className="grid gap-6 lg:grid-cols-2">
-          {/* Top Recurring Jobs */}
+          {/* Top Scheduled Workflows */}
           <div className="rounded-2xl border border-border bg-card/50 p-6">
             <div className="flex items-center justify-between border-b border-border pb-4 mb-5">
               <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">
-                Top Recurring Jobs
+                Top Scheduled Workflows
               </h3>
               <span className="text-xs text-muted-foreground">L30D</span>
             </div>
-            <TopRecurringJobs
-              cronJobs={rankings?.cronJobs ?? []}
-              totalCronCostCents={cronTotalCents}
+            <TopScheduledWorkflows
+              workflows={workflows}
+              rankings={rankings?.workflows ?? []}
             />
           </div>
 
           {/* Recent Activity */}
           <div className="rounded-2xl border border-border bg-card/50 p-6">
             <RecentActivityTable
-              logs={recentLogs}
+              items={recentItems}
               totalCount={recentTotal}
               onSeeMore={handleSeeMore}
               recentDays={recentDays}

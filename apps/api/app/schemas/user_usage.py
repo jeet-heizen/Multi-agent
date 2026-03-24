@@ -5,6 +5,22 @@ from datetime import datetime
 from pydantic import BaseModel
 
 
+class XApiTokenUsagePublicUser(BaseModel):
+    id: str
+    operation: str
+    costDollars: float
+    marginDollars: float
+    createdAt: datetime
+    conversationId: str | None = None
+    agentId: str | None = None
+    meta: dict | None = None
+
+
+class XApiUsageDetails(BaseModel):
+    totalCount: int
+    logs: list[XApiTokenUsagePublicUser]
+
+
 class UsageCategoryBreakdown(BaseModel):
     category: str
     inputTokens: int

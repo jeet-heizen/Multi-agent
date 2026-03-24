@@ -2665,6 +2665,16 @@ export default function WorkflowsPage() {
           void listWorkflowRuns(selectedWorkflowId).then((runs) => {
             setRunHistory(runs);
             setSelectedRunId(event.runId);
+
+            const actual = runs.find((r) => r.id === event.runId);
+            if (actual) {
+              setLastRun({
+                ...actual,
+                // Keep the live output we collected from the stream
+                output: accOutputs,
+                isTrial: dryRun,
+              });
+            }
           }).catch(() => {});
           setViewMode("runs");
           if (dryRun) setShowCostEstimate(true);
@@ -3870,6 +3880,10 @@ export default function WorkflowsPage() {
                   </button>
                 )}
                 {runHistory.map((run) => {
+                  const totalCost =
+                    typeof run.totalCostDollars === "number" && Number.isFinite(run.totalCostDollars)
+                      ? run.totalCostDollars
+                      : null;
                   const statusColor =
                     run.status === "completed"
                       ? "bg-green-500"
@@ -3901,6 +3915,11 @@ export default function WorkflowsPage() {
                           <Badge variant="outline" className="text-[9px] px-1 py-0 border-blue-500/40 text-blue-400">
                             Trial
                           </Badge>
+                        )}
+                        {totalCost !== null && (
+                          <span className="ml-2 text-[10px] bg-orange-500/20 text-orange-400 px-1.5 py-0.5 rounded">
+                            ${totalCost.toFixed(4)}
+                          </span>
                         )}
                         <span className="ml-auto text-[10px] text-muted-foreground shrink-0">
                           {formatDuration(run.startedAt, run.finishedAt)}
@@ -4001,11 +4020,30 @@ export default function WorkflowsPage() {
             })()}
 
             {selectedRun || (running && lastRun) ? (() => {
-              const displayRun = selectedRun ?? lastRun!;
-              const isLive = running && displayRun.id === lastRun?.id;
-              const outputEntries = Object.entries(displayRun.output ?? {});
-              const totalSteps = outputEntries.length;
-              const completedSteps = outputEntries.filter(([, o]) => o.status === "completed").length;
+              const fallbackFromHistory =
+                !selectedRun && lastRun
+                  ? (runHistory.find((r) => r.id === lastRun.id) ?? null)
+                  : null;
+
+               const displayRun = selectedRun ?? fallbackFromHistory ?? lastRun!;
+               const isLive = running && displayRun.id === lastRun?.id;
+               const outputEntries = Object.entries(displayRun.output ?? {});
+               const totalSteps = outputEntries.length;
+               const completedSteps = outputEntries.filter(([, o]) => o.status === "completed").length;
+
+               const totalCost =
+                 typeof displayRun.totalCostDollars === "number" && Number.isFinite(displayRun.totalCostDollars)
+                   ? displayRun.totalCostDollars
+                   : null;
+               const llmCost =
+                 typeof displayRun.llmCostDollars === "number" && Number.isFinite(displayRun.llmCostDollars)
+                   ? displayRun.llmCostDollars
+                   : null;
+               const xApiCost =
+                 typeof displayRun.xApiCostDollars === "number" && Number.isFinite(displayRun.xApiCostDollars)
+                   ? displayRun.xApiCostDollars
+                   : null;
+               const hasAnyCost = totalCost !== null || llmCost !== null || xApiCost !== null;
               const statusColor =
                 displayRun.status === "completed"
                   ? "border-green-500/40 bg-green-500/5"
@@ -4063,7 +4101,28 @@ export default function WorkflowsPage() {
                       </span>
                       <span className="flex items-center gap-1">
                         <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-                        0 AI credits
+                        {hasAnyCost ? (
+                          <span className="flex items-center gap-2">
+                            {totalCost !== null && (
+                              <span>
+                                <span className="text-muted-foreground">Total </span>
+                                <span className="text-foreground">${totalCost.toFixed(4)}</span>
+                              </span>
+                            )}
+                            {llmCost !== null && llmCost > 0 && (
+                              <span>
+                                <span className="text-muted-foreground">LLM </span>
+                                <span className="text-foreground">${llmCost.toFixed(4)}</span>
+                              </span>
+                            )}
+                            {xApiCost !== null && xApiCost > 0 && (
+                              <span>
+                                <span className="text-muted-foreground">X API </span>
+                                <span className="text-foreground">${xApiCost.toFixed(4)}</span>
+                              </span>
+                            )}
+                          </span>
+                        ) : null}
                       </span>
                       <div className="ml-auto flex items-center gap-2">
                         <Button
@@ -4080,6 +4139,31 @@ export default function WorkflowsPage() {
                         </Button>
                       </div>
                     </div>
+                    {hasAnyCost && (
+                      <div className="border-t border-border/50 pt-3 mt-3">
+                        <div className="text-xs font-medium text-muted-foreground mb-2">Costs</div>
+                        <div className="flex gap-4 text-sm">
+                          {llmCost !== null && llmCost > 0 && (
+                            <div>
+                              <span className="text-muted-foreground">LLM: </span>
+                              <span className="text-foreground">${llmCost.toFixed(4)}</span>
+                            </div>
+                          )}
+                          {xApiCost !== null && xApiCost > 0 && (
+                            <div>
+                              <span className="text-orange-400">X API: </span>
+                              <span className="text-orange-400">${xApiCost.toFixed(4)}</span>
+                            </div>
+                          )}
+                          {totalCost !== null && (
+                            <div className="font-medium">
+                              <span className="text-foreground">Total: </span>
+                              <span className="text-foreground">${totalCost.toFixed(4)}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Cost estimate banner — shown after trial run */}

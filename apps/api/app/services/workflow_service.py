@@ -365,11 +365,7 @@ async def generate_workflow_description(*, user_id: str, workflow_id: str) -> ob
         "describing what the workflow does. Be specific and action-oriented. "
         "Return ONLY the description sentence — no quotes, no punctuation at the end, no extra text."
     )
-    user_msg = (
-        f"Workflow name: {wf.name}\n"
-        f"Trigger: {trigger}\n"
-        f"Steps: {nodes_text}"
-    )
+    user_msg = f"Workflow name: {wf.name}\nTrigger: {trigger}\nSteps: {nodes_text}"
 
     usage = RunUsageTracker()
     provider, model_name = resolve_provider_model(config=None)
@@ -456,6 +452,7 @@ async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) 
     rag_tool_docs_section = ""
     try:
         from app.services.tool_docs_index_service import search_tool_docs
+
         rag_results = await search_tool_docs(instruction, limit=10)
         if rag_results:
             rag_lines = []
@@ -591,8 +588,7 @@ __GRAPH_JSON__
     - `twitter_conversation_count`: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')"""
 
     system_prompt = (
-        system_prompt
-        .replace("__AGENTS_INFO__", _agents_info_str)
+        system_prompt.replace("__AGENTS_INFO__", _agents_info_str)
         .replace("__TOOLS_CATALOG__", tools_catalog + rag_tool_docs_section)
         .replace("__GRAPH_JSON__", _graph_str)
     )
@@ -663,7 +659,7 @@ __GRAPH_JSON__
         raw2 = raw2.strip()
         for fence in ("```json", "```"):
             if raw2.startswith(fence):
-                raw2 = raw2[len(fence):]
+                raw2 = raw2[len(fence) :]
         if raw2.endswith("```"):
             raw2 = raw2[:-3]
         raw2 = _sanitize_json_control_chars(raw2.strip())
@@ -773,7 +769,11 @@ async def rerun_workflow_node(
     variables = {**_get_builtin_variables(), **variables}
 
     result = await _execute_single_node(
-        user_id=user_id, node=node, node_outputs=previous_outputs, variables=variables, workflow_name=wf.name
+        user_id=user_id,
+        node=node,
+        node_outputs=previous_outputs,
+        variables=variables,
+        workflow_name=wf.name,
     )
     return result
 
@@ -873,7 +873,10 @@ async def run_workflow(
 
             final_status = (
                 "failed"
-                if any(isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values())
+                if any(
+                    isinstance(v, dict) and v.get("status") == "failed"
+                    for v in node_outputs.values()
+                )
                 else "completed"
             )
             run = await prisma.workflowrun.update(
@@ -1067,7 +1070,10 @@ async def stream_workflow_run(
 
             final_status = (
                 "failed"
-                if any(isinstance(v, dict) and v.get("status") == "failed" for v in node_outputs.values())
+                if any(
+                    isinstance(v, dict) and v.get("status") == "failed"
+                    for v in node_outputs.values()
+                )
                 else "completed"
             )
             run = await prisma.workflowrun.update(
@@ -1172,7 +1178,11 @@ async def _execute_single_node(
         return {"status": "completed"}
     if node_type == "agent_call":
         return await _execute_agent_node(
-            user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables, workflow_name=workflow_name
+            user_id=user_id,
+            node=node,
+            previous_outputs=node_outputs,
+            variables=variables,
+            workflow_name=workflow_name,
         )
     if node_type == "tool_call":
         return await _execute_tool_node(
@@ -1263,7 +1273,11 @@ def _render(value: Any, previous_outputs: dict[str, Any], variables: dict[str, A
         for match in node_vars_pattern.finditer(rendered):
             var_name = match.group(1)
             if var_name in variables:
-                str_val = str(variables[var_name]) if not isinstance(variables[var_name], str) else variables[var_name]
+                str_val = (
+                    str(variables[var_name])
+                    if not isinstance(variables[var_name], str)
+                    else variables[var_name]
+                )
                 rendered = rendered.replace(match.group(0), str_val)
 
         # Replace user-defined variables: {{variableName}}
@@ -1469,10 +1483,13 @@ async def _execute_agent_node(
         )
 
         from app.services.chat_run_service import build_conversation_turn_app
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
         from app.llm.langgraph.supervisor import stream_events_from_app
+        from app.services.usage_service import log_usage
 
+        usage = RunUsageTracker()
         app, input_state = await build_conversation_turn_app(
-            user_id=user_id, conversation_id=conversation.id
+            user_id=user_id, conversation_id=conversation.id, usage_tracker=usage
         )
 
         acc: list[str] = []
@@ -1481,6 +1498,21 @@ async def _execute_agent_node(
                 acc.append(ev["value"])
 
         result = "".join(acc).strip()
+
+        try:
+            for totals in usage.grouped().values():
+                await log_usage(
+                    user_id=user_id,
+                    provider=totals.provider,
+                    model=totals.model,
+                    input_tokens=totals.input_tokens,
+                    output_tokens=totals.output_tokens,
+                    conversation_id=conversation.id,
+                    agent_id=agent_id,
+                    reason="workflow",
+                )
+        except Exception:
+            logger.exception("Failed to log token usage for workflow agent node %s", node.get("id"))
 
         # If streaming produced no tokens, fall back to reading the last assistant message
         # that the agent wrote to the conversation (some providers/models don't stream)
@@ -1601,7 +1633,11 @@ async def _execute_tool_node(
         return {"output": result, "status": tool_status, "_input": tool_input}
     except Exception as exc:
         logger.exception("Tool call failed for node %s", node.get("id"))
-        return {"error": str(exc), "status": "failed", "_input": {"tool_name": tool_name, "args": rendered_args}}
+        return {
+            "error": str(exc),
+            "status": "failed",
+            "_input": {"tool_name": tool_name, "args": rendered_args},
+        }
 
 
 async def _execute_api_call_node(
@@ -1734,7 +1770,11 @@ async def test_workflow_node(
         try:
             rendered = _render(condition_expr, dummy_previous, dummy_vars)
             result = _evaluate_condition(rendered)
-            return {"ok": True, "result": f"Expression evaluates to {result}", "node_type": node_type}
+            return {
+                "ok": True,
+                "result": f"Expression evaluates to {result}",
+                "node_type": node_type,
+            }
         except Exception as exc:
             return {"ok": False, "error": str(exc), "node_type": node_type}
 
@@ -1742,26 +1782,47 @@ async def test_workflow_node(
     if node_type == "agent_call":
         raw_agent_id = data.get("agentId")
         if not raw_agent_id:
-            return {"ok": False, "error": "No agentId configured on agent_call node", "node_type": node_type}
+            return {
+                "ok": False,
+                "error": "No agentId configured on agent_call node",
+                "node_type": node_type,
+            }
         resolved = await _resolve_agent_id(str(raw_agent_id), user_id)
         if not resolved:
-            return {"ok": False, "error": f"Agent '{raw_agent_id}' not found in user's agents", "node_type": node_type}
+            return {
+                "ok": False,
+                "error": f"Agent '{raw_agent_id}' not found in user's agents",
+                "node_type": node_type,
+            }
         prompt = data.get("prompt") or ""
         if not prompt.strip():
             return {"ok": False, "error": "Agent prompt is empty", "node_type": node_type}
-        return {"ok": True, "result": f"Agent '{raw_agent_id}' resolved to id={resolved}", "node_type": node_type}
+        return {
+            "ok": True,
+            "result": f"Agent '{raw_agent_id}' resolved to id={resolved}",
+            "node_type": node_type,
+        }
 
     # tool_call — validate tool exists and args schema is satisfied
     if node_type == "tool_call":
         tool_name = data.get("toolName")
         if not tool_name:
-            return {"ok": False, "error": "No toolName configured on tool_call node", "node_type": node_type}
+            return {
+                "ok": False,
+                "error": "No toolName configured on tool_call node",
+                "node_type": node_type,
+            }
         try:
             from app.tools.factory import build_tool_registry
+
             registry = build_tool_registry()
             tool = registry.get_tool(str(tool_name))
             if tool is None:
-                return {"ok": False, "error": f"Tool '{tool_name}' does not exist in the registry", "node_type": node_type}
+                return {
+                    "ok": False,
+                    "error": f"Tool '{tool_name}' does not exist in the registry",
+                    "node_type": node_type,
+                }
             # Check required args are present in node data
             schema = tool.input_model.model_json_schema()
             required_fields = set(schema.get("required", []))
@@ -1773,7 +1834,11 @@ async def test_workflow_node(
                     "error": f"Missing required args for '{tool_name}': {', '.join(missing)}",
                     "node_type": node_type,
                 }
-            return {"ok": True, "result": f"Tool '{tool_name}' exists and required args present", "node_type": node_type}
+            return {
+                "ok": True,
+                "result": f"Tool '{tool_name}' exists and required args present",
+                "node_type": node_type,
+            }
         except Exception as exc:
             return {"ok": False, "error": str(exc), "node_type": node_type}
 
@@ -1781,11 +1846,27 @@ async def test_workflow_node(
     if node_type == "api_call":
         url = data.get("url") or ""
         if not url.strip():
-            return {"ok": False, "error": "No URL configured on api_call node", "node_type": node_type}
+            return {
+                "ok": False,
+                "error": "No URL configured on api_call node",
+                "node_type": node_type,
+            }
         if not (url.startswith("http://") or url.startswith("https://") or url.startswith("{{")):
-            return {"ok": False, "error": f"URL '{url}' does not look like a valid HTTP URL", "node_type": node_type}
+            return {
+                "ok": False,
+                "error": f"URL '{url}' does not look like a valid HTTP URL",
+                "node_type": node_type,
+            }
         method = (data.get("method") or "GET").upper()
-        return {"ok": True, "result": f"{method} {url} — URL syntax looks valid", "node_type": node_type}
+        return {
+            "ok": True,
+            "result": f"{method} {url} — URL syntax looks valid",
+            "node_type": node_type,
+        }
 
     # Unknown node type
-    return {"ok": True, "result": f"Node type '{node_type}' has no specific test", "node_type": node_type}
+    return {
+        "ok": True,
+        "result": f"Node type '{node_type}' has no specific test",
+        "node_type": node_type,
+    }

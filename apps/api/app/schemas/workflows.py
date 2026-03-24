@@ -24,12 +24,13 @@ class WorkflowNodeData(BaseModel):
         if isinstance(v, dict):
             return {k: str(val) if not isinstance(val, str) else val for k, val in v.items()}
         return v
+
     # api_call node fields
     url: str | None = None
-    method: str | None = None          # GET, POST, PUT, DELETE, PATCH
+    method: str | None = None  # GET, POST, PUT, DELETE, PATCH
     apiHeaders: list[dict] | None = None  # [{key: str, value: str}]
-    bodyType: str | None = None         # "none" | "json" | "text"
-    bodyContent: str | None = None      # Raw body string or JSON string
+    bodyType: str | None = None  # "none" | "json" | "text"
+    bodyContent: str | None = None  # Raw body string or JSON string
 
 
 class WorkflowNode(BaseModel):
@@ -93,9 +94,15 @@ class WorkflowRunPublic(BaseModel):
     startedAt: datetime
     finishedAt: datetime | None = None
 
+    # Optional cost attribution (best-effort)
+    totalCostDollars: float | None = None
+    llmCostDollars: float | None = None
+    xApiCostDollars: float | None = None
+
 
 class WorkflowRunResponse(BaseModel):
     """Extended run response that includes pre-run warnings."""
+
     run: WorkflowRunPublic
     missingSecrets: list[str] = []
 
