@@ -1506,10 +1506,14 @@ async def _execute_agent_node(
                         "content": result,
                     }
                 )
-        return {"output": result or "(no output)", "status": "completed"}
+        return {
+            "output": result or "(no output)",
+            "status": "completed",
+            "_input": {"prompt": prompt},
+        }
     except Exception as exc:
         logger.exception("Agent call failed for node %s", node.get("id"))
-        return {"error": str(exc), "status": "failed"}
+        return {"error": str(exc), "status": "failed", "_input": {"prompt": prompt}}
 
 
 async def _execute_tool_node(
@@ -1584,6 +1588,9 @@ async def _execute_tool_node(
                     prelude = f"const workflow_inputs = JSON.parse({repr(inputs_repr)});\n"
                 rendered_args = {**rendered_args, "code": prelude + code}
 
+        # Capture the input args for debugging display (before invoking, in case it fails)
+        tool_input = {"tool_name": tool_name, "args": rendered_args}
+
         result = await registry.invoke(
             name=tool_name,
             ctx=ctx,
@@ -1591,10 +1598,10 @@ async def _execute_tool_node(
         )
         # Respect status reported by the tool itself (e.g. code_execute sets "failed" on non-zero exit)
         tool_status = result.get("status", "completed") if isinstance(result, dict) else "completed"
-        return {"output": result, "status": tool_status}
+        return {"output": result, "status": tool_status, "_input": tool_input}
     except Exception as exc:
         logger.exception("Tool call failed for node %s", node.get("id"))
-        return {"error": str(exc), "status": "failed"}
+        return {"error": str(exc), "status": "failed", "_input": {"tool_name": tool_name, "args": rendered_args}}
 
 
 async def _execute_api_call_node(
@@ -1647,6 +1654,8 @@ async def _execute_api_call_node(
     elif body_type == "text" and body_content:
         body = await _render_with_secrets(body_content, previous_outputs, variables, user_id)
 
+    api_input = {"method": method.upper(), "url": url, "headers": headers, "body": body}
+
     try:
         tool = HttpRequestTool()
         ctx = ToolContext(user_id=user_id, agent_id=None, conversation_id=None)
@@ -1667,10 +1676,11 @@ async def _execute_api_call_node(
             "body": body_val,
             "headers": result.get("headers", {}),
             "output": body_val,  # {{nodeId.output}} returns body text
+            "_input": api_input,
         }
     except Exception as exc:
         logger.exception("API call failed for node %s", node.get("id"))
-        return {"error": str(exc), "status": "failed"}
+        return {"error": str(exc), "status": "failed", "_input": api_input}
 
 
 def _scan_graph_for_secret_refs(graph: dict[str, Any]) -> set[str]:

@@ -75,6 +75,7 @@ export type NodeOutput = {
   error_type?: string;
   condition?: string;
   result?: boolean;
+  _input?: Record<string, unknown>;
 };
 
 // JSON Schema types for tool parameters

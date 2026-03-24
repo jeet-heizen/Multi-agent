@@ -954,6 +954,103 @@ function OutputSection({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+function ExecutionDetailsAccordion({ input, output }: { input: Record<string, unknown>; output: unknown }) {
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <section className="space-y-0">
+      <button
+        className="w-full flex items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-left hover:bg-muted/40 transition-colors"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="text-[10px] text-muted-foreground shrink-0">{open ? "▼" : "▶"}</span>
+        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Execution Details</span>
+        {!open && (
+          <span className="text-[10px] text-muted-foreground ml-auto">Click to expand</span>
+        )}
+      </button>
+      {open && (
+        <div className="rounded-b-md border border-t-0 border-border/50 bg-muted/10 px-4 py-4 space-y-4">
+          {/* Tool / Agent Input */}
+          {input.prompt !== undefined ? (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Agent Prompt</div>
+              <div className="rounded-md bg-muted/30 px-3 py-2 max-h-60 overflow-y-auto">
+                <ValueRenderer value={input.prompt} />
+              </div>
+            </div>
+          ) : (
+            <>
+              {input.tool_name && (
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Tool Name</div>
+                  <div className="rounded-md bg-muted/30 px-3 py-1.5">
+                    <span className="text-sm font-mono text-foreground">{String(input.tool_name)}</span>
+                  </div>
+                </div>
+              )}
+              {input.method && (
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Request</div>
+                  <div className="rounded-md bg-muted/30 px-3 py-1.5">
+                    <span className="text-sm font-mono text-foreground">{String(input.method)} {input.url ? String(input.url) : ""}</span>
+                  </div>
+                </div>
+              )}
+              {input.args !== undefined && input.args !== null && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Input Arguments</div>
+                  <div className="rounded-md bg-muted/30 px-3 py-2 max-h-60 overflow-y-auto">
+                    {typeof input.args === "object" ? (
+                      <JsonAccordion data={input.args} depth={0} />
+                    ) : (
+                      <ValueRenderer value={input.args} />
+                    )}
+                  </div>
+                </div>
+              )}
+              {input.headers && typeof input.headers === "object" && Object.keys(input.headers as object).length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Request Headers</div>
+                  <div className="rounded-md bg-muted/30 px-3 py-2 max-h-40 overflow-y-auto">
+                    <JsonAccordion data={input.headers} depth={0} />
+                  </div>
+                </div>
+              )}
+              {input.body !== undefined && input.body !== null && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Request Body</div>
+                  <div className="rounded-md bg-muted/30 px-3 py-2 max-h-40 overflow-y-auto">
+                    {typeof input.body === "object" ? (
+                      <JsonAccordion data={input.body} depth={0} />
+                    ) : (
+                      <ValueRenderer value={input.body} />
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Raw output */}
+          {output !== undefined && output !== null && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Raw Output</div>
+              <div className="rounded-md bg-muted/30 px-3 py-2 max-h-60 overflow-y-auto">
+                {typeof output === "object" ? (
+                  <JsonAccordion data={output} depth={0} />
+                ) : (
+                  <ValueRenderer value={output} />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function NodeDetailModal({
   nodeId,
   nodeLabel,
@@ -1033,6 +1130,13 @@ function NodeDetailModal({
             {outputVal === undefined && output.status !== "failed" && output.status !== "evaluated" && (
               <OutputSection label="Raw" value={output} />
             )}
+
+            {/* Execution Details accordion — collapsed by default */}
+            {(() => {
+              const execInput = (output as Record<string, unknown>)._input as Record<string, unknown> | undefined;
+              if (!execInput) return null;
+              return <ExecutionDetailsAccordion input={execInput} output={outputVal} />;
+            })()}
           </div>
         </div>
       </DialogContent>
