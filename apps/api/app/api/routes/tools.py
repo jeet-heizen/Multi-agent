@@ -18,4 +18,3 @@ async def list_tools() -> list[dict[str, Any]]:
         }
         for t in registry.list_tools()
     ]
-

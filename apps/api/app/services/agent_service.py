@@ -64,20 +64,34 @@ def _default_sub_skills() -> list[str]:
 
 
 # Tools that are workflow-management internals, not usable inside workflow nodes.
-_WORKFLOW_INTERNAL_TOOLS = frozenset({
-    "workflow_build", "create_workflow", "workflow_run", "workflow_update",
-    "workflow_list", "workflow_list_runs",
-    "request_clarification",
-    "agents_list", "agents_create", "agents_update",
-    "skills_list", "skills_load", "skills_readResource", "skills_invokeCommand",
-    "memory_add", "memory_search", "memory_delete",
-    "conversation_search",
-    "shell_exec",
-    "connectors_status",
-    "web_search",
-    "chat_channels_list",
-    "browser_session_info", "browser_close_session",
-})
+_WORKFLOW_INTERNAL_TOOLS = frozenset(
+    {
+        "workflow_build",
+        "create_workflow",
+        "workflow_run",
+        "workflow_update",
+        "workflow_list",
+        "workflow_list_runs",
+        "request_clarification",
+        "agents_list",
+        "agents_create",
+        "agents_update",
+        "skills_list",
+        "skills_load",
+        "skills_readResource",
+        "skills_invokeCommand",
+        "memory_add",
+        "memory_search",
+        "memory_delete",
+        "conversation_search",
+        "shell_exec",
+        "connectors_status",
+        "web_search",
+        "chat_channels_list",
+        "browser_session_info",
+        "browser_close_session",
+    }
+)
 
 # Ordered category groups for the capabilities block.
 # Each entry: (category_label, priority_note, [tool_names])
@@ -126,10 +140,19 @@ _TOOL_CATEGORIES: list[tuple[str, str, list[str]]] = [
             "data_store",
             "file_read",
             "file_write",
-            "note_create", "note_list", "note_update", "note_delete",
-            "page_create", "page_edit", "page_upsert",
-            "todo_create", "todo_list", "todo_update", "todo_delete",
-            "memory_add", "memory_search",
+            "note_create",
+            "note_list",
+            "note_update",
+            "note_delete",
+            "page_create",
+            "page_edit",
+            "page_upsert",
+            "todo_create",
+            "todo_list",
+            "todo_update",
+            "todo_delete",
+            "memory_add",
+            "memory_search",
         ],
     ),
     (
@@ -818,8 +841,14 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- For updates, show the updated item after making changes.\n"
     )
     bucket_tools = _default_sub_tools() + [
-        "todo_create", "todo_list", "todo_update", "todo_delete",
-        "note_create", "note_list", "note_update", "note_delete",
+        "todo_create",
+        "todo_list",
+        "todo_update",
+        "todo_delete",
+        "note_create",
+        "note_list",
+        "note_update",
+        "note_delete",
     ]
     if existing_bucket is None:
         await prisma.agent.create(
