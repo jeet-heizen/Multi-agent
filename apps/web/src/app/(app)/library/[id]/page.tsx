@@ -18,8 +18,10 @@ import {
 import {
   ReactFlow,
   Background,
+  BackgroundVariant,
   Controls,
   MiniMap,
+  MarkerType,
   type Node,
   type Edge,
 } from "@xyflow/react";
@@ -259,20 +261,23 @@ function LibraryDetailInner(): React.JSX.Element {
       style: {
         background:
           n.type === "start"
-            ? "#22c55e20"
+            ? "oklch(0.65 0.17 160 / 0.08)"
             : n.type === "end"
-              ? "#ef444420"
-              : "#3b82f620",
+              ? "oklch(0.63 0.2 25 / 0.08)"
+              : "oklch(0.55 0.02 260 / 0.12)",
         border: `1px solid ${
           n.type === "start"
-            ? "#22c55e"
+            ? "oklch(0.65 0.17 160 / 0.45)"
             : n.type === "end"
-              ? "#ef4444"
-              : "#3b82f6"
+              ? "oklch(0.63 0.2 25 / 0.45)"
+              : "oklch(1 0 0 / 17%)"
         }`,
-        borderRadius: "8px",
-        padding: "8px 12px",
-        fontSize: "12px",
+        borderRadius: "10px",
+        padding: "10px 12px",
+        fontSize: "13px",
+        fontWeight: 500,
+        color: "var(--foreground)",
+        boxShadow: "none",
       },
     }));
   }, [workflowTemplate]);
@@ -286,7 +291,13 @@ function LibraryDetailInner(): React.JSX.Element {
       sourceHandle: e.sourceHandle ?? undefined,
       label: e.label ?? undefined,
       animated: true,
-      style: { stroke: "#6b7280" },
+      style: { stroke: "oklch(0.62 0.02 265 / 0.42)", strokeWidth: 1.5 },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 12,
+        height: 12,
+        color: "oklch(0.62 0.02 265 / 0.5)",
+      },
     }));
   }, [workflowTemplate]);
 
@@ -501,7 +512,7 @@ function LibraryDetailInner(): React.JSX.Element {
           </div>
         ) : type === "workflow" && workflowTemplate ? (
           /* ═══ Workflow: Flow Preview ═══ */
-          <div className="h-full">
+          <div className="workflow-flow-canvas h-full overflow-hidden rounded-xl">
             <ReactFlow
               nodes={flowNodes}
               edges={flowEdges}
@@ -512,13 +523,21 @@ function LibraryDetailInner(): React.JSX.Element {
               elementsSelectable={false}
               panOnDrag
               zoomOnScroll
+              className="!bg-transparent"
+              defaultEdgeOptions={{
+                type: "smoothstep",
+                style: { strokeWidth: 1.5, stroke: "oklch(0.62 0.02 265 / 0.42)" },
+                markerEnd: {
+                  type: MarkerType.ArrowClosed,
+                  width: 12,
+                  height: 12,
+                  color: "oklch(0.62 0.02 265 / 0.5)",
+                },
+              }}
             >
-              <Background />
-              <Controls showInteractive={false} />
-              <MiniMap
-                nodeStrokeWidth={2}
-                style={{ background: "var(--color-card)" }}
-              />
+              <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="oklch(0.55 0.025 270 / 0.3)" />
+              <Controls showInteractive={false} className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm" />
+              <MiniMap nodeStrokeWidth={2} className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm" />
             </ReactFlow>
           </div>
         ) : (

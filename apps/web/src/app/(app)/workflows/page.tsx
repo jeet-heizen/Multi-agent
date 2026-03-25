@@ -187,6 +187,12 @@ function formatNextRun(cronExpr: string | null): string | null {
 /*  Auto-layout helper                                                         */
 /* -------------------------------------------------------------------------- */
 
+/** Horizontal pitch for layout + overlap checks (keep in sync with node `w-60` + gap). */
+const WORKFLOW_LAYOUT_NODE_WIDTH = 248;
+const WORKFLOW_LAYOUT_H_GAP = 56;
+const WORKFLOW_LAYOUT_NODE_HEIGHT = 128;
+const WORKFLOW_LAYOUT_V_GAP = 72;
+
 function autoLayoutNodes(nodes: Node[], edges: Edge[]): Node[] {
   if (!nodes.length) return nodes;
 
@@ -220,20 +226,16 @@ function autoLayoutNodes(nodes: Node[], edges: Edge[]): Node[] {
     queue = [...new Set(next)];
   }
 
-  // Assign positions — NODE_WIDTH must match the actual rendered width of nodes (w-56 = 224px)
-  const NODE_WIDTH = 224;
-  const NODE_HEIGHT = 80;
-  const H_GAP = 60;
-  const V_GAP = 80;
   const posMap: Record<string, { x: number; y: number }> = {};
 
   layers.forEach((layer, yi) => {
-    const totalWidth = layer.length * NODE_WIDTH + (layer.length - 1) * H_GAP;
+    const totalWidth =
+      layer.length * WORKFLOW_LAYOUT_NODE_WIDTH + (layer.length - 1) * WORKFLOW_LAYOUT_H_GAP;
     const startX = -totalWidth / 2 + 400;
     layer.forEach((id, xi) => {
       posMap[id] = {
-        x: startX + xi * (NODE_WIDTH + H_GAP),
-        y: 80 + yi * (NODE_HEIGHT + V_GAP),
+        x: startX + xi * (WORKFLOW_LAYOUT_NODE_WIDTH + WORKFLOW_LAYOUT_H_GAP),
+        y: 80 + yi * (WORKFLOW_LAYOUT_NODE_HEIGHT + WORKFLOW_LAYOUT_V_GAP),
       };
     });
   });
@@ -244,24 +246,53 @@ function autoLayoutNodes(nodes: Node[], edges: Edge[]): Node[] {
   }));
 }
 
+/** True when every node is at origin (templates) or any same-row pair is closer than layout spacing (overlapping / crowded). */
+function graphNeedsAutoLayout(nodes: Node[]): boolean {
+  if (!nodes.length) return false;
+  const allZero = nodes.every((n) => n.position.x === 0 && n.position.y === 0);
+  if (allZero) return true;
+  const minDx = WORKFLOW_LAYOUT_NODE_WIDTH + WORKFLOW_LAYOUT_H_GAP;
+  const rowTolerance = 64;
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const dy = Math.abs(nodes[i].position.y - nodes[j].position.y);
+      if (dy > rowTolerance) continue;
+      const dx = Math.abs(nodes[i].position.x - nodes[j].position.x);
+      if (dx < minDx) return true;
+    }
+  }
+  return false;
+}
+
+function layoutWorkflowGraph(nodes: Node[], edges: Edge[]): Node[] {
+  return graphNeedsAutoLayout(nodes) ? autoLayoutNodes(nodes, edges) : nodes;
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Custom Node Components                                                     */
 /* -------------------------------------------------------------------------- */
 
 type NodeData = { label: string; executionStatus?: string };
 
+/** Shared shell: crisp border + subtle top inner highlight on dark (Workflow Architect–style). */
+const wfStepCardBase =
+  "relative w-60 rounded-[10px] border bg-card shadow-none backdrop-blur-sm transition-[border-color,box-shadow] duration-200 dark:shadow-[inset_0_1px_0_0_oklch(1_0_0_/9%)]";
+
+const wfActionClass =
+  "text-[14px] font-semibold leading-snug tracking-tight text-foreground line-clamp-2";
+
 function NodeStatusBadge({ status }: { status?: string }) {
   if (!status) return null;
   if (status === "running") return (
-    <span className="ml-auto flex items-center gap-1">
-      <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
+    <span className="flex shrink-0 items-center">
+      <Loader2 className="h-3 w-3 animate-spin text-cyan-400/90" />
     </span>
   );
   if (status === "completed" || status === "evaluated") return (
-    <CheckCircle2 className="ml-auto w-3.5 h-3.5 text-emerald-400 shrink-0" />
+    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400/90" />
   );
   if (status === "failed") return (
-    <XCircle className="ml-auto w-3.5 h-3.5 text-rose-400 shrink-0" />
+    <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400/90" />
   );
   return null;
 }
@@ -270,14 +301,14 @@ function StartNode({ data }: { data: NodeData }) {
   const executing = data.executionStatus === "running";
   const completed = data.executionStatus === "completed";
   return (
-    <div className="relative w-56 flex flex-col items-center">
+    <div className="relative flex w-56 flex-col items-center">
       <div
-        className={`relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-emerald-500 text-white font-semibold text-sm tracking-wide shadow-lg shadow-emerald-500/30 transition-all duration-200${executing ? " animate-pulse shadow-emerald-400/50 shadow-xl" : ""}${completed ? " shadow-emerald-400/50 shadow-xl" : ""}`}
+        className={`relative flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/[0.07] px-4 py-2 text-sm font-semibold text-emerald-700 shadow-none transition-all duration-200 dark:border-emerald-400/45 dark:bg-emerald-500/[0.12] dark:text-emerald-100${executing ? " animate-pulse border-emerald-400/55" : ""}${completed ? " border-emerald-400/50" : ""}`}
       >
-        <Play className="w-3.5 h-3.5 fill-white" />
+        <Play className="h-3.5 w-3.5 fill-current opacity-90" />
         <span>Start</span>
       </div>
-      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-emerald-500 !border-2 !border-background" />
+      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-emerald-500/80" />
     </div>
   );
 }
@@ -285,12 +316,12 @@ function StartNode({ data }: { data: NodeData }) {
 function EndNode({ data }: { data: NodeData }) {
   const completed = data.executionStatus === "completed";
   return (
-    <div className="relative w-56 flex flex-col items-center">
-      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-rose-500 !border-2 !border-background" />
+    <div className="relative flex w-56 flex-col items-center">
+      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-rose-500/80" />
       <div
-        className={`relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-rose-500 text-white font-semibold text-sm tracking-wide shadow-lg shadow-rose-500/30 transition-all duration-200${completed ? " shadow-rose-400/50 shadow-xl" : ""}`}
+        className={`relative flex items-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/[0.07] px-4 py-2 text-sm font-semibold text-rose-700 shadow-none transition-all duration-200 dark:border-rose-400/45 dark:bg-rose-500/[0.12] dark:text-rose-100${completed ? " border-rose-400/50" : ""}`}
       >
-        <Square className="w-3 h-3 fill-white" />
+        <Square className="h-3 w-3 fill-current opacity-90" />
         <span>End</span>
       </div>
     </div>
@@ -304,30 +335,34 @@ function AgentCallNode({ data }: { data: NodeData }) {
   const isRunning = status === "running";
   return (
     <div
-      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+      className={`${wfStepCardBase} ${
         isCompleted
-          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          ? "border-emerald-500/50"
           : isFailed
-          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
-          : isRunning
-          ? "border-indigo-400/70 shadow-indigo-500/20 shadow-xl"
-          : "border-indigo-500/40 shadow-indigo-500/8"
+            ? "border-rose-500/50"
+            : isRunning
+              ? "border-cyan-400/55 shadow-[0_0_24px_-6px_rgba(34,211,238,0.35)] dark:shadow-[0_0_24px_-6px_rgba(34,211,238,0.35),inset_0_1px_0_0_oklch(1_0_0_/10%)]"
+              : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-indigo-500 !border-2 !border-background" />
-      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-indigo-500/8">
-        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-indigo-500/20 flex items-center justify-center">
-          <Bot className="w-3.5 h-3.5 text-indigo-400" />
+      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <div className="flex items-start gap-3 px-4 py-4">
+        <div
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/[0.12] dark:border-indigo-400/35 dark:bg-indigo-500/[0.18]"
+          title="Agent"
+        >
+          <Bot className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-200/95" />
         </div>
-        <span className="text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">Agent Call</span>
+        <div className="min-w-0 flex-1">
+          <p className={wfActionClass}>
+            {data.label || (
+              <span className="text-[13px] font-normal italic text-muted-foreground">Select agent…</span>
+            )}
+          </p>
+        </div>
         <NodeStatusBadge status={status} />
       </div>
-      <div className="px-3 py-2.5">
-        <p className="text-sm font-medium text-foreground truncate leading-snug">
-          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Select agent...</span>}
-        </p>
-      </div>
-      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-indigo-500 !border-2 !border-background" />
+      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
     </div>
   );
 }
@@ -339,30 +374,34 @@ function ToolCallNode({ data }: { data: NodeData }) {
   const isRunning = status === "running";
   return (
     <div
-      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+      className={`${wfStepCardBase} ${
         isCompleted
-          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          ? "border-emerald-500/50"
           : isFailed
-          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
-          : isRunning
-          ? "border-violet-400/70 shadow-violet-500/20 shadow-xl"
-          : "border-violet-500/40 shadow-violet-500/8"
+            ? "border-rose-500/50"
+            : isRunning
+              ? "border-cyan-400/55 shadow-[0_0_24px_-6px_rgba(34,211,238,0.35)] dark:shadow-[0_0_24px_-6px_rgba(34,211,238,0.35),inset_0_1px_0_0_oklch(1_0_0_/10%)]"
+              : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background" />
-      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-violet-500/8">
-        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-violet-500/20 flex items-center justify-center">
-          <Wrench className="w-3.5 h-3.5 text-violet-400" />
+      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <div className="flex items-start gap-3 px-4 py-4">
+        <div
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-violet-400/30 bg-violet-500/[0.12] dark:border-violet-400/35 dark:bg-violet-500/[0.18]"
+          title="Tool"
+        >
+          <Wrench className="h-3.5 w-3.5 text-violet-600 dark:text-violet-200/95" />
         </div>
-        <span className="text-[11px] font-semibold text-violet-400 uppercase tracking-wider">Tool Call</span>
+        <div className="min-w-0 flex-1">
+          <p className={wfActionClass}>
+            {data.label || (
+              <span className="text-[13px] font-normal italic text-muted-foreground">Select tool…</span>
+            )}
+          </p>
+        </div>
         <NodeStatusBadge status={status} />
       </div>
-      <div className="px-3 py-2.5">
-        <p className="text-sm font-medium text-foreground truncate leading-snug">
-          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Select tool...</span>}
-        </p>
-      </div>
-      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background" />
+      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
     </div>
   );
 }
@@ -374,41 +413,45 @@ function ConditionNode({ data }: { data: NodeData }) {
   const isRunning = status === "running";
   return (
     <div
-      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+      className={`${wfStepCardBase} ${
         isEvaluated
-          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          ? "border-emerald-500/50"
           : isFailed
-          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
-          : isRunning
-          ? "border-amber-400/70 shadow-amber-500/20 shadow-xl"
-          : "border-amber-500/40 shadow-amber-500/8"
+            ? "border-rose-500/50"
+            : isRunning
+              ? "border-cyan-400/55 shadow-[0_0_24px_-6px_rgba(34,211,238,0.35)] dark:shadow-[0_0_24px_-6px_rgba(34,211,238,0.35),inset_0_1px_0_0_oklch(1_0_0_/10%)]"
+              : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-amber-500 !border-2 !border-background" />
-      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-amber-500/8">
-        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-amber-500/20 flex items-center justify-center">
-          <GitBranch className="w-3.5 h-3.5 text-amber-400" />
+      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <div className="flex items-start gap-3 px-4 py-4">
+        <div
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/[0.12] dark:border-sky-400/35 dark:bg-sky-500/[0.18]"
+          title="Condition"
+        >
+          <GitBranch className="h-3.5 w-3.5 text-sky-600 dark:text-sky-200/95" />
         </div>
-        <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">Condition</span>
+        <div className="min-w-0 flex-1">
+          <p className={wfActionClass}>
+            {data.label || (
+              <span className="text-[13px] font-normal italic text-muted-foreground">Set condition…</span>
+            )}
+          </p>
+        </div>
         <NodeStatusBadge status={status} />
       </div>
-      <div className="px-3 pt-2.5 pb-3">
-        <p className="text-sm font-medium text-foreground truncate leading-snug">
-          {data.label || <span className="text-muted-foreground/60 italic text-xs font-normal">Set condition...</span>}
-        </p>
-        <div className="mt-2.5 flex items-center justify-between px-1">
-          <div className="flex items-center gap-1.5">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span className="text-[10px] text-emerald-400 font-semibold">True</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-rose-400 font-semibold">False</span>
-            <div className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-          </div>
+      <div className="flex items-center justify-between border-t border-border px-4 py-2.5 dark:border-[oklch(1_0_0_/12%)]">
+        <div className="flex items-center gap-1.5">
+          <div className="h-1 w-1 rounded-full bg-emerald-400" />
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-500/95 dark:text-emerald-300/90">True</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-500/95 dark:text-rose-300/90">False</span>
+          <div className="h-1 w-1 rounded-full bg-rose-400" />
         </div>
       </div>
-      <Handle type="source" position={Position.Bottom} id="true" className="!w-2.5 !h-2.5 !bg-emerald-500 !border-2 !border-background !left-[30%]!" />
-      <Handle type="source" position={Position.Bottom} id="false" className="!w-2.5 !h-2.5 !bg-rose-500 !border-2 !border-background !left-[70%]!" />
+      <Handle type="source" position={Position.Bottom} id="true" className="!left-[30%] !h-2 !w-2 !rounded-full !border !border-background !bg-emerald-500/85" />
+      <Handle type="source" position={Position.Bottom} id="false" className="!left-[70%] !h-2 !w-2 !rounded-full !border !border-background !bg-rose-500/85" />
     </div>
   );
 }
@@ -418,46 +461,39 @@ function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: strin
   const isCompleted = status === "completed";
   const isFailed = status === "failed";
   const isRunning = status === "running";
-  const methodColor: Record<string, string> = {
-    GET: "text-emerald-400",
-    POST: "text-sky-400",
-    PUT: "text-amber-400",
-    PATCH: "text-purple-400",
-    DELETE: "text-rose-400",
-  };
+  const method = data.method || "GET";
+  const hostPath = data.url
+    ? data.url.replace(/^https?:\/\//, "")
+    : "";
+  const summary = data.url ? `${method} ${hostPath}` : "Configure API request";
   return (
     <div
-      className={`relative w-56 rounded-2xl overflow-hidden shadow-xl transition-all duration-200 border bg-card ${
+      className={`${wfStepCardBase} ${
         isCompleted
-          ? "border-emerald-500/60 shadow-emerald-500/15 shadow-xl"
+          ? "border-emerald-500/50"
           : isFailed
-          ? "border-rose-500/60 shadow-rose-500/15 shadow-xl"
-          : isRunning
-          ? "border-sky-400/70 shadow-sky-500/20 shadow-xl"
-          : "border-sky-500/40 shadow-sky-500/8"
+            ? "border-rose-500/50"
+            : isRunning
+              ? "border-cyan-400/55 shadow-[0_0_24px_-6px_rgba(34,211,238,0.35)] dark:shadow-[0_0_24px_-6px_rgba(34,211,238,0.35),inset_0_1px_0_0_oklch(1_0_0_/10%)]"
+              : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2.5 !h-2.5 !bg-sky-500 !border-2 !border-background" />
-      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border/40 bg-sky-500/8">
-        <div className="flex-shrink-0 w-6 h-6 rounded-lg bg-sky-500/20 flex items-center justify-center">
-          <Globe className="w-3.5 h-3.5 text-sky-400" />
+      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <div className="flex items-start gap-3 px-4 py-4">
+        <div
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-teal-500/[0.12] dark:border-teal-400/35 dark:bg-teal-500/[0.16]"
+          title="HTTP"
+        >
+          <Globe className="h-3.5 w-3.5 text-teal-600 dark:text-teal-200/95" />
         </div>
-        <span className="text-[11px] font-semibold text-sky-400 uppercase tracking-wider">API Call</span>
-        <NodeStatusBadge status={status} />
-      </div>
-      <div className="px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className={`text-[11px] font-bold font-mono shrink-0 ${methodColor[data.method ?? "GET"] ?? "text-sky-400"}`}>
-            {data.method || "GET"}
-          </span>
-          <p className="text-xs text-muted-foreground truncate font-mono">
-            {data.url
-              ? data.url.replace(/^https?:\/\//, "").slice(0, 24) + (data.url.length > 30 ? "…" : "")
-              : "No URL set"}
+        <div className="min-w-0 flex-1">
+          <p className="break-all font-mono text-[13px] font-semibold leading-snug tracking-tight text-foreground line-clamp-2">
+            {summary}
           </p>
         </div>
+        <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} className="!w-2.5 !h-2.5 !bg-sky-500 !border-2 !border-background" />
+      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
     </div>
   );
 }
@@ -2420,9 +2456,7 @@ export default function WorkflowsPage() {
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
 
-      // Auto-layout if all nodes are at (0,0) (e.g. from template)
-      const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
-      const laidOut = allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes;
+      const laidOut = layoutWorkflowGraph(rawNodes, rawEdges);
       setNodes(laidOut);
       setEdges(rawEdges);
       setSelectedNodeId(null);
@@ -2709,8 +2743,7 @@ export default function WorkflowsPage() {
                 type: "smoothstep",
                 markerEnd: { type: MarkerType.ArrowClosed },
               }));
-              const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
-              setNodes(allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes);
+              setNodes(layoutWorkflowGraph(rawNodes, rawEdges));
               setEdges(rawEdges);
             } catch {
               // Graph refresh is best-effort; the fix was still applied
@@ -2780,8 +2813,7 @@ export default function WorkflowsPage() {
         type: "smoothstep",
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
-      const allZero = rawNodes.every((n) => n.position.x === 0 && n.position.y === 0);
-      setNodes(allZero ? autoLayoutNodes(rawNodes, rawEdges) : rawNodes);
+      setNodes(layoutWorkflowGraph(rawNodes, rawEdges));
       setEdges(rawEdges);
 
       // Apply trigger/schedule changes if the AI updated them
@@ -3242,8 +3274,8 @@ export default function WorkflowsPage() {
                     </div>
                   )}
 
-                  {/* Canvas */}
-                  <div className="flex-1">
+                  {/* Canvas — deep pane + low-contrast grid (.workflow-flow-canvas in globals.css) */}
+                  <div className="workflow-flow-canvas flex min-h-0 flex-1 overflow-hidden rounded-b-lg">
                     <ReactFlow
                       nodes={nodes}
                       edges={edges}
@@ -3257,16 +3289,24 @@ export default function WorkflowsPage() {
                       onPaneClick={() => setSelectedNodeId(null)}
                       nodeTypes={nodeTypes}
                       fitView
-                      className="bg-background"
+                      className="!bg-transparent"
                       defaultEdgeOptions={{
                         type: "smoothstep",
-                        style: { strokeWidth: 2, stroke: "#475569" },
-                        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#475569" },
+                        style: { strokeWidth: 1.5, stroke: "oklch(0.62 0.02 265 / 0.42)" },
+                        markerEnd: {
+                          type: MarkerType.ArrowClosed,
+                          width: 12,
+                          height: 12,
+                          color: "oklch(0.62 0.02 265 / 0.5)",
+                        },
                       }}
                     >
-                      <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#334155" />
-                      <Controls className="!border-border/50 !bg-card !shadow-lg [&>button]:!bg-card [&>button]:!border-border/50 [&>button:hover]:!bg-muted [&>button]:!text-foreground" />
-                      <MiniMap nodeStrokeWidth={3} className="!bg-card! !border-border/50 !border !rounded-xl !shadow-lg" />
+                      <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="oklch(0.55 0.025 270 / 0.3)" />
+                      <Controls className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm [&>button]:!rounded-md [&>button]:!border-border [&>button]:!bg-transparent [&>button:hover]:!bg-muted [&>button]:!text-foreground" />
+                      <MiniMap
+                        nodeStrokeWidth={2}
+                        className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm"
+                      />
                     </ReactFlow>
                   </div>
                 </div>

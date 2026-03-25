@@ -289,8 +289,21 @@ model CronJob {
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  cronDedupes CronJobDedupe[]
 
   @@index([userId])
+}
+
+/// One row per (cron job, UTC minute) so only one API replica runs an agent cron per tick.
+model CronJobDedupe {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  cronJobId  String   @db.ObjectId
+  dedupeKey  String   @unique
+  createdAt  DateTime @default(now())
+
+  cronJob CronJob @relation(fields: [cronJobId], references: [id], onDelete: Cascade)
+
+  @@index([cronJobId])
 }
 
 model Workflow {
@@ -310,8 +323,21 @@ model Workflow {
   runs                     WorkflowRun[]
   workflowCreationSessions WorkflowCreationSession[]
   workflowRunFeedbacks     WorkflowRunFeedback[]
+  cronDedupes              WorkflowCronDedupe[]
 
   @@index([userId])
+}
+
+/// One row per (workflow, UTC minute) so only one API replica runs a scheduled workflow per tick.
+model WorkflowCronDedupe {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  workflowId String   @db.ObjectId
+  dedupeKey  String   @unique
+  createdAt  DateTime @default(now())
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId])
 }
 
 model WorkflowRunFeedback {

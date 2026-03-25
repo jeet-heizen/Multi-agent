@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from croniter import croniter
+from prisma.errors import UniqueViolationError
 
 from app.db.client import prisma
 from app.services.usage_event_service import log_usage_event_best_effort
@@ -132,6 +133,13 @@ def _workflow_job_id(workflow_id: str) -> str:
     return f"workflow:{workflow_id}"
 
 
+def _utc_minute_dedupe_key(entity_id: str) -> tuple[str, str]:
+    """UTC minute bucket so all replicas agree on one claim per schedule tick."""
+    minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    bucket = minute.strftime("%Y%m%d%H%M")
+    return f"{entity_id}:{bucket}", bucket
+
+
 def _add_workflow_job_to_scheduler(scheduler: AsyncIOScheduler, wf: object, tz: str = "UTC") -> None:
     expr = wf.cronExpression  # type: ignore[union-attr]
     if not expr:
@@ -201,6 +209,7 @@ async def _execute_cron_job(cron_job_id: str) -> None:
     cron_job_name: str | None = None
     cron_user_id: str | None = None
     usage_status = "error"
+    log_usage_event = True
 
     job = None
     try:
@@ -211,6 +220,21 @@ async def _execute_cron_job(cron_job_id: str) -> None:
         cron_user_id = job.userId  # type: ignore[assignment]
         if not job.enabled:
             usage_status = "ok"
+            return
+
+        dedupe_key, bucket = _utc_minute_dedupe_key(cron_job_id)
+        try:
+            await prisma.cronjobdedupe.create(
+                data={"cronJobId": cron_job_id, "dedupeKey": dedupe_key}
+            )
+        except UniqueViolationError:
+            log_usage_event = False
+            logger.info(
+                "Skipping cron job %s (%s); another instance claimed minute UTC %s",
+                job.name,
+                job.id,
+                bucket,
+            )
             return
 
         logger.info("Executing cron job %s (%s)", job.name, job.id)
@@ -319,17 +343,18 @@ async def _execute_cron_job(cron_job_id: str) -> None:
                 logger.exception("Failed to create failure notification for cron job %s", job.name)
         usage_status = "error"
     finally:
-        duration_ms = int((time.perf_counter() - start_time) * 1000)
-        try:
-            await _log_cron_job_run_best_effort(
-                user_id=cron_user_id,
-                cron_job_id=cron_job_id,
-                cron_job_name=cron_job_name,
-                status=usage_status,
-                meta={"durationMs": duration_ms},
-            )
-        except Exception:
-            logger.exception("Failed to log cron job run usage event")
+        if log_usage_event:
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            try:
+                await _log_cron_job_run_best_effort(
+                    user_id=cron_user_id,
+                    cron_job_id=cron_job_id,
+                    cron_job_name=cron_job_name,
+                    status=usage_status,
+                    meta={"durationMs": duration_ms},
+                )
+            except Exception:
+                logger.exception("Failed to log cron job run usage event")
 
 
 async def _rebuild_all_routing_caches() -> None:
@@ -339,6 +364,18 @@ async def _rebuild_all_routing_caches() -> None:
         await rebuild_all_prompt_caches()
     except Exception:
         logger.exception("Nightly agent routing cache rebuild failed")
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        n_wf = await prisma.workflowcrondedupe.delete_many(where={"createdAt": {"lt": cutoff}})
+        n_cj = await prisma.cronjobdedupe.delete_many(where={"createdAt": {"lt": cutoff}})
+        if n_wf or n_cj:
+            logger.info(
+                "Pruned cron dedupe rows older than 30 days: %d workflow(s), %d cron job(s)",
+                n_wf,
+                n_cj,
+            )
+    except Exception:
+        logger.exception("Cron dedupe retention prune failed")
 
 
 async def _poll_pending_meeting_recordings() -> None:
@@ -359,6 +396,7 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
     workflow_name: str | None = None
     workflow_user_id: str | None = None
     usage_status = "error"
+    log_usage_event = True
 
     wf = None
     try:
@@ -369,6 +407,21 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
         workflow_user_id = wf.userId  # type: ignore[assignment]
         if not wf.enabled or wf.triggerType != "cron":
             usage_status = "ok"
+            return
+
+        dedupe_key, bucket = _utc_minute_dedupe_key(workflow_id)
+        try:
+            await prisma.workflowcrondedupe.create(
+                data={"workflowId": workflow_id, "dedupeKey": dedupe_key}
+            )
+        except UniqueViolationError:
+            log_usage_event = False
+            logger.info(
+                "Skipping workflow cron %s (%s); another instance claimed minute UTC %s",
+                wf.name,
+                wf.id,
+                bucket,
+            )
             return
 
         logger.info("Executing workflow cron %s (%s)", wf.name, wf.id)
@@ -385,16 +438,17 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
             logger.exception("Workflow cron %s failed", workflow_id)
         usage_status = "error"
     finally:
-        duration_ms = int((time.perf_counter() - start_time) * 1000)
-        try:
-            from app.services.workflow_service import _log_workflow_run_best_effort
+        if log_usage_event:
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            try:
+                from app.services.workflow_service import _log_workflow_run_best_effort
 
-            await _log_workflow_run_best_effort(
-                user_id=workflow_user_id,
-                workflow_id=workflow_id,
-                workflow_name=workflow_name,
-                status=usage_status,
-                meta={"durationMs": duration_ms},
-            )
-        except Exception:
-            logger.exception("Failed to log workflow cron usage event")
+                await _log_workflow_run_best_effort(
+                    user_id=workflow_user_id,
+                    workflow_id=workflow_id,
+                    workflow_name=workflow_name,
+                    status=usage_status,
+                    meta={"durationMs": duration_ms},
+                )
+            except Exception:
+                logger.exception("Failed to log workflow cron usage event")
