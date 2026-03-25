@@ -205,3 +205,71 @@ export async function getUsageRankings(params: { days?: number }): Promise<Usage
   const qs = q.toString();
   return apiFetch<UsageRankingsResponse>(`/me/usage/rankings${qs ? `?${qs}` : ""}`, { method: "GET" });
 }
+
+// --- X API Usage ---
+
+export type XApiUsagePoint = {
+  date: string;
+  costDollars: number;
+  marginDollars: number;
+  count: number;
+};
+
+export type XApiUsageTimeSeriesResponse = {
+  days: number;
+  points: XApiUsagePoint[];
+};
+
+export type XApiUsageSummary = {
+  days: number;
+  totalCostDollars: number;
+  totalMarginDollars: number;
+  totalCalls: number;
+};
+
+export type XApiTokenUsageLogPublicUser = {
+  id: string;
+  operation: string;
+  costDollars: number;
+  marginDollars: number;
+  createdAt: string;
+  conversationId: string | null;
+  agentId: string | null;
+  meta: Record<string, unknown> | null;
+};
+
+export type XApiUsageDetails = {
+  totalCount: number;
+  logs: XApiTokenUsageLogPublicUser[];
+};
+
+export async function getXApiUsageTimeSeries(params: {
+  days?: number;
+}): Promise<XApiUsageTimeSeriesResponse> {
+  const q = new URLSearchParams();
+  if (params.days) q.set("days", String(params.days));
+  const qs = q.toString();
+  return apiFetch<XApiUsageTimeSeriesResponse>(`/me/usage/x-api-time-series${qs ? `?${qs}` : ""}`, { method: "GET" });
+}
+
+export async function getXApiUsageSummary(params: {
+  days?: number;
+}): Promise<XApiUsageSummary> {
+  const q = new URLSearchParams();
+  if (params.days) q.set("days", String(params.days));
+  const qs = q.toString();
+  return apiFetch<XApiUsageSummary>(`/me/usage/x-api-summary${qs ? `?${qs}` : ""}`, { method: "GET" });
+}
+
+export async function getXApiUsageDetails(params: {
+  days?: number;
+  limit?: number;
+  offset?: number;
+}): Promise<XApiUsageDetails> {
+  const q = new URLSearchParams();
+  if (params.days) q.set("days", String(params.days));
+  if (params.limit) q.set("limit", String(params.limit));
+  if (params.offset) q.set("offset", String(params.offset));
+  const qs = q.toString();
+  return apiFetch<XApiUsageDetails>(`/me/usage/x-api/details${qs ? `?${qs}` : ""}`, { method: "GET" });
+}

@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.core.settings import settings
+from app.services.x_api_cost_service import log_x_api_call
 from app.tools.types import ToolContext
 
 _TWITTER_API_BASE = "https://api.twitter.com/2"
@@ -31,10 +32,9 @@ def _safe_end_time(end_time: str | None) -> str | None:
         pass
     return end_time
 
+
 # Matches https://x.com/user/status/ID and https://twitter.com/user/status/ID
-_TWEET_URL_RE = re.compile(
-    r"https?://(?:www\.)?(?:twitter\.com|x\.com)/\w+/status/(\d+)"
-)
+_TWEET_URL_RE = re.compile(r"https?://(?:www\.)?(?:twitter\.com|x\.com)/\w+/status/(\d+)")
 
 
 def _extract_tweet_id(url: str) -> str | None:
@@ -63,6 +63,7 @@ def _parse_rate_limit(resp: httpx.Response) -> dict[str, object] | None:
 # Input model
 # ---------------------------------------------------------------------------
 
+
 class ReplyFilters(BaseModel):
     """Optional filters for reply search. All fields are optional."""
 
@@ -78,10 +79,7 @@ class ReplyFilters(BaseModel):
 
 class TwitterFetchTweetInput(BaseModel):
     tweet_url: str = Field(
-        description=(
-            "Full URL of the tweet to fetch, e.g. "
-            "https://x.com/elonmusk/status/123456789"
-        )
+        description=("Full URL of the tweet to fetch, e.g. https://x.com/elonmusk/status/123456789")
     )
     max_replies: int = Field(
         default=20,
@@ -124,6 +122,7 @@ class TwitterFetchTweetInput(BaseModel):
 # ---------------------------------------------------------------------------
 # Tool
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class TwitterFetchTweetTool:
@@ -211,12 +210,21 @@ class TwitterFetchTweetTool:
         if rate_limit:
             result["rate_limit"] = rate_limit
 
+        await log_x_api_call(
+            user_id=ctx.user_id,
+            operation="TWITTER_FETCH_TWEET",
+            conversation_id=ctx.conversation_id,
+            agent_id=ctx.agent_id,
+            meta={"tweet_url": p.tweet_url, "max_replies": p.max_replies},
+        )
+
         return result
 
 
 # ---------------------------------------------------------------------------
 # Twitter Search (Phase 2)
 # ---------------------------------------------------------------------------
+
 
 class TwitterSearchInput(BaseModel):
     query: str = Field(
@@ -336,7 +344,9 @@ class TwitterSearchTool:
             }
         if resp.status_code == 429:
             reset_ts = resp.headers.get("x-rate-limit-reset", "unknown")
-            return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+            return {
+                "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+            }
         if resp.status_code != 200:
             return {"error": f"X API returned HTTP {resp.status_code}: {resp.text[:300]}"}
 
@@ -355,10 +365,7 @@ class TwitterSearchTool:
 
             tweet_obj: dict[str, object] = {
                 "id": t.get("id"),
-                "url": (
-                    f"https://x.com/{author.get('username', 'unknown')}"
-                    f"/status/{t.get('id')}"
-                ),
+                "url": (f"https://x.com/{author.get('username', 'unknown')}/status/{t.get('id')}"),
                 "text": full_text,
                 "created_at": t.get("created_at"),
                 "lang": t.get("lang"),
@@ -400,12 +407,21 @@ class TwitterSearchTool:
         if rate_limit:
             result["rate_limit"] = rate_limit
 
+        await log_x_api_call(
+            user_id=ctx.user_id,
+            operation="TWITTER_SEARCH",
+            conversation_id=ctx.conversation_id,
+            agent_id=ctx.agent_id,
+            meta={"query": p.query, "max_results": p.max_results},
+        )
+
         return result
 
 
 # ---------------------------------------------------------------------------
 # Twitter User Timeline (Phase 3)
 # ---------------------------------------------------------------------------
+
 
 class TwitterUserTimelineInput(BaseModel):
     username: str = Field(
@@ -484,12 +500,18 @@ class TwitterUserTimelineTool:
             if user_resp.status_code == 404:
                 return {"error": f"User @{username} not found."}
             if user_resp.status_code == 401:
-                return {"error": "X API authentication failed — check that X_BEARER_TOKEN is valid."}
+                return {
+                    "error": "X API authentication failed — check that X_BEARER_TOKEN is valid."
+                }
             if user_resp.status_code == 429:
                 reset_ts = user_resp.headers.get("x-rate-limit-reset", "unknown")
-                return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+                return {
+                    "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+                }
             if user_resp.status_code != 200:
-                return {"error": f"X API returned HTTP {user_resp.status_code}: {user_resp.text[:300]}"}
+                return {
+                    "error": f"X API returned HTTP {user_resp.status_code}: {user_resp.text[:300]}"
+                }
 
             user_data = user_resp.json().get("data")
             if not user_data:
@@ -547,9 +569,13 @@ class TwitterUserTimelineTool:
             return {"error": "Access denied — the account may be private or suspended."}
         if tweets_resp.status_code == 429:
             reset_ts = tweets_resp.headers.get("x-rate-limit-reset", "unknown")
-            return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+            return {
+                "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+            }
         if tweets_resp.status_code != 200:
-            return {"error": f"X API returned HTTP {tweets_resp.status_code}: {tweets_resp.text[:300]}"}
+            return {
+                "error": f"X API returned HTTP {tweets_resp.status_code}: {tweets_resp.text[:300]}"
+            }
 
         body = tweets_resp.json()
         raw_tweets: list[dict] = body.get("data") or []
@@ -566,10 +592,7 @@ class TwitterUserTimelineTool:
 
             tweet_obj: dict[str, object] = {
                 "id": t.get("id"),
-                "url": (
-                    f"https://x.com/{author.get('username', username)}"
-                    f"/status/{t.get('id')}"
-                ),
+                "url": (f"https://x.com/{author.get('username', username)}/status/{t.get('id')}"),
                 "text": full_text,
                 "created_at": t.get("created_at"),
                 "lang": t.get("lang"),
@@ -622,12 +645,21 @@ class TwitterUserTimelineTool:
         if rate_limit:
             result["rate_limit"] = rate_limit
 
+        await log_x_api_call(
+            user_id=ctx.user_id,
+            operation="TWITTER_USER_TIMELINE",
+            conversation_id=ctx.conversation_id,
+            agent_id=ctx.agent_id,
+            meta={"username": p.username, "max_results": p.max_results},
+        )
+
         return result
 
 
 # ---------------------------------------------------------------------------
 # Twitter Batch Lookup (Phase 4)
 # ---------------------------------------------------------------------------
+
 
 class TwitterBatchLookupInput(BaseModel):
     tweet_ids: list[str] = Field(
@@ -674,7 +706,11 @@ class TwitterBatchLookupTool:
             if not s:
                 continue
             # Extract ID from URL if present (e.g. https://x.com/user/status/123)
-            extracted = _extract_tweet_id(s) if "status/" in s or "twitter.com" in s or "x.com" in s else None
+            extracted = (
+                _extract_tweet_id(s)
+                if "status/" in s or "twitter.com" in s or "x.com" in s
+                else None
+            )
             ids.append(extracted if extracted else s)
         if not ids:
             return {"error": "At least one tweet ID is required."}
@@ -728,7 +764,9 @@ class TwitterBatchLookupTool:
             return {"error": "X API authentication failed — check that X_BEARER_TOKEN is valid."}
         if resp.status_code == 429:
             reset_ts = resp.headers.get("x-rate-limit-reset", "unknown")
-            return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+            return {
+                "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+            }
         if resp.status_code != 200:
             return {"error": f"X API returned HTTP {resp.status_code}: {resp.text[:300]}"}
 
@@ -750,10 +788,7 @@ class TwitterBatchLookupTool:
 
             tweet_obj: dict[str, object] = {
                 "id": t.get("id"),
-                "url": (
-                    f"https://x.com/{author.get('username', 'unknown')}"
-                    f"/status/{t.get('id')}"
-                )
+                "url": (f"https://x.com/{author.get('username', 'unknown')}/status/{t.get('id')}")
                 if author
                 else f"https://x.com/i/status/{t.get('id')}",
                 "text": full_text,
@@ -792,12 +827,21 @@ class TwitterBatchLookupTool:
         if rate_limit:
             result["rate_limit"] = rate_limit
 
+        await log_x_api_call(
+            user_id=ctx.user_id,
+            operation="TWITTER_BATCH_LOOKUP",
+            conversation_id=ctx.conversation_id,
+            agent_id=ctx.agent_id,
+            meta={"tweet_count": len(p.tweet_ids)},
+        )
+
         return result
 
 
 # ---------------------------------------------------------------------------
 # Twitter Conversation Count (Phase 5)
 # ---------------------------------------------------------------------------
+
 
 class TwitterConversationCountInput(BaseModel):
     tweet_url: str = Field(
@@ -859,12 +903,18 @@ class TwitterConversationCountTool:
             if tweet_resp.status_code == 404:
                 return {"error": "Tweet not found — it may have been deleted."}
             if tweet_resp.status_code == 401:
-                return {"error": "X API authentication failed — check that X_BEARER_TOKEN is valid."}
+                return {
+                    "error": "X API authentication failed — check that X_BEARER_TOKEN is valid."
+                }
             if tweet_resp.status_code == 429:
                 reset_ts = tweet_resp.headers.get("x-rate-limit-reset", "unknown")
-                return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+                return {
+                    "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+                }
             if tweet_resp.status_code != 200:
-                return {"error": f"X API returned HTTP {tweet_resp.status_code}: {tweet_resp.text[:300]}"}
+                return {
+                    "error": f"X API returned HTTP {tweet_resp.status_code}: {tweet_resp.text[:300]}"
+                }
 
             tweet_data = tweet_resp.json().get("data")
             if not tweet_data:
@@ -891,9 +941,13 @@ class TwitterConversationCountTool:
             return {"error": "X API authentication failed — check that X_BEARER_TOKEN is valid."}
         if count_resp.status_code == 429:
             reset_ts = count_resp.headers.get("x-rate-limit-reset", "unknown")
-            return {"error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."}
+            return {
+                "error": f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}."
+            }
         if count_resp.status_code != 200:
-            return {"error": f"X API returned HTTP {count_resp.status_code}: {count_resp.text[:300]}"}
+            return {
+                "error": f"X API returned HTTP {count_resp.status_code}: {count_resp.text[:300]}"
+            }
 
         body = count_resp.json()
         count_data = body.get("data") or []
@@ -914,6 +968,14 @@ class TwitterConversationCountTool:
         }
         if rate_limit:
             result["rate_limit"] = rate_limit
+
+        await log_x_api_call(
+            user_id=ctx.user_id,
+            operation="TWITTER_CONVERSATION_COUNT",
+            conversation_id=ctx.conversation_id,
+            agent_id=ctx.agent_id,
+            meta={"tweet_url": p.tweet_url, "granularity": p.granularity},
+        )
 
         return result
 
@@ -1010,12 +1072,20 @@ async def _fetch_tweet(
     if resp.status_code == 401:
         return {}, "X API authentication failed — check that X_BEARER_TOKEN is valid.", rate_limit
     if resp.status_code == 403:
-        return {}, "Access denied — the tweet may belong to a private or suspended account.", rate_limit
+        return (
+            {},
+            "Access denied — the tweet may belong to a private or suspended account.",
+            rate_limit,
+        )
     if resp.status_code == 404:
         return {}, "Tweet not found — it may have been deleted or the ID is incorrect.", rate_limit
     if resp.status_code == 429:
         reset_ts = resp.headers.get("x-rate-limit-reset", "unknown")
-        return {}, f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}.", rate_limit
+        return (
+            {},
+            f"X API rate limit exceeded. Limit resets at Unix timestamp: {reset_ts}.",
+            rate_limit,
+        )
     if resp.status_code != 200:
         return {}, f"X API returned HTTP {resp.status_code}: {resp.text[:300]}", rate_limit
 
@@ -1090,10 +1160,7 @@ async def _fetch_tweet(
 
     result: dict[str, object] = {
         "id": tweet.get("id"),
-        "url": (
-            f"https://x.com/{author.get('username', 'unknown')}"
-            f"/status/{tweet.get('id')}"
-        ),
+        "url": (f"https://x.com/{author.get('username', 'unknown')}/status/{tweet.get('id')}"),
         "text": full_text,
         "is_long_tweet": bool(note_tweet),
         "created_at": tweet.get("created_at"),

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from pydantic import BaseModel
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,8 @@ from app.schemas.user_usage import (
     ChatsCapabilityUsage,
     SkillsCapabilityUsage,
     TokenUsageLogPublicUser,
+    XApiTokenUsagePublicUser,
+    XApiUsageDetails,
     ProviderModelUsage,
     ProvidersUsageResponse,
     UsageTimeSeriesExtendedPoint,
@@ -285,6 +288,49 @@ async def get_usage_details(
     ]
 
     return UserUsageDetails(totalCount=int(total), logs=public)
+
+
+@router.get("/x-api/details", response_model=XApiUsageDetails)
+async def get_x_api_usage_details(
+    days: int = 30,
+    limit: int = 100,
+    offset: int = 0,
+    current_user: User = Depends(get_current_user),
+) -> XApiUsageDetails:
+    days = max(1, min(365, int(days)))
+    since, _ = _utc_day_start(days=days)
+
+    take = max(1, min(500, int(limit)))
+    skip = max(0, int(offset))
+
+    where = {
+        "userId": current_user.id,
+        "createdAt": {"gte": since},
+    }
+
+    total = await prisma.xapitokenusage.count(where=where)
+    logs = await prisma.xapitokenusage.find_many(
+        where=where,
+        order={"createdAt": "desc"},
+        take=take,
+        skip=skip,
+    )
+
+    public = [
+        XApiTokenUsagePublicUser(
+            id=l.id,
+            operation=str(getattr(l, "operation", None) or "unknown"),
+            costDollars=float(getattr(l, "costDollars", 0.0) or 0.0),
+            marginDollars=float(getattr(l, "marginDollars", 0.0) or 0.0),
+            createdAt=l.createdAt,
+            conversationId=getattr(l, "conversationId", None),
+            agentId=getattr(l, "agentId", None),
+            meta=getattr(l, "meta", None),
+        )
+        for l in logs
+    ]
+
+    return XApiUsageDetails(totalCount=int(total), logs=public)
 
 
 @router.get("/providers", response_model=ProvidersUsageResponse)
@@ -595,3 +641,55 @@ async def get_usage_rankings(
 ) -> UsageRankingsResponse:
     days = max(1, min(365, int(days)))
     return await get_user_rankings(user_id=current_user.id, days=days)
+
+
+# --- X API Usage ---
+
+
+class XApiUsagePoint(BaseModel):
+    date: str
+    costDollars: float
+    marginDollars: float
+    count: int
+
+
+class XApiTimeSeriesResponse(BaseModel):
+    days: int
+    points: list[XApiUsagePoint]
+
+
+class XApiSummaryResponse(BaseModel):
+    days: int
+    totalCostDollars: float
+    totalMarginDollars: float
+    totalCalls: int
+
+
+@router.get("/x-api-time-series", response_model=XApiTimeSeriesResponse)
+async def get_x_api_usage_time_series(
+    days: int = 90,
+    current_user: User = Depends(get_current_user),
+):
+    from fastapi import HTTPException
+    from app.services.usage_service import get_x_api_usage_time_series
+
+    try:
+        points = await get_x_api_usage_time_series(current_user.id, days)
+        return {"days": days, "points": points}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to fetch X API usage")
+
+
+@router.get("/x-api-summary", response_model=XApiSummaryResponse)
+async def get_x_api_usage_summary(
+    days: int = 30,
+    current_user: User = Depends(get_current_user),
+):
+    from fastapi import HTTPException
+    from app.services.usage_service import get_x_api_usage_summary
+
+    try:
+        summary = await get_x_api_usage_summary(current_user.id, days)
+        return {"days": days, **summary}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to fetch X API summary")

@@ -30,6 +30,17 @@ class Settings(BaseSettings):
     # Cost margin applied to LLM call costs (0.10 = 10% margin)
     COST_PER_CALL_MARGIN: float = 0.00
 
+    # X API settings
+    X_API_MARGIN: float = 0.00
+    DEFAULT_X_API_COST: float = 0.001
+    X_API_PRICING: dict[str, float] = {
+        "TWITTER_SEARCH": 0.005,
+        "TWITTER_FETCH_TWEET": 0.003,
+        "TWITTER_USER_TIMELINE": 0.003,
+        "TWITTER_BATCH_LOOKUP": 0.005,
+        "TWITTER_CONVERSATION_COUNT": 0.001,
+    }
+
     # Cost in USD per 1M tokens
     # Used for separate billing/usage analytics (not the credits system).
     MODEL_PRICING: dict[str, dict[str, tuple[float, float]]] = {

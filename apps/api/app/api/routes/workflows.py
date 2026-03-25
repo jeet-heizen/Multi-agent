@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -64,13 +65,18 @@ def _to_public(wf: object) -> WorkflowPublic:
     )
 
 
-def _run_to_public(r: object) -> WorkflowRunPublic:
+def _run_to_public(r: object, *, costs: dict[str, float] | None = None) -> WorkflowRunPublic:
     output = r.output  # type: ignore[union-attr]
     if isinstance(output, str):
         try:
             output = json.loads(output)
         except (json.JSONDecodeError, TypeError):
             pass
+
+    llm = float((costs or {}).get("llm", 0.0))
+    xapi = float((costs or {}).get("xapi", 0.0))
+    total = llm + xapi
+
     return WorkflowRunPublic(
         id=r.id,  # type: ignore[union-attr]
         workflowId=r.workflowId,  # type: ignore[union-attr]
@@ -79,7 +85,91 @@ def _run_to_public(r: object) -> WorkflowRunPublic:
         isTrial=getattr(r, "isTrial", False),
         startedAt=r.startedAt,  # type: ignore[union-attr]
         finishedAt=r.finishedAt,  # type: ignore[union-attr]
+        totalCostDollars=total if total > 0 else None,
+        llmCostDollars=llm if llm > 0 else None,
+        xApiCostDollars=xapi if xapi > 0 else None,
     )
+
+
+async def _best_effort_run_costs(
+    *, user_id: str, runs: list[object]
+) -> dict[str, dict[str, float]]:
+    if not runs:
+        return {}
+
+    now = datetime.now(timezone.utc)
+    intervals = []
+    for r in runs:
+        start = getattr(r, "startedAt", None)
+        if start is None:
+            continue
+        end = getattr(r, "finishedAt", None) or now
+        intervals.append((getattr(r, "id", ""), start, end))
+
+    intervals.sort(key=lambda x: x[1])
+    if not intervals:
+        return {}
+
+    min_start = intervals[0][1]
+    max_end = max(e for _, _, e in intervals)
+
+    llm_logs = await prisma.tokenusagelog.find_many(
+        where={
+            "userId": user_id,
+            "reason": "workflow",
+            "createdAt": {"gte": min_start, "lte": max_end},
+        },
+        order={"createdAt": "asc"},
+        take=20000,
+    )
+    x_logs = await prisma.xapitokenusage.find_many(
+        where={
+            "userId": user_id,
+            "createdAt": {"gte": min_start, "lte": max_end},
+        },
+        order={"createdAt": "asc"},
+        take=20000,
+    )
+
+    acc: dict[str, dict[str, float]] = {}
+    for rid, _, _ in intervals:
+        if rid:
+            acc[rid] = {"llm": 0.0, "xapi": 0.0}
+
+    llm_idx = 0
+    for l in llm_logs or []:
+        dt = getattr(l, "createdAt", None)
+        if dt is None:
+            continue
+        while llm_idx < len(intervals) and dt > intervals[llm_idx][2]:
+            llm_idx += 1
+        if llm_idx >= len(intervals):
+            break
+        rid, start, end = intervals[llm_idx]
+        if start <= dt <= end and rid in acc:
+            cents = float(getattr(l, "costCents", 0.0) or 0.0)
+            acc[rid]["llm"] += cents / 100.0
+
+    x_idx = 0
+    for l in x_logs or []:
+        dt = getattr(l, "createdAt", None)
+        if dt is None:
+            continue
+        while x_idx < len(intervals) and dt > intervals[x_idx][2]:
+            x_idx += 1
+        if x_idx >= len(intervals):
+            break
+        rid, start, end = intervals[x_idx]
+        if start <= dt <= end and rid in acc:
+            dollars = float(getattr(l, "costDollars", 0.0) or 0.0)
+            acc[rid]["xapi"] += dollars
+
+    # Drop empty
+    return {
+        rid: v
+        for rid, v in acc.items()
+        if (v.get("llm", 0.0) or 0.0) > 0 or (v.get("xapi", 0.0) or 0.0) > 0
+    }
 
 
 @router.get("", response_model=list[WorkflowPublic])
@@ -127,9 +217,7 @@ async def post_workflow_clarify(
         user_id=current_user.id,
         description=payload.description,
     )
-    return WorkflowClarifyResponse(
-        questions=[WorkflowClarifyQuestion(**q) for q in questions]
-    )
+    return WorkflowClarifyResponse(questions=[WorkflowClarifyQuestion(**q) for q in questions])
 
 
 @router.get("/{workflow_id}", response_model=WorkflowPublic)
@@ -190,9 +278,7 @@ async def post_generate_description(
 ) -> WorkflowPublic:
     """Use AI to generate a concise one-line description for the workflow and save it."""
     try:
-        wf = await generate_workflow_description(
-            user_id=current_user.id, workflow_id=workflow_id
-        )
+        wf = await generate_workflow_description(user_id=current_user.id, workflow_id=workflow_id)
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return _to_public(wf)
@@ -228,7 +314,9 @@ async def post_workflow_run(
         pass  # Don't block run on scan failure
 
     try:
-        r = await run_workflow(user_id=current_user.id, workflow_id=workflow_id, variables=variables)
+        r = await run_workflow(
+            user_id=current_user.id, workflow_id=workflow_id, variables=variables
+        )
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return WorkflowRunResponse(run=_run_to_public(r), missingSecrets=missing_secrets)
@@ -313,11 +401,7 @@ async def post_workflow_run_stream(
                     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
                     if not wf:
                         return
-                    wf_graph = (
-                        json.loads(wf.graph)
-                        if isinstance(wf.graph, str)
-                        else wf.graph
-                    )
+                    wf_graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph
                     async for _ in run_self_improvement(
                         user_id=user_id,
                         workflow_id=workflow_id,
@@ -348,7 +432,8 @@ async def get_workflow_runs(
     if wf is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
     runs = await list_workflow_runs(workflow_id=workflow_id)
-    return [_run_to_public(r) for r in runs]
+    costs = await _best_effort_run_costs(user_id=current_user.id, runs=runs)
+    return [_run_to_public(r, costs=costs.get(getattr(r, "id", ""))) for r in runs]
 
 
 class RerunNodeRequest(BaseModel):
@@ -395,5 +480,3 @@ async def post_workflow_ai_edit(
     except WorkflowError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return _to_public(wf)
-
-

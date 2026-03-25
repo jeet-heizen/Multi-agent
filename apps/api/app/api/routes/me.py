@@ -1,10 +1,13 @@
+import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from prisma.models import User
 from pydantic import BaseModel
 
 from app.api.deps import get_current_user
+
+logger = logging.getLogger(__name__)
 from app.schemas.secrets import SecretKeyItem, SecretUpsertRequest
 from app.schemas.user import UserProfileUpdateRequest, UserPublic
 from app.services import calendar_service
