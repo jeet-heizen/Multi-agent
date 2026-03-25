@@ -6,7 +6,7 @@ from typing import cast
 import anyio
 from pydantic import BaseModel, Field
 
-from app.services.memory_service import add_memory, delete_memory, search_memory
+from app.services.memory_service import add_memory, delete_memory, search_memory, sync_memory_to_user_md
 from app.tools.types import ToolContext
 
 
@@ -38,9 +38,17 @@ class MemoryAddTool:
             metadata["agentId"] = p.agentId
         if p.conversationId:
             metadata["conversationId"] = p.conversationId
-        return await anyio.to_thread.run_sync(
+        result = await anyio.to_thread.run_sync(
             lambda: add_memory(user_id=ctx.user_id, text=p.text, metadata=metadata)
         )
+
+        # Best-effort: sync user-profile-relevant memories to user.md
+        try:
+            await sync_memory_to_user_md(user_id=ctx.user_id, memory_text=p.text)
+        except Exception:
+            pass  # logged inside sync_memory_to_user_md
+
+        return result
 
 
 @dataclass(frozen=True)

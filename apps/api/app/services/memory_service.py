@@ -8,6 +8,7 @@ from typing import cast
 from mem0 import Memory
 
 from app.core.settings import settings
+from app.prompts import load_context_file, save_context_file
 
 logger = logging.getLogger(__name__)
 
@@ -143,4 +144,58 @@ def update_memory(*, memory_id: str, text: str) -> dict[str, object]:
     except Exception as exc:
         _check_connection_error(exc)
         raise
+
+
+# ── Sync user-profile memories to user.md ────────────────────────────────────
+
+_USER_MD_SYNC_PROMPT = """\
+You are a profile updater. You will receive:
+1. The current contents of a user's profile file (user.md).
+2. A new memory that was just saved for this user.
+
+Your job: decide if the memory contains user-profile information (name, role, company, background, current projects, goals, preferences, expertise, timezone, etc.).
+
+- If YES: return the FULL updated user.md with the new info merged in. Keep existing content intact, only add/update relevant sections. Preserve the markdown structure.
+- If NO (the memory is a general fact, task detail, or not about the user): return EXACTLY the string "NO_UPDATE".
+
+Reply with ONLY the updated markdown or "NO_UPDATE". No explanation."""
+
+
+async def sync_memory_to_user_md(*, user_id: str, memory_text: str) -> bool:
+    """Check if a memory is user-profile-relevant and update user.md if so.
+
+    Returns True if user.md was updated, False otherwise.
+    Runs as a best-effort background task — failures are logged but not raised.
+    """
+    try:
+        from langchain_core.messages import HumanMessage, SystemMessage
+        from app.llm.langgraph.model import build_reviewer_model
+
+        current_user_md = load_context_file(user_id, "user.md") or ""
+
+        model = build_reviewer_model()
+        result = await model.ainvoke(
+            [
+                SystemMessage(content=_USER_MD_SYNC_PROMPT),
+                HumanMessage(
+                    content=(
+                        f"## Current user.md\n```\n{current_user_md}\n```\n\n"
+                        f"## New memory\n{memory_text}"
+                    )
+                ),
+            ]
+        )
+        response = result.content if isinstance(result.content, str) else str(result.content)
+        response = response.strip()
+
+        if response == "NO_UPDATE" or not response:
+            return False
+
+        save_context_file(user_id, "user.md", response)
+        logger.info("user.md updated for user %s from memory sync", user_id)
+        return True
+
+    except Exception:
+        logger.exception("Failed to sync memory to user.md for user %s", user_id)
+        return False
 
