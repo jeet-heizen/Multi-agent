@@ -121,6 +121,14 @@ class Settings(BaseSettings):
     # X (Twitter) API
     X_BEARER_TOKEN: str | None = None
 
+    # Nango (OAuth + Actions)
+    NANGO_SECRET_KEY: str | None = None
+    NANGO_API_BASE_URL: str = "https://api.nango.dev"
+    NANGO_CONNECT_BASE_URL: str = "https://connect.nango.dev"
+
+    # Notion via Nango
+    NOTION_NANGO_INTEGRATION_ID: str | None = None
+
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900

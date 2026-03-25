@@ -372,36 +372,72 @@ export async function* runWorkflowStream(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
+
   let buffer = "";
+
+  function parseEvent(rawEvent: string): WorkflowStreamEvent | null {
+    try {
+      const data = rawEvent
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.replace(/^data:\s?/, ""))
+        .join("\n");
+
+      if (!data) return null;
+
+      if (data === "[DONE]") {
+        return { type: "done" };
+      }
+
+      if (data.startsWith("[EVENT]")) {
+        const parsed = JSON.parse(data.slice("[EVENT]".length));
+        return parsed as WorkflowStreamEvent;
+      }
+
+      return null;
+    } catch (e) {
+      console.error("❌ Stream parse error:", {
+        rawEvent,
+        error: e,
+      });
+      return null;
+    }
+  }
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+
+    if (done) {
+      break;
+    }
+
+    // Append decoded chunk
     buffer += decoder.decode(value, { stream: true });
 
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) >= 0) {
-      const rawEvent = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
+    // Process all complete events
+    let boundaryIndex: number;
 
-      const dataLine = rawEvent
-        .split("\n")
-        .map((l) => l.trim())
-        .find((l) => l.startsWith("data:"));
+    while ((boundaryIndex = buffer.indexOf("\n\n")) !== -1) {
+      const rawEvent = buffer.slice(0, boundaryIndex);
+      buffer = buffer.slice(boundaryIndex + 2);
 
-      const data = dataLine ? dataLine.replace(/^data:\s?/, "") : "";
-      if (data === "[DONE]") {
-        yield { type: "done" };
-        return;
+      const parsed = parseEvent(rawEvent);
+
+      if (parsed) {
+        yield parsed;
+        if (parsed.type === "done") return;
       }
-      if (data.startsWith("[EVENT]")) {
-        try {
-          const parsed = JSON.parse(data.slice("[EVENT]".length));
-          yield parsed as WorkflowStreamEvent;
-        } catch {
-          // ignore malformed events
-        }
-      }
+    }
+  }
+
+  // 🔥 Flush any remaining buffer (VERY important)
+  if (buffer.trim().length > 0) {
+    const parsed = parseEvent(buffer);
+    if (parsed) {
+      yield parsed;
+    } else {
+      console.warn("⚠️ Unparsed leftover buffer:", buffer);
     }
   }
 }

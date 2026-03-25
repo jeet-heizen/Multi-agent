@@ -1,3 +1,4 @@
+import traceback
 import asyncio
 import json
 import logging
@@ -328,99 +329,113 @@ async def post_workflow_run_stream(
     payload: WorkflowRunRequest | None = None,
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    """Stream workflow execution events in real-time (Server-Sent Events).
-
-    Emits JSON events:
-      {"type":"node_start","nodeId":"...","nodeType":"..."}
-      {"type":"node_done","nodeId":"...","status":"completed"|"failed"|"evaluated","output":{...}}
-      {"type":"run_done","runId":"...","status":"completed"|"partially_completed"|"failed"}
-    """
     variables = payload.variables if payload else None
     dry_run = payload.dry_run if payload else False
 
-    # Scan for missing secrets (non-blocking, just include in first event)
+    logger.info("STREAM_START workflow_id=%s user_id=%s dry_run=%s", workflow_id, current_user.id, dry_run)
+
     missing_secrets: list[str] = []
     try:
         wf = await get_workflow(user_id=current_user.id, workflow_id=workflow_id)
         if wf is None:
+            logger.error("WORKFLOW_NOT_FOUND workflow_id=%s user_id=%s", workflow_id, current_user.id)
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
-        graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph  # type: ignore[union-attr]
+
+        graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph
         secret_refs = _scan_graph_for_secret_refs(graph)
+
         if secret_refs:
             user_secrets = await list_secrets(user_id=current_user.id)
             existing_keys = {s.key for s in user_secrets}
             missing_secrets = sorted(secret_refs - existing_keys)
+
+        logger.info(
+            "SECRETS_SCAN workflow_id=%s missing_count=%s",
+            workflow_id,
+            len(missing_secrets),
+        )
+
     except HTTPException:
+        logger.exception("HTTP_EXCEPTION during workflow setup workflow_id=%s", workflow_id)
         raise
     except Exception:
-        pass
+        logger.exception("SETUP_ERROR workflow_id=%s", workflow_id)
 
     async def event_stream() -> Any:
-        # Emit missing secrets warning first
+        logger.info("EVENT_STREAM_BEGIN workflow_id=%s", workflow_id)
+
         if missing_secrets:
+            logger.info("EMIT_MISSING_SECRETS workflow_id=%s keys=%s", workflow_id, missing_secrets)
             yield f"data: [EVENT]{json.dumps({'type': 'missing_secrets', 'keys': missing_secrets})}\n\n"
+
         run_done_event: dict | None = None
+
         try:
+            last_sent = asyncio.get_event_loop().time()
+
             async for event in stream_workflow_run(
                 user_id=current_user.id,
                 workflow_id=workflow_id,
                 variables=variables,
                 dry_run=dry_run,
             ):
-                if event.get("type") == "run_done":
+                event_type = event.get("type")
+
+                logger.debug(
+                    "EVENT_RECEIVED workflow_id=%s type=%s payload_keys=%s",
+                    workflow_id,
+                    event_type,
+                    list(event.keys()),
+                )
+
+                if event_type == "run_done":
                     run_done_event = event
-                yield f"data: [EVENT]{json.dumps(event)}\n\n"
-        except WorkflowError as exc:
-            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
-        except Exception as exc:
-            logger.exception("Workflow stream error for %s", workflow_id)
-            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+                    logger.info("RUN_DONE workflow_id=%s status=%s", workflow_id, event.get("status"))
 
-        # Self-improvement phase: runs in background so feedback is persisted even if client disconnects
-        if run_done_event and run_done_event.get("status") in ("partially_completed", "failed"):
-            run_id = run_done_event.get("runId", "")
-            run_status = run_done_event.get("status", "failed")
-            user_id = current_user.id
+                now = asyncio.get_event_loop().time()
 
-            async def _run_self_improvement_background() -> None:
+                if now - last_sent > 5:
+                    logger.debug("HEARTBEAT_SENT workflow_id=%s", workflow_id)
+                    yield ":\n\n"
+                    last_sent = now  # ✅ important to avoid heartbeat spam
+
                 try:
-                    from app.services.workflow_self_improve_service import run_self_improvement
-
-                    stored = await prisma.workflowrun.find_unique(where={"id": run_id})
-                    if not stored or not stored.output:
-                        return
-                    raw = (
-                        json.loads(stored.output)
-                        if isinstance(stored.output, str)
-                        else stored.output
-                    )
-                    # Handle exception format: {"error": "...", "node_outputs": {...}}
-                    node_outputs = raw.get("node_outputs", raw) if isinstance(raw, dict) else raw
-                    if not isinstance(node_outputs, dict):
-                        return
-                    wf = await prisma.workflow.find_unique(where={"id": workflow_id})
-                    if not wf:
-                        return
-                    wf_graph = json.loads(wf.graph) if isinstance(wf.graph, str) else wf.graph
-                    async for _ in run_self_improvement(
-                        user_id=user_id,
-                        workflow_id=workflow_id,
-                        run_id=run_id,
-                        run_status=run_status,
-                        node_outputs=node_outputs,
-                        graph=wf_graph,
-                    ):
-                        pass  # consume; persistence happens inside run_self_improvement
-                except Exception as exc:
+                    payload_str = json.dumps(event)
+                except Exception:
                     logger.exception(
-                        "Self-improvement background task failed for workflow %s", workflow_id
+                        "JSON_SERIALIZATION_ERROR workflow_id=%s event_type=%s",
+                        workflow_id,
+                        event_type,
                     )
+                    continue
 
-            asyncio.create_task(_run_self_improvement_background())
+                logger.debug("EVENT_SENT workflow_id=%s type=%s", workflow_id, event_type)
+                yield f"data: [EVENT]{payload_str}\n\n"
+                last_sent = now
+
+        except WorkflowError as exc:
+            logger.exception("WORKFLOW_ERROR workflow_id=%s error=%s", workflow_id, str(exc))
+            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+
+        except Exception as exc:
+            logger.exception("UNHANDLED_STREAM_ERROR workflow_id=%s", workflow_id)
+            yield f"data: [EVENT]{json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+
+        logger.info("STREAM_COMPLETING workflow_id=%s", workflow_id)
 
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+        logger.info("STREAM_ENDED workflow_id=%s", workflow_id)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/{workflow_id}/runs", response_model=list[WorkflowRunPublic])
