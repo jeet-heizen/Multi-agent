@@ -3,7 +3,25 @@
     "allow": [
       "Bash(python -c \"from app.services.workflow_service import ai_edit_workflow; from app.tools.builtin.workflows_tools import WorkflowBuildTool; from app.services.agent_service import ensure_default_sub_agents; print\\(''Import OK''\\)\")",
       "Bash(python3.14 -c \"from app.services.workflow_service import ai_edit_workflow; from app.tools.builtin.workflows_tools import WorkflowBuildTool; from app.services.agent_service import ensure_default_sub_agents; print\\(''Import OK''\\)\")",
-      "Bash(python3.14 -c \":*)"
+      "Bash(python3.14 -c \":*)",
+      "Bash(ls \"/Users/jeet/Downloads/Multi agent/apps/web/src/app/\\(app\\)/\")",
+      "Bash(npx prisma:*)",
+      "Bash(pip show:*)",
+      "Bash(grep -A 2 'name = \"\"\"\"prisma\"\"\"\"')",
+      "Bash(npx prisma@5 db push)",
+      "Bash(pip3 install:*)",
+      "Bash(echo \"done $?\")",
+      "Read(//tmp/**)",
+      "Bash(npx -y mongodb node migrate_onboarding.mjs)",
+      "Bash(npm install:*)",
+      "Bash(node migrate_onboarding.mjs)",
+      "Bash(cp \"/Users/jeet/Downloads/Multi agent/apps/api/migrate_onboarding.mjs\" /tmp/migrate_tmp/)",
+      "Read(//private/tmp/migrate_tmp/**)",
+      "Bash(prisma db:*)"
+    ],
+    "additionalDirectories": [
+      "/private/tmp/migrate_tmp",
+      "/private/tmp/migrate_tmp2"
     ]
   }
 }

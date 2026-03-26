@@ -37,6 +37,7 @@ from app.api.routes.gmail_agent import router as gmail_agent_router
 from app.api.routes.workspace import router as workspace_router
 from app.api.routes.phone import router as phone_router
 from app.api.routes.notion_nango import router as notion_nango_router
+from app.api.routes.onboarding import router as onboarding_router
 
 api_router = APIRouter()
 
@@ -81,3 +82,4 @@ api_router.include_router(gmail_agent_router, prefix="/gmail-agent", tags=["gmai
 api_router.include_router(workspace_router, prefix="/workspace", tags=["workspace"])
 api_router.include_router(phone_router, prefix="/phone", tags=["phone"])
 api_router.include_router(notion_nango_router, prefix="/integrations/notion", tags=["integrations"])
+api_router.include_router(onboarding_router, prefix="/onboarding", tags=["onboarding"])

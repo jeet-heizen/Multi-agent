@@ -37,3 +37,4 @@ tsconfig.spec.json
 .worktrees/
 worktrees
 worktrees/
+packages/api-client/node_modules/

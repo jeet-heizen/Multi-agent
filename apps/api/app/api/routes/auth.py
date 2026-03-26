@@ -26,6 +26,8 @@ def _user_to_public(user: object) -> UserPublic:
         plan=getattr(user, "plan", None) or "free",
         balance=balance_value if balance_value is not None else 0.0,
         creditsResetAt=getattr(user, "creditsResetAt", None) or datetime.now(timezone.utc),
+        onboardingCompleted=getattr(user, "onboardingCompleted", False) or False,
+        onboardingStep=getattr(user, "onboardingStep", 0) or 0,
         createdAt=getattr(user, "createdAt"),
     )
 

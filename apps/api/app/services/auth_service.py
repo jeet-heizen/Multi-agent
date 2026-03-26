@@ -22,6 +22,32 @@ class TokenPair:
     refresh_token: str
 
 
+async def _generate_unique_username(email: str) -> str:
+    """Derive a unique username from the email prefix."""
+    import random
+    import re
+    import string
+
+    base = email.split("@")[0]
+    base = re.sub(r"[^a-zA-Z0-9-]", "", base).lower()
+    if not base:
+        base = "user"
+
+    candidate = base
+    existing = await prisma.user.find_first(where={"username": candidate})
+    if not existing:
+        return candidate
+
+    for _ in range(10):
+        suffix = "".join(random.choices(string.digits, k=4))
+        candidate = f"{base}-{suffix}"
+        existing = await prisma.user.find_first(where={"username": candidate})
+        if not existing:
+            return candidate
+
+    return f"{base}-{''.join(random.choices(string.ascii_lowercase + string.digits, k=6))}"
+
+
 async def register_user(*, email: str, password: str) -> User:
     existing = await prisma.user.find_unique(where={"email": email})
     if existing is not None:
@@ -32,7 +58,8 @@ async def register_user(*, email: str, password: str) -> User:
     except ValueError as exc:
         raise AuthError(str(exc)) from exc
 
-    user = await prisma.user.create(data={"email": email, "passwordHash": password_hash})
+    username = await _generate_unique_username(email)
+    user = await prisma.user.create(data={"email": email, "passwordHash": password_hash, "username": username})
     return user
 
 

@@ -38,6 +38,8 @@ async def get_me(current_user: User = Depends(get_current_user)) -> UserPublic:
         displayName=getattr(current_user, "displayName", None),
         avatarUrl=getattr(current_user, "avatarUrl", None),
         timezone=getattr(current_user, "timezone", None),
+        onboardingCompleted=getattr(current_user, "onboardingCompleted", False) or False,
+        onboardingStep=getattr(current_user, "onboardingStep", 0) or 0,
         createdAt=current_user.createdAt,
     )
 
@@ -70,6 +72,8 @@ async def update_me(
         displayName=getattr(current_user, "displayName", None),
         avatarUrl=getattr(current_user, "avatarUrl", None),
         timezone=getattr(current_user, "timezone", None),
+        onboardingCompleted=getattr(current_user, "onboardingCompleted", False) or False,
+        onboardingStep=getattr(current_user, "onboardingStep", 0) or 0,
         createdAt=current_user.createdAt,
     )
 

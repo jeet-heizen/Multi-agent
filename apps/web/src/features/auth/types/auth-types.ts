@@ -13,6 +13,8 @@ export type UserPublic = {
   displayName: string | null;
   avatarUrl: string | null;
   timezone: string | null;
+  onboardingCompleted: boolean;
+  onboardingStep: number;
   createdAt: string;
 };
 

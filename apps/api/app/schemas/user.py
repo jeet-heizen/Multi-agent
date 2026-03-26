@@ -13,6 +13,8 @@ class UserPublic(BaseModel):
     displayName: str | None = None
     avatarUrl: str | None = None
     timezone: str | None = None
+    onboardingCompleted: bool = False
+    onboardingStep: int = 0
     createdAt: datetime
 
 

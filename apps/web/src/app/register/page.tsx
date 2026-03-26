@@ -23,7 +23,9 @@ export default function RegisterPage(): React.JSX.Element {
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   React.useEffect(() => {
-    if (state.status === "authenticated") router.replace("/chat");
+    if (state.status === "authenticated") {
+      router.replace(state.user.onboardingCompleted ? "/chat" : "/onboarding");
+    }
   }, [router, state.status]);
 
   async function onSubmit(e: React.FormEvent) {
@@ -39,7 +41,7 @@ export default function RegisterPage(): React.JSX.Element {
     setIsSubmitting(true);
     try {
       await register(parsed.data);
-      router.replace("/chat");
+      router.replace("/onboarding");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Register failed");
     } finally {

@@ -12,7 +12,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     if (state.status === "unauthenticated") router.replace("/login");
-  }, [router, state.status]);
+    if (state.status === "authenticated" && !state.user.onboardingCompleted) {
+      router.replace("/onboarding");
+    }
+  }, [router, state]);
 
   if (state.status !== "authenticated") {
     return null;
