@@ -2854,7 +2854,7 @@ export default function WorkflowsPage() {
   const nodeData = selectedNode?.data as Record<string, unknown> | undefined;
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground overflow-hidden">
       {/* Dashboard header */}
       <div className="flex items-center justify-between border-b px-6 py-4 shrink-0">
         <div>
@@ -2887,7 +2887,7 @@ export default function WorkflowsPage() {
       </div>
 
       {/* Workflow grid */}
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="p-6">
           {workflows.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -3900,7 +3900,7 @@ export default function WorkflowsPage() {
               <span className="text-sm font-semibold">Runs</span>
               <span className="text-xs text-muted-foreground">{runHistory.length}</span>
             </div>
-            <ScrollArea className="flex-1">
+            <ScrollArea className="min-h-0 flex-1">
               <div className="p-2 space-y-1">
                 {/* Live run entry */}
                 {running && lastRun && (

@@ -134,9 +134,46 @@ def _workflow_job_id(workflow_id: str) -> str:
 
 
 def _utc_minute_dedupe_key(entity_id: str) -> tuple[str, str]:
-    """UTC minute bucket so all replicas agree on one claim per schedule tick."""
+    """Fallback: wall-clock UTC minute (can diverge across replicas near minute boundaries)."""
     minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     bucket = minute.strftime("%Y%m%d%H%M")
+    return f"{entity_id}:{bucket}", bucket
+
+
+def _cron_schedule_dedupe_key(
+    cron_expression: str,
+    tz_name: str | None,
+    entity_id: str,
+) -> tuple[str, str]:
+    """Dedupe key from the cron's previous fire time (stable across replica clock skew).
+
+    Wall-clock UTC minutes can differ when one host is 09:14:59 and another 09:15:00,
+    producing two inserts. We use croniter's previous occurrence with a +30s reference
+    in the schedule timezone so both map to the same scheduled minute.
+    """
+    if tz_name == "Asia/Calcutta":
+        tz_name = "UTC"
+    resolved = tz_name or "UTC"
+    try:
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(resolved)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    ref = datetime.now(timezone.utc).astimezone(tz) + timedelta(seconds=30)
+    try:
+        it = croniter(cron_expression, ref)
+        prev = it.get_prev(datetime)
+    except Exception:
+        logger.warning(
+            "cron dedupe falling back to UTC minute wall clock (entity_id=%s)",
+            entity_id,
+        )
+        return _utc_minute_dedupe_key(entity_id)
+    if prev.tzinfo is None:
+        prev = prev.replace(tzinfo=tz)
+    prev_utc = prev.astimezone(timezone.utc)
+    bucket = prev_utc.strftime("%Y%m%d%H%M")
     return f"{entity_id}:{bucket}", bucket
 
 
@@ -213,7 +250,10 @@ async def _execute_cron_job(cron_job_id: str) -> None:
 
     job = None
     try:
-        job = await prisma.cronjob.find_unique(where={"id": cron_job_id})
+        job = await prisma.cronjob.find_unique(
+            where={"id": cron_job_id},
+            include={"user": True},  # type: ignore[arg-type]
+        )
         if job is None:
             return
         cron_job_name = job.name  # type: ignore[assignment]
@@ -222,7 +262,12 @@ async def _execute_cron_job(cron_job_id: str) -> None:
             usage_status = "ok"
             return
 
-        dedupe_key, bucket = _utc_minute_dedupe_key(cron_job_id)
+        job_tz = _user_tz(getattr(job, "user", None))
+        dedupe_key, bucket = _cron_schedule_dedupe_key(
+            job.cronExpression,  # type: ignore[union-attr]
+            job_tz,
+            cron_job_id,
+        )
         try:
             await prisma.cronjobdedupe.create(
                 data={"cronJobId": cron_job_id, "dedupeKey": dedupe_key}
@@ -400,7 +445,10 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
 
     wf = None
     try:
-        wf = await prisma.workflow.find_unique(where={"id": workflow_id})
+        wf = await prisma.workflow.find_unique(
+            where={"id": workflow_id},
+            include={"user": True},  # type: ignore[arg-type]
+        )
         if wf is None:
             return
         workflow_name = wf.name  # type: ignore[assignment]
@@ -409,7 +457,14 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
             usage_status = "ok"
             return
 
-        dedupe_key, bucket = _utc_minute_dedupe_key(workflow_id)
+        wf_tz = getattr(wf, "timezone", None) or _user_tz(getattr(wf, "user", None))
+        if wf_tz == "Asia/Calcutta":
+            wf_tz = "UTC"
+        expr = getattr(wf, "cronExpression", None) or ""
+        if not expr:
+            usage_status = "ok"
+            return
+        dedupe_key, bucket = _cron_schedule_dedupe_key(expr, wf_tz, workflow_id)
         try:
             await prisma.workflowcrondedupe.create(
                 data={"workflowId": workflow_id, "dedupeKey": dedupe_key}
@@ -428,7 +483,11 @@ async def _execute_workflow_cron(workflow_id: str) -> None:
 
         from app.services.workflow_service import run_workflow
 
-        await run_workflow(user_id=wf.userId, workflow_id=workflow_id)  # type: ignore[arg-type]
+        await run_workflow(
+            user_id=wf.userId,  # type: ignore[arg-type]
+            workflow_id=workflow_id,
+            skip_usage_log=True,
+        )
         logger.info("Workflow cron %s completed", wf.name)
         usage_status = "ok"
     except Exception:

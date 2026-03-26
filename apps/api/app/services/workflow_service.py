@@ -779,7 +779,11 @@ async def rerun_workflow_node(
 
 
 async def run_workflow(
-    *, user_id: str, workflow_id: str, variables: dict[str, Any] | None = None
+    *,
+    user_id: str,
+    workflow_id: str,
+    variables: dict[str, Any] | None = None,
+    skip_usage_log: bool = False,
 ) -> object:
     start_time = time.perf_counter()
     workflow_name: str | None = None
@@ -907,17 +911,18 @@ async def run_workflow(
         usage_status = "error" if getattr(run, "status", None) == "failed" else "ok"
         return run
     finally:
-        duration_ms = int((time.perf_counter() - start_time) * 1000)
-        try:
-            await _log_workflow_run_best_effort(
-                user_id=user_id,
-                workflow_id=workflow_id,
-                workflow_name=workflow_name,
-                status=usage_status,
-                meta={"durationMs": duration_ms},
-            )
-        except Exception:
-            logger.exception("Failed to log workflow run usage event")
+        if not skip_usage_log:
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            try:
+                await _log_workflow_run_best_effort(
+                    user_id=user_id,
+                    workflow_id=workflow_id,
+                    workflow_name=workflow_name,
+                    status=usage_status,
+                    meta={"durationMs": duration_ms},
+                )
+            except Exception:
+                logger.exception("Failed to log workflow run usage event")
 
 
 async def stream_workflow_run(
