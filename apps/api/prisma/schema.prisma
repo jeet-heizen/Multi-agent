@@ -111,6 +111,46 @@ model UsageEvent {
   @@index([targetType, targetId, createdAt])
 }
 
+enum ExecutionEventType {
+  PROMPT_INPUT
+  LLM_OUTPUT
+  TOOL_CALL
+  TOOL_OUTPUT
+  AGENT_START
+  AGENT_END
+  AGENT_OUTPUT
+  WORKFLOW_START
+  WORKFLOW_NODE_START
+  WORKFLOW_NODE_END
+  WORKFLOW_END
+  ERROR
+}
+
+model ExecutionLog {
+  id             String             @id @default(auto()) @map("_id") @db.ObjectId
+  conversationId String             @db.ObjectId
+  userId         String             @db.ObjectId
+  runId          String
+  turnIndex      Int
+  spanId         String
+  eventType      ExecutionEventType
+  parentSpanId   String?
+  content        Json
+  timestamp      DateTime           @default(now())
+  durationMs     Int?
+  agentId        String?            @db.ObjectId
+  agentName      String?
+
+  @@index([conversationId, turnIndex])
+  @@index([conversationId, runId])
+  @@index([runId])
+  @@unique([spanId])
+  @@index([parentSpanId])
+  @@index([userId])
+  @@index([eventType])
+  @@index([timestamp])
+}
+
 model DataStore {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   userId    String   @db.ObjectId
