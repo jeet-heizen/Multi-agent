@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 
 import httpx
 
@@ -35,6 +36,8 @@ class OpenAIAdapter:
         messages: list[dict[str, object]],
         tools: list[dict[str, object]] | None,
     ) -> dict[str, object]:
+        from app.services.execution_logger import execution_logger
+
         url = f"{self._base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {self._api_key}"}
 
@@ -43,12 +46,67 @@ class OpenAIAdapter:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
+        start = time.monotonic()
+        prompt_span = await execution_logger.log(
+            event_type="PROMPT_INPUT",
+            content={
+                "provider": "openai",
+                "model": self._model,
+                "messages": messages,
+                "tools": tools,
+            },
+        )
+
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code >= 400:
+                await execution_logger.log(
+                    event_type="ERROR",
+                    parent_span_id=prompt_span or None,
+                    duration_ms=int((time.monotonic() - start) * 1000),
+                    content={
+                        "error": f"LLM request failed ({resp.status_code})",
+                        "errorType": "LLMError",
+                        "context": {"provider": "openai", "model": self._model},
+                    },
+                )
                 raise LLMError(f"LLM request failed ({resp.status_code})")
             data = resp.json()
             if not isinstance(data, dict):
+                await execution_logger.log(
+                    event_type="ERROR",
+                    parent_span_id=prompt_span or None,
+                    duration_ms=int((time.monotonic() - start) * 1000),
+                    content={
+                        "error": "Invalid LLM response",
+                        "errorType": "LLMError",
+                        "context": {"provider": "openai", "model": self._model},
+                    },
+                )
                 raise LLMError("Invalid LLM response")
-            return data
 
+            # Best-effort extraction
+            finish_reason = None
+            try:
+                choices = data.get("choices")
+                if isinstance(choices, list) and choices:
+                    c0 = choices[0]
+                    if isinstance(c0, dict):
+                        finish_reason = c0.get("finish_reason")
+            except Exception:
+                finish_reason = None
+
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
+            await execution_logger.log(
+                event_type="LLM_OUTPUT",
+                parent_span_id=prompt_span or None,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                content={
+                    "provider": "openai",
+                    "model": self._model,
+                    "finishReason": finish_reason,
+                    "usage": usage,
+                    "response": data,
+                },
+            )
+            return data

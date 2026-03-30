@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     # Shared secret that Whisper includes as X-Callback-Secret on async callbacks.
     # If unset, the webhook accepts callbacks without authentication (dev mode).
     TRANSCRIPTION_CALLBACK_SECRET: str | None = None
+    SELF_IMPROVING_SANDBOX: bool = False
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

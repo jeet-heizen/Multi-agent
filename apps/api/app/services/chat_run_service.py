@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from langchain.agents import create_agent
 
+from uuid import uuid4
+
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
 from app.llm.langgraph.model import (
@@ -12,7 +14,12 @@ from app.llm.langgraph.model import (
 )
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
-from app.prompts import build_supervisor_prompt, _agent_one_liner, load_effective_main_prompt, load_all_context_files
+from app.prompts import (
+    build_supervisor_prompt,
+    _agent_one_liner,
+    load_effective_main_prompt,
+    load_all_context_files,
+)
 from app.services.agent_prompt_cache_service import get_cached_routing
 from app.services.workflow_capabilities_service import (
     build_capabilities_snapshot,
@@ -90,9 +97,7 @@ async def _user_context_snippet(user_id: str) -> str:
         user = await get_user_by_id(user_id=user_id)
         if user:
             name = (
-                getattr(user, "displayName", None)
-                or getattr(user, "username", None)
-                or user.email
+                getattr(user, "displayName", None) or getattr(user, "username", None) or user.email
             )
             variables = {
                 "name": name,
@@ -151,12 +156,32 @@ async def build_conversation_turn_app(
     # immediately without requiring a logout/login cycle.
     if agent.kind == "main":
         from app.services.agent_service import ensure_default_sub_agents
+
         await ensure_default_sub_agents(user_id=user_id)
 
     history = await prisma.message.find_many(
         where={"conversationId": conversation_id},
         order={"createdAt": "asc"},
     )
+
+    # Execution logging context (internal/dev). One run_id per conversation turn.
+    try:
+        from app.services.execution_logger import execution_logger
+
+        turn_index = sum(1 for m in history if getattr(m, "role", None) == "user") - 1
+        if turn_index < 0:
+            turn_index = 0
+        execution_logger.set_context_sync(
+            conversation_id=conversation_id,
+            user_id=user_id,
+            run_id=uuid4().hex,
+            turn_index=turn_index,
+            agent_id=getattr(agent, "id", None),
+            agent_name=getattr(agent, "name", None),
+        )
+    except Exception:
+        # Never block chat on logging.
+        pass
 
     ctx = ToolContext(user_id=user_id, agent_id=agent.id, conversation_id=conversation.id)
     messages = history_to_langgraph_messages(history, user_id=user_id)
@@ -227,6 +252,7 @@ async def build_conversation_turn_app(
         # Add user email/timezone so Workflow Manager never needs to ask for them
         try:
             from app.services.user_service import get_user_by_id
+
             _u = await get_user_by_id(user_id=user_id)
             if _u:
                 _user_lines: list[str] = []
@@ -235,7 +261,11 @@ async def build_conversation_turn_app(
                 _tz = getattr(_u, "timezone", None) or "UTC"
                 _user_lines.append(f"- User timezone: {_tz}")
                 if _user_lines:
-                    _user_block = "\n## User Context\n" + "\n".join(_user_lines) + "\nNever ask the user for their email or timezone — use these values directly."
+                    _user_block = (
+                        "\n## User Context\n"
+                        + "\n".join(_user_lines)
+                        + "\nNever ask the user for their email or timezone — use these values directly."
+                    )
                     capabilities_for_wm = (capabilities_for_wm or "") + _user_block
         except Exception:
             pass
@@ -285,12 +315,24 @@ async def build_conversation_turn_app(
     registry = await build_registry_for_agent(agent=agent, ctx=ctx)
     tools = registry_tools_to_langchain(registry=registry, ctx=ctx, allowed_tool_names=None)
     callbacks = None
+    cb_list: list[object] = []
     if usage_tracker is not None:
         from app.llm.langgraph.usage_tracker import RunUsageTracker
 
         if isinstance(usage_tracker, RunUsageTracker):
             provider, model_name = resolve_provider_model(config=main_model_config)
-            callbacks = [usage_tracker.handler(provider=provider, model=model_name)]
+            cb_list.append(usage_tracker.handler(provider=provider, model=model_name))
+
+    # Execution logging callback (PROMPT_INPUT / LLM_OUTPUT)
+    try:
+        from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback
+
+        provider, model_name = resolve_provider_model(config=main_model_config)
+        cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
+    except Exception:
+        pass
+
+    callbacks = cb_list or None
     model = build_chat_model(streaming=True, config=main_model_config, callbacks=callbacks)
     base_prompt = agent.systemPrompt or "You are a helpful assistant."
     app = create_agent(
