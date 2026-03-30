@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 SELF_IMPROVING_SANDBOX = os.getenv("SELF_IMPROVING_SANDBOX", "false").lower() == "true"
+logger.warning(f"WORKFLOW_LOG: SELF_IMPROVING_SANDBOX = {SELF_IMPROVING_SANDBOX}")
 
 # Thread-safe queue for cross-thread logging (LangChain callbacks run in threads)
 # Initialized in app.db.client.prisma_lifespan
@@ -52,17 +53,21 @@ def _get_prisma():
 
 
 @dataclass(frozen=True, slots=True)
-class SessionContext:
-    conversation_id: str
-    user_id: str
-    agent_id: str | None
-    agent_name: str | None
+class ExecutionContext:
+    user_id: str | None
     run_id: str
-    turn_index: int
-    parent_span_id: str | None
+
+    # Optional depending on context type
+    conversation_id: str | None = None
+    turn_index: int | None = None
+
+    agent_id: str | None = None
+    agent_name: str | None = None
+
+    parent_span_id: str | None = None
 
 
-_session_context: ContextVar[SessionContext | None] = ContextVar(
+_session_context: ContextVar[ExecutionContext | None] = ContextVar(
     "execution_logger_session_context", default=None
 )
 
@@ -177,22 +182,22 @@ async def _persist_execution_log(data: dict[str, Any]) -> None:
 class ExecutionLogger:
     def set_context_sync(
         self,
-        conversation_id: str,
-        user_id: str,
         run_id: str,
-        turn_index: int,
         *,
+        user_id: str | None = None,
+        conversation_id: str | None = None,
+        turn_index: int | None = None,
         agent_id: str | None = None,
         agent_name: str | None = None,
     ) -> None:
         _session_context.set(
-            SessionContext(
-                conversation_id=conversation_id,
+            ExecutionContext(
                 user_id=user_id,
+                run_id=run_id,
+                conversation_id=conversation_id,
+                turn_index=turn_index,
                 agent_id=agent_id,
                 agent_name=agent_name,
-                run_id=run_id,
-                turn_index=turn_index,
                 parent_span_id=None,
             )
         )

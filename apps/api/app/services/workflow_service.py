@@ -7,18 +7,20 @@ import re
 import shlex
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
-from typing import Any, AsyncIterator
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
 
+from app.core.settings import settings
 from app.db.client import prisma
 from app.services.cron_service import (
     register_workflow_cron,
     unregister_workflow_cron,
     validate_cron_expression,
 )
+from app.services.execution_logger import execution_logger
 from app.services.secrets_service import list_secrets
 from app.services.usage_event_service import log_usage_event_best_effort
-from app.core.settings import settings
 from app.utils.crypto import decrypt_str, derive_aes256_key
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,7 @@ _BUILTIN_VARIABLE_NAMES = frozenset(
 
 def _get_builtin_variables() -> dict[str, str]:
     """Return built-in variables (current date/time) for workflow template substitution."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return {
         "CURRENT_DATE_YYYY_MM_DD": now.strftime("%Y-%m-%d"),
         "CURRENT_DATE": now.strftime("%Y-%m-%d"),
@@ -237,10 +239,11 @@ async def generate_workflow_clarifications(
     *, user_id: str, description: str
 ) -> list[dict[str, Any]]:
     """Use an LLM to generate targeted clarifying MCQ questions for a workflow request."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     from app.llm.langgraph.model import build_chat_model, resolve_provider_model
     from app.llm.langgraph.usage_tracker import RunUsageTracker
     from app.services.usage_service import log_usage
-    from langchain_core.messages import HumanMessage, SystemMessage
 
     # Gather user's agents for richer context
     agents = await prisma.agent.find_many(where={"userId": user_id})
@@ -336,10 +339,11 @@ def _fallback_questions() -> list[dict[str, Any]]:
 
 async def generate_workflow_description(*, user_id: str, workflow_id: str) -> object:
     """Use an LLM to generate a concise one-line description for a workflow and persist it."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     from app.llm.langgraph.model import build_chat_model, resolve_provider_model
     from app.llm.langgraph.usage_tracker import RunUsageTracker
     from app.services.usage_service import log_usage
-    from langchain_core.messages import HumanMessage, SystemMessage
 
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
@@ -405,11 +409,12 @@ async def generate_workflow_description(*, user_id: str, workflow_id: str) -> ob
 
 async def ai_edit_workflow(*, user_id: str, workflow_id: str, instruction: str) -> object:
     """Use an LLM to modify a workflow graph based on a natural language instruction."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
     from app.llm.langgraph.model import build_chat_model, resolve_provider_model
     from app.llm.langgraph.usage_tracker import RunUsageTracker
     from app.services.usage_service import log_usage
     from app.tools.factory import build_tool_registry
-    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     wf = await prisma.workflow.find_unique(where={"id": workflow_id})
     if wf is None or wf.userId != user_id:
@@ -811,13 +816,18 @@ async def run_workflow(
 
         run = await prisma.workflowrun.create(data={"workflowId": workflow_id, "status": "running"})
 
-        import logging
+        execution_logger.set_context_sync(
+            # conversation_id=conversation_id,
+            user_id=user_id,
+            run_id=run.id,
+            # turn_index=turn_index,
+            # agent_id=getattr(agent, "id", None),
+            # agent_name=getattr(agent, "name", None),
+        )
+        print("CTX SET FOR LOGGER")
 
         logger = logging.getLogger("workflow_execution")
         logger.warning("WORKFLOW_TRACE: About to log WORKFLOW_START")
-
-        from app.services.execution_logger import execution_logger
-
         workflow_span = await execution_logger.log(
             event_type="WORKFLOW_START",
             content={
@@ -961,7 +971,7 @@ async def run_workflow(
                     data={
                         "status": final_status,
                         "output": json.dumps(node_outputs),
-                        "finishedAt": datetime.now(timezone.utc),
+                        "finishedAt": datetime.now(UTC),
                     },
                 )
                 await execution_logger.log(
@@ -986,7 +996,7 @@ async def run_workflow(
                                 "node_outputs": node_outputs,
                             }
                         ),
-                        "finishedAt": datetime.now(timezone.utc),
+                        "finishedAt": datetime.now(UTC),
                     },
                 )
                 await execution_logger.log(
@@ -1068,6 +1078,10 @@ async def stream_workflow_run(
         )
 
         from app.services.execution_logger import execution_logger
+
+        execution_logger.set_context_sync(
+            user_id=user_id, run_id=run.id, conversation_id=run.id, turn_index=0
+        )
 
         workflow_span = await execution_logger.log(
             event_type="WORKFLOW_START",
@@ -1252,7 +1266,7 @@ async def stream_workflow_run(
                     data={
                         "status": final_status,
                         "output": json.dumps(node_outputs),
-                        "finishedAt": datetime.now(timezone.utc),
+                        "finishedAt": datetime.now(UTC),
                     },
                 )
                 await execution_logger.log(
@@ -1274,7 +1288,7 @@ async def stream_workflow_run(
                 data={
                     "status": "failed",
                     "output": json.dumps({"error": str(exc), "node_outputs": node_outputs}),
-                    "finishedAt": datetime.now(timezone.utc),
+                    "finishedAt": datetime.now(UTC),
                 },
             )
             await execution_logger.log(
@@ -1680,9 +1694,9 @@ async def _execute_agent_node(
             }
         )
 
-        from app.services.chat_run_service import build_conversation_turn_app
-        from app.llm.langgraph.usage_tracker import RunUsageTracker
         from app.llm.langgraph.supervisor import stream_events_from_app
+        from app.llm.langgraph.usage_tracker import RunUsageTracker
+        from app.services.chat_run_service import build_conversation_turn_app
         from app.services.usage_service import log_usage
 
         usage = RunUsageTracker()
@@ -1763,8 +1777,8 @@ async def _execute_tool_node(
         }
 
     try:
-        from app.tools.factory import build_tool_registry
         from app.services.notion_nango_actions_catalog import build_notion_action_tools
+        from app.tools.factory import build_tool_registry
         from app.tools.registry import ToolRegistry
         from app.tools.types import ToolContext
 
@@ -1850,7 +1864,7 @@ async def _execute_api_call_node(
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a dedicated api_call node by making an HTTP request with secret substitution."""
-    from app.tools.builtin.http_tools import HttpRequestTool, HttpRequestInput
+    from app.tools.builtin.http_tools import HttpRequestInput, HttpRequestTool
     from app.tools.types import ToolContext
 
     data = node.get("data", {}) or {}
