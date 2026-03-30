@@ -732,6 +732,67 @@ A structured, schema-aware JSON database. Each user has named **collections** (l
 - **Output:** `{id, collectionId, deleted: true}` or `{error}` if not found
 - **File:** `apps/api/app/tools/builtin/user_db_tools.py`
 
+#### `db_record_patch`
+
+- **Description:** Partially update a record — only supplied fields change; the rest stay. Supports `{"$inc": N}` (add N) and `{"$mul": N}` (multiply) operators on numeric fields.
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints | Description                                                                         |
+  | -------------- | ------ | -------- | ----------- | ----------------------------------------------------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars | Collection slug                                                                     |
+  | `recordId`     | string | Yes      | —           | Record id to patch                                                                  |
+  | `patch`        | object | Yes      | —           | Fields to merge. Use `{"$inc": N}` to add N to a number, `{"$mul": N}` to multiply |
+
+- **Output:** `{id, collectionId, data, patched: true}` — returns full merged record
+- **Example:** `patch={"score": {"$inc": 10}, "status": "active"}` adds 10 to score, sets status
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_upsert`
+
+- **Description:** Find-and-update-or-insert. Searches for a record where `matchField == matchValue`; merges data into it if found (with `$inc`/`$mul` support), inserts new record if not. Auto-creates collection. Use for running totals, daily summaries, de-duplication.
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints | Description                                             |
+  | -------------- | ------ | -------- | ----------- | ------------------------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars | Collection slug (auto-created if missing)               |
+  | `matchField`   | string | Yes      | —           | Field to search on (e.g. `"email"`, `"date"`)           |
+  | `matchValue`   | any    | Yes      | —           | Value that matchField must equal                        |
+  | `data`         | object | Yes      | —           | Data to write/merge (supports `$inc`/`$mul` on numbers) |
+
+- **Output:** `{id, collectionId, data, action: "updated"|"inserted"}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_records_query`
+
+- **Description:** Filter records using field-level conditions. All conditions are AND-ed. Supports pagination.
+- **Parameters:**
+
+  | Name           | Type    | Required | Constraints | Description                                                                                          |
+  | -------------- | ------- | -------- | ----------- | ---------------------------------------------------------------------------------------------------- |
+  | `collectionId` | string  | Yes      | 1–128 chars | Collection slug                                                                                      |
+  | `filters`      | array   | No       | —           | `[{field, op, value}]` — ops: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `startswith`, `in` |
+  | `limit`        | integer | No       | 1–500       | Max records (default 100)                                                                            |
+  | `skip`         | integer | No       | ≥0          | Pagination offset (default 0)                                                                        |
+
+- **Output:** `{collectionId, records: [{id, data, createdAt, updatedAt}], matched, skip, limit}`
+- **Example:** `filters=[{"field":"status","op":"eq","value":"active"},{"field":"score","op":"gte","value":50}]`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_aggregate`
+
+- **Description:** Compute aggregations over records: `count`, `sum`, `avg`, `min`, `max`, `median` of a numeric field. Optional filters narrow which records are included.
+- **Parameters:**
+
+  | Name           | Type    | Required | Constraints                                   | Description                                           |
+  | -------------- | ------- | -------- | --------------------------------------------- | ----------------------------------------------------- |
+  | `collectionId` | string  | Yes      | 1–128 chars                                   | Collection slug                                       |
+  | `operation`    | string  | Yes      | `count`, `sum`, `avg`, `min`, `max`, `median` | Aggregation to compute                                |
+  | `field`        | string  | No       | —                                             | Numeric field to aggregate (required except for count)|
+  | `filters`      | array   | No       | —                                             | Same filter format as `db_records_query`              |
+
+- **Output:** `{operation, field, result, recordCount, numericCount}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
 ---
 
 ### Skills Management
