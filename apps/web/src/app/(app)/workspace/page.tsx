@@ -333,7 +333,7 @@ export default function WorkspacePage() {
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <FolderOpen className="size-5 text-muted-foreground" />
-            <h1 className="text-lg font-semibold">Workspace</h1>
+            <h1 className="text-lg font-semibold">Files & DB</h1>
           </div>
           {/* Tab switcher */}
           <div className="flex items-center gap-1 rounded-md border border-border bg-muted/30 p-0.5">

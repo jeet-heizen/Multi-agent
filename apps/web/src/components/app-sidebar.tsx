@@ -40,7 +40,7 @@ const navItems: NavItem[] = [
   { href: "/cron", icon: ListTodo, label: "Tasks" },
   { href: "/workflows", icon: GitBranch, label: "Workflows" },
   { href: "/phone", icon: Phone, label: "Phone" },
-  { href: "/workspace", icon: FolderOpen, label: "Workspace" },
+  { href: "/workspace", icon: FolderOpen, label: "Files & DB" },
   { href: "/library", icon: Library, label: "Library" },
   { href: "/notifications", icon: Bell, label: "Notifications" },
   { href: "/admin", icon: Shield, label: "Admin" },
@@ -207,7 +207,7 @@ export function AppSidebar({
             ].join(" ")}
           >
             <LayoutDashboard className="size-4 text-sidebar-foreground/60" />
-            <span className="flex-1 truncate text-left font-medium">Workspace</span>
+            <span className="flex-1 truncate text-left font-medium">Files & DB</span>
           </button>
         </div>
 
