@@ -68,6 +68,13 @@ from app.tools.builtin.twitter_tools import (
     TwitterSearchTool,
     TwitterUserTimelineTool,
 )
+from app.tools.builtin.user_db_tools import (
+    DbCollectionCreateTool,
+    DbRecordDeleteTool,
+    DbRecordInsertTool,
+    DbRecordUpdateTool,
+    DbRecordsListTool,
+)
 from app.tools.builtin.web_tools import WebSearchTool
 from app.tools.builtin.workflows_tools import (
     WorkflowBuildTool,
@@ -149,6 +156,11 @@ def _builtin_tool_instances() -> list:
             BrowserTaskTool(),
             BrowserSessionInfoTool(),
             BrowserCloseSessionTool(),
+            DbCollectionCreateTool(),
+            DbRecordInsertTool(),
+            DbRecordsListTool(),
+            DbRecordUpdateTool(),
+            DbRecordDeleteTool(),
             TwitterFetchTweetTool(),
             TwitterSearchTool(),
             TwitterUserTimelineTool(),
