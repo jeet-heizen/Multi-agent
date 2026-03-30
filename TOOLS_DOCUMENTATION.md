@@ -658,6 +658,82 @@
 
 ---
 
+### JSON DB (User Database)
+
+A structured, schema-aware JSON database. Each user has named **collections** (like tables), and each collection holds **records** (JSON objects). Pages and workflows should create a collection per resource (e.g. `page123xyz`) and use it to persist and retrieve structured data.
+
+#### `db_collection_create`
+
+- **Description:** Create a new JSON DB collection with an optional JSON Schema
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints                            | Description                                    |
+  | -------------- | ------ | -------- | -------------------------------------- | ---------------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars, `[a-zA-Z0-9_\-:]` only  | Unique slug, e.g. `page123xyz` or `orders_wf`  |
+  | `name`         | string | Yes      | 1–200 chars                            | Human-readable display name                    |
+  | `sourceType`   | string | No       | `manual`, `page`, or `workflow`        | Origin of this collection (default: `manual`)  |
+  | `sourceId`     | string | No       | —                                      | ID of the page or workflow that owns this      |
+  | `schema`       | object | No       | JSON Schema draft-07                   | Record shape, e.g. `{"type":"object","properties":{"name":{"type":"string"}}}` |
+
+- **Output:** `{collectionId, name, sourceType, created: true}` or `{error}` if already exists
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_insert`
+
+- **Description:** Insert a new JSON record into a collection
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints  | Description                              |
+  | -------------- | ------ | -------- | ------------ | ---------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars  | Target collection slug                   |
+  | `data`         | object | Yes      | JSON object  | The record to insert                     |
+
+- **Output:** `{id, collectionId, inserted: true}` or `{error}` if collection not found
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_records_list`
+
+- **Description:** List (query) records from a collection, oldest-first with pagination
+- **Parameters:**
+
+  | Name           | Type    | Required | Constraints   | Description                             |
+  | -------------- | ------- | -------- | ------------- | --------------------------------------- |
+  | `collectionId` | string  | Yes      | 1–128 chars   | Source collection slug                  |
+  | `limit`        | integer | No       | 1–500         | Max records to return (default 50)      |
+  | `skip`         | integer | No       | ≥0            | Records to skip for pagination (default 0) |
+
+- **Output:** `{collectionId, records: [{id, data, createdAt, updatedAt}], total, skip, limit}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_update`
+
+- **Description:** Fully replace a record's data in a collection (not a partial patch)
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints  | Description                              |
+  | -------------- | ------ | -------- | ------------ | ---------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars  | Collection slug containing the record    |
+  | `recordId`     | string | Yes      | —            | Record `id` from insert or list          |
+  | `data`         | object | Yes      | JSON object  | New data to replace the existing record  |
+
+- **Output:** `{id, collectionId, updated: true}` or `{error}` if not found
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_delete`
+
+- **Description:** Permanently delete a single record from a collection
+- **Parameters:**
+
+  | Name           | Type   | Required | Constraints  | Description                              |
+  | -------------- | ------ | -------- | ------------ | ---------------------------------------- |
+  | `collectionId` | string | Yes      | 1–128 chars  | Collection slug containing the record    |
+  | `recordId`     | string | Yes      | —            | Record `id` to delete                    |
+
+- **Output:** `{id, collectionId, deleted: true}` or `{error}` if not found
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+---
+
 ### Skills Management
 
 #### `skills_list`

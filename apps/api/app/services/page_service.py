@@ -330,6 +330,31 @@ const headers = {{ Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'applicatio
 ### Memory
 - GET  `BASE + '/memory'`                          → stored memory items
 
+### JSON DB (User Database)
+Use these endpoints to read and write structured data from user-owned collections.
+- GET  `BASE + '/user-db/collections'`                                     → list all collections `[{{collectionId, name, sourceType, recordCount, schema}}]`
+- POST `BASE + '/user-db/collections'`                                     → create a collection `{{collectionId, name, sourceType?, sourceId?, schema?}}`
+- GET  `BASE + '/user-db/collections/{{collectionId}}'`                    → get a single collection with its schema
+- GET  `BASE + '/user-db/collections/{{collectionId}}/records?skip=0&limit=100'` → list records `[{{id, data, createdAt, updatedAt}}]`
+- POST `BASE + '/user-db/collections/{{collectionId}}/records'`            → insert a record `{{data: {{...}}}}`
+- PATCH `BASE + '/user-db/collections/{{collectionId}}/records/{{id}}'`   → update a record `{{data: {{...}}}}`
+- DELETE `BASE + '/user-db/collections/{{collectionId}}/records/{{id}}'`  → delete a record
+
+Example — reading records from a collection named `form_submissions`:
+```javascript
+const res = await fetch(BASE + '/user-db/collections/form_submissions/records', {{ headers }});
+const {{ records }} = await res.json();
+records.forEach(r => console.log(r.data));
+```
+
+Example — inserting a form submission:
+```javascript
+await fetch(BASE + '/user-db/collections/form_submissions/records', {{
+  method: 'POST', headers,
+  body: JSON.stringify({{ data: {{ name: 'Alice', email: 'alice@example.com' }} }})
+}});
+```
+
 ## How to fetch and render live data (pattern to follow)
 ```javascript
 async function loadSection(sectionId, endpoint, renderFn) {{

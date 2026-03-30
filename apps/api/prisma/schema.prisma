@@ -54,6 +54,8 @@ model User {
   workflowCreationSessions WorkflowCreationSession[]
   workflowRunFeedbacks     WorkflowRunFeedback[]
   workflowBuilderSessions  WorkflowBuilderSession[]
+  dbCollections            UserDbCollection[]
+  dbRecords                UserDbRecord[]
 }
 
 model CreditLog {
@@ -781,4 +783,44 @@ model ToolDocChunk {
   createdAt DateTime @default(now())
 
   @@index([toolName])
+}
+
+// ---------------------------------------------------------------------------
+// User JSON DB — per-user collections with schema + records
+// ---------------------------------------------------------------------------
+
+/// A named collection owned by a user. Pages/workflows create one per resource.
+model UserDbCollection {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String   @db.ObjectId
+  collectionId String   // caller-supplied slug, e.g. "page123xyz"
+  name         String
+  sourceType   String   @default("manual") // "manual" | "page" | "workflow"
+  sourceId     String?  // the pageId or workflowId that owns this collection
+  schemaJson   Json     @map("schema") // JSON Schema draft-07 for records in this collection
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  records UserDbRecord[]
+
+  @@unique([userId, collectionId])
+  @@index([userId])
+  @@index([userId, sourceType])
+}
+
+/// Individual records stored in a UserDbCollection.
+model UserDbRecord {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String   @db.ObjectId
+  collectionId String   // denormalized slug; matches UserDbCollection.collectionId
+  data         Json     // the document; should conform to the collection's schema
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collection UserDbCollection @relation(fields: [collectionId, userId], references: [collectionId, userId], onDelete: Cascade)
+
+  @@index([userId, collectionId])
+  @@index([userId, collectionId, createdAt])
 }
