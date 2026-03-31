@@ -4,41 +4,42 @@ from app.api.routes.admin import router as admin_router
 from app.api.routes.agent_library import router as agent_library_router
 from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.calendar import router as calendar_router
+from app.api.routes.calendar_public import router as calendar_public_router
+from app.api.routes.chat_channels import router as chat_channels_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.cron import router as cron_router
+from app.api.routes.execution_logger import router as execution_log_router
+from app.api.routes.gmail_agent import router as gmail_agent_router
 from app.api.routes.google_auth import router as google_auth_router
 from app.api.routes.health import router as health_router
 from app.api.routes.me import router as me_router
+from app.api.routes.memory import router as memory_router
+from app.api.routes.mentions import router as mentions_router
+from app.api.routes.notes import router as notes_router
+from app.api.routes.notifications import router as notifications_router
+from app.api.routes.notion_nango import router as notion_nango_router
+from app.api.routes.onboarding import router as onboarding_router
+from app.api.routes.pages import router as pages_router
+from app.api.routes.phone import router as phone_router
+from app.api.routes.skills import router as skills_router
+from app.api.routes.social_build import router as social_build_router
+from app.api.routes.todos import router as todos_router
+from app.api.routes.tools import router as tools_router
+from app.api.routes.uploads import router as uploads_router
 from app.api.routes.usage import router as usage_router
-from app.api.routes.chat_channels import router as chat_channels_router
-from app.api.routes.webhooks_telegram import router as webhooks_telegram_router
+from app.api.routes.user_db import router as user_db_router
+from app.api.routes.user_tools import router as user_tools_router
 from app.api.routes.webhooks_meeting_transcription import (
     router as webhooks_meeting_router,
 )
 from app.api.routes.webhooks_nango import router as webhooks_nango_router
-from app.api.routes.skills import router as skills_router
-from app.api.routes.tools import router as tools_router
-from app.api.routes.user_tools import router as user_tools_router
-from app.api.routes.workflow_library import router as workflow_library_router
-from app.api.routes.workflows import router as workflows_router
-from app.api.routes.workflow_sessions import router as workflow_sessions_router
+from app.api.routes.webhooks_telegram import router as webhooks_telegram_router
 from app.api.routes.workflow_builder import router as workflow_builder_router
-from app.api.routes.notifications import router as notifications_router
-from app.api.routes.pages import router as pages_router
-from app.api.routes.todos import router as todos_router
-from app.api.routes.notes import router as notes_router
-from app.api.routes.calendar import router as calendar_router
-from app.api.routes.calendar_public import router as calendar_public_router
-from app.api.routes.uploads import router as uploads_router
-from app.api.routes.mentions import router as mentions_router
-from app.api.routes.social_build import router as social_build_router
-from app.api.routes.memory import router as memory_router
-from app.api.routes.gmail_agent import router as gmail_agent_router
+from app.api.routes.workflow_library import router as workflow_library_router
+from app.api.routes.workflow_sessions import router as workflow_sessions_router
+from app.api.routes.workflows import router as workflows_router
 from app.api.routes.workspace import router as workspace_router
-from app.api.routes.phone import router as phone_router
-from app.api.routes.notion_nango import router as notion_nango_router
-from app.api.routes.onboarding import router as onboarding_router
-from app.api.routes.user_db import router as user_db_router
 
 api_router = APIRouter()
 
@@ -84,4 +85,5 @@ api_router.include_router(workspace_router, prefix="/workspace", tags=["workspac
 api_router.include_router(phone_router, prefix="/phone", tags=["phone"])
 api_router.include_router(notion_nango_router, prefix="/integrations/notion", tags=["integrations"])
 api_router.include_router(onboarding_router, prefix="/onboarding", tags=["onboarding"])
+api_router.include_router(execution_log_router, prefix="/execution-logs", tags=["execution-logs"])
 api_router.include_router(user_db_router, prefix="/user-db", tags=["user-db"])
