@@ -38,3 +38,6 @@ tsconfig.spec.json
 worktrees
 worktrees/
 packages/api-client/node_modules/
+runs/
+docker-sanbox
+webagents.py

@@ -590,7 +590,21 @@ __GRAPH_JSON__
     - `twitter_user_timeline`: username (str, REQUIRED — WITHOUT @, e.g. 'elonmusk'), max_results (int, 1-100, default 10), exclude ('retweets'|'replies'|'none')
     - `twitter_fetch_tweet`: tweet_url (str, REQUIRED — full URL e.g. https://x.com/user/status/123), max_replies (int, 1-100, default 20)
     - `twitter_batch_lookup`: tweet_ids (list of str, REQUIRED — 1-100 tweet IDs)
-    - `twitter_conversation_count`: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')"""
+    - `twitter_conversation_count`: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')
+
+### JSON DB (User Database) — EXACT PARAMS
+21. Use these tools whenever the workflow needs to SAVE, READ, UPDATE, or DELETE structured data. Each user owns named collections; a collection is like a table with a schema.
+    Usage order: `db_record_insert` auto-creates the collection on first insert, so a prior `db_collection_create` is NOT required. Use `db_collection_create` only when you need to set a custom JSON Schema upfront.
+    - `db_collection_create`: collectionId (str, REQUIRED — slug like 'leads_wf' or 'form_responses'), name (str, REQUIRED — human label), sourceType ('manual'|'page'|'workflow', optional), sourceId (str, optional — id of the workflow/page that owns it), schema (object, optional — JSON Schema draft-07 e.g. {{"type":"object","properties":{{"email":{{"type":"string"}}}}}})
+    - `db_record_insert`: collectionId (str, REQUIRED), data (object, REQUIRED — the JSON record to store)
+    - `db_records_list`: collectionId (str, REQUIRED), limit (int, 1–500, default 50), skip (int, default 0). Returns: {{records: [{{id, data, createdAt, updatedAt}}], total}}
+    - `db_record_update`: collectionId (str, REQUIRED), recordId (str, REQUIRED — id from insert/list), data (object, REQUIRED — full replacement)
+    - `db_record_delete`: collectionId (str, REQUIRED), recordId (str, REQUIRED)
+    - `db_record_patch`: collectionId (str, REQUIRED), recordId (str, REQUIRED), patch (object, REQUIRED — only changed fields; use {{"$inc": N}} to add N to a number, {{"$mul": N}} to multiply). Use instead of db_record_update when only updating specific fields or doing arithmetic on stored numbers.
+    - `db_record_upsert`: collectionId (str, REQUIRED), matchField (str, REQUIRED), matchValue (any, REQUIRED), data (object, REQUIRED — supports $inc/$mul). Finds record where matchField==matchValue and merges; inserts if not found. Auto-creates collection. Best for running totals and de-duplication.
+    - `db_records_query`: collectionId (str, REQUIRED), filters (array, optional — [{{field, op, value}}], ops: eq/ne/gt/gte/lt/lte/contains/startswith/in), limit (int, default 100), skip (int, default 0). Returns {{records, matched}}.
+    - `db_aggregate`: collectionId (str, REQUIRED), operation (str, REQUIRED — count/sum/avg/min/max/median), field (str — required except for count), filters (array, optional). Returns {{result, recordCount}}.
+    Always use a stable, descriptive collectionId (e.g. 'leads_workflow', 'signups_page', 'survey_responses'). If the user wants to "save results", "store data", "write to DB", "update a counter", or "persist output" — use these tools, not data_store."""
 
     system_prompt = (
         system_prompt.replace("__AGENTS_INFO__", _agents_info_str)
