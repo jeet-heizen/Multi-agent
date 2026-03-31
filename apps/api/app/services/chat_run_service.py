@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from langchain.agents import create_agent
-
 from uuid import uuid4
+
+from langchain.agents import create_agent
 
 from app.db.client import prisma
 from app.llm.langgraph.messages import history_to_langgraph_messages
@@ -15,17 +15,17 @@ from app.llm.langgraph.model import (
 from app.llm.langgraph.supervisor import WorkerSpec, _safe_tool_suffix, build_supervisor_app
 from app.llm.langgraph.tool_adapter import registry_tools_to_langchain
 from app.prompts import (
-    build_supervisor_prompt,
     _agent_one_liner,
-    load_effective_main_prompt,
+    build_supervisor_prompt,
     load_all_context_files,
+    load_effective_main_prompt,
 )
 from app.services.agent_prompt_cache_service import get_cached_routing
+from app.services.secrets_service import get_secret
 from app.services.workflow_capabilities_service import (
     build_capabilities_snapshot,
     format_capabilities_for_delegation,
 )
-from app.services.secrets_service import get_secret
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
 
@@ -80,6 +80,7 @@ async def _user_context_snippet(user_id: str) -> str:
     so the generic default templates automatically reflect real account data.
     """
     import re
+
     from app.services.user_service import get_user_by_id
 
     files = load_all_context_files(user_id)
@@ -143,6 +144,7 @@ async def build_conversation_turn_app(
     extra_context: str | None = None,
     mention_names: list[str] | None = None,
     usage_tracker: object | None = None,
+    run_id: str = uuid4().hex,
 ) -> tuple[object, dict[str, object]]:
     conversation = await prisma.conversation.find_unique(where={"id": conversation_id})
     if conversation is None or conversation.userId != user_id:
@@ -174,7 +176,7 @@ async def build_conversation_turn_app(
         execution_logger.set_context_sync(
             conversation_id=conversation_id,
             user_id=user_id,
-            run_id=uuid4().hex,
+            run_id=run_id,
             turn_index=turn_index,
             agent_id=getattr(agent, "id", None),
             agent_name=getattr(agent, "name", None),
