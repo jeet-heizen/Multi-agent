@@ -1,7 +1,7 @@
 import asyncio
-import os
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from app.db.client import prisma
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +36,6 @@ def _get_log_queue() -> asyncio.Queue[dict[str, Any] | None]:
             pass
         raise RuntimeError("Log queue not initialized. Ensure app startup has run.")
     return _log_queue
-
-
-prisma = None
 
 
 def _get_prisma():
@@ -323,5 +321,79 @@ class ExecutionLogger:
             agent_name=agent_name,
         )
 
+
+def build_where_clause(filters):
+    where = {}
+
+    if filters.get("conversationId"):
+        where["conversationId"] = filters["conversationId"]
+
+    if filters.get("runId"):
+        where["runId"] = filters["runId"]
+
+    if filters.get("userId"):
+        where["userId"] = filters["userId"]
+
+    if filters.get("agentId"):
+        where["agentId"] = filters["agentId"]
+
+    if filters.get("spanId"):
+        where["spanId"] = filters["spanId"]
+
+    if filters.get("parentSpanId"):
+        where["parentSpanId"] = filters["parentSpanId"]
+
+    if filters.get("turnIndex") is not None:
+        where["turnIndex"] = filters["turnIndex"]
+
+    if filters.get("eventTypes"):
+        where["eventType"] = {"in": filters["eventTypes"]}
+
+    if filters.get("startTime") or filters.get("endTime"):
+        where["timestamp"] = {}
+        if filters.get("startTime"):
+            where["timestamp"]["gte"] = filters["startTime"]
+        if filters.get("endTime"):
+            where["timestamp"]["lte"] = filters["endTime"]
+
+    return where
+
+
+async def fetch_execution_logs(filters, limit, cursor, sortOrder):
+    where = build_where_clause(filters)
+
+    query = {
+        "where": where,
+        "order": {"timestamp": sortOrder},
+        "take": limit,
+    }
+
+    if cursor:
+        query["cursor"] = {"id": cursor}
+        query["skip"] = 1
+
+    logs = await prisma.executionlog.find_many(**query)
+
+    return logs
+
+
+async def fetch_unique_run_ids(filters, limit):
+    where = build_where_clause(filters)
+
+    logs = await prisma.executionlog.find_many(
+        where=where,
+        distinct=["runId"],
+        order={"timestamp": "desc"},  # latest runs first
+        take=limit,
+    )
+
+    return [
+        {
+            "runId": log.runId,
+            "latestTimestamp": log.timestamp,
+        }
+        for log in logs
+        if log.runId is not None
+    ]
 
 execution_logger = ExecutionLogger()

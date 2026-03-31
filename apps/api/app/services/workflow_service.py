@@ -793,6 +793,7 @@ async def rerun_workflow_node(
         node_outputs=previous_outputs,
         variables=variables,
         workflow_name=wf.name,
+        run_id=run.id,
     )
     return result
 
@@ -889,6 +890,7 @@ async def run_workflow(
                                     node_outputs=node_outputs,
                                     variables=variables,
                                     workflow_name=workflow_name,
+                                    run_id=run.id,
                                 )
                         except Exception as exc:
                             logger.exception("Node %s execution failed", nid)
@@ -1159,6 +1161,7 @@ async def stream_workflow_run(
                                     node_outputs=node_outputs,
                                     variables=variables,
                                     workflow_name=workflow_name,
+                                    run_id=run.id,
                                 )
                         except Exception as exc:
                             logger.exception("Node %s execution failed (stream)", nid)
@@ -1398,6 +1401,7 @@ async def _execute_single_node(
     node_outputs: dict[str, Any],
     variables: dict[str, Any],
     workflow_name: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     node_type = node.get("type", "")
     if node_type in ("start", "end"):
@@ -1409,6 +1413,7 @@ async def _execute_single_node(
             previous_outputs=node_outputs,
             variables=variables,
             workflow_name=workflow_name,
+            run_id=run_id,
         )
     if node_type == "tool_call":
         return await _execute_tool_node(
@@ -1660,6 +1665,7 @@ async def _execute_agent_node(
     previous_outputs: dict[str, Any],
     variables: dict[str, Any] | None = None,
     workflow_name: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     raw_agent_id = data.get("agentId")
@@ -1715,7 +1721,7 @@ async def _execute_agent_node(
 
         usage = RunUsageTracker()
         app, input_state = await build_conversation_turn_app(
-            user_id=user_id, conversation_id=conversation.id, usage_tracker=usage
+            user_id=user_id, conversation_id=conversation.id, usage_tracker=usage, run_id=run_id
         )
 
         acc: list[str] = []
