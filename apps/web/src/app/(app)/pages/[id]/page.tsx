@@ -11,7 +11,7 @@ import { getPage, streamPageEdit, updatePage } from "@/features/pages/api/pages-
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 import type { PageDetailPublic } from "@/features/pages/types/pages-types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 function injectToken(html: string, token: string): string {
   const script = `<script>window.__AUTH_TOKEN__=${JSON.stringify(token)};window.__API_BASE__=${JSON.stringify(API_BASE)};</script>`;

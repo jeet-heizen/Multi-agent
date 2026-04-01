@@ -15,7 +15,7 @@ WORKDIR /app/apps/web
 RUN pnpm exec next build
 WORKDIR /app
 
-EXPOSE 3000
+EXPOSE 3001
 
 CMD ["pnpm", "--filter", "web", "start"]
 

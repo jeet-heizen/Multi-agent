@@ -46,7 +46,7 @@ export async function getMentionFavorites(type: "page" | "workflow" | "agent"): 
 }
 
 export async function uploadFile(file: File): Promise<AttachmentItem> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 
@@ -68,7 +68,7 @@ export async function uploadFile(file: File): Promise<AttachmentItem> {
 }
 
 export function getUploadUrl(uploadId: string): string {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
   const token = getAccessToken();
   return `${baseUrl}/uploads/${uploadId}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
 }
@@ -86,7 +86,7 @@ export type StreamEvent =
   | { type: "done" };
 
 export async function* runTurnStream(params: RunTurnParams): AsyncGenerator<StreamEvent> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 
