@@ -322,6 +322,43 @@ class ExecutionLogger:
         )
 
 
+async def save_evaluation(row):
+    await prisma.evaluation.upsert(
+        where={"runId": row["runId"]},
+        data={
+            "create": {
+                "runId": row["runId"],
+                "evaluationScore": row["evaluationScore"],
+                "reason": row["reason"],
+                "diagnosisCategory": row["diagnosisCategory"],
+                "diagnosisSeverity": row["diagnosisSeverity"],
+                "diagnosisIssue": row["diagnosisIssue"],
+                "diagnosisFix": row["diagnosisFix"],
+                "errorType": row["errorType"],
+                "intent": row["intent"],
+                "desiredBehavior": row["desiredBehavior"],
+                "observedBehavior": row["observedBehavior"],
+                "errorLogs": row["errorLogs"],
+                "runLog": row["runLog"],
+            },
+            "update": {
+                "evaluationScore": row["evaluationScore"],
+                "reason": row["reason"],
+                "diagnosisCategory": row["diagnosisCategory"],
+                "diagnosisSeverity": row["diagnosisSeverity"],
+                "diagnosisIssue": row["diagnosisIssue"],
+                "diagnosisFix": row["diagnosisFix"],
+                "errorType": row["errorType"],
+                "intent": row["intent"],
+                "desiredBehavior": row["desiredBehavior"],
+                "observedBehavior": row["observedBehavior"],
+                "errorLogs": row["errorLogs"],
+                "runLog": row["runLog"],
+            },
+        },
+    )
+
+
 def build_where_clause(filters):
     where = {}
 
@@ -395,5 +432,12 @@ async def fetch_unique_run_ids(filters, limit):
         for log in logs
         if log.runId is not None
     ]
+
+async def fetch_evaluation_logs(limit: int = 50):
+    data = await prisma.evaluation.find_many(
+        order_by={"createdAt": "desc"},
+        take=limit,
+    )
+    return data
 
 execution_logger = ExecutionLogger()

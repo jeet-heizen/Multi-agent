@@ -864,3 +864,29 @@ model UserDbRecord {
   @@index([userId, collectionId])
   @@index([userId, collectionId, createdAt])
 }
+
+model Evaluation {
+  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
+  runId              String   @unique
+  evaluationScore    Float
+  reason             String
+
+  diagnosisCategory  String
+  diagnosisSeverity  String
+  diagnosisIssue     String
+  diagnosisFix       String
+  errorType          String
+
+  intent             String?
+  desiredBehavior    String?
+  observedBehavior   String?
+
+  errorLogs          Json?
+  runLog             Json?
+
+  createdAt          DateTime @default(now())
+
+  @@index([runId])
+  @@index([createdAt])
+  @@index([errorType])
+}

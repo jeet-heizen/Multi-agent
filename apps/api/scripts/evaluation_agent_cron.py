@@ -29,21 +29,21 @@ client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 
 async def fetch_run_ids():
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as http:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0)) as http:
         res = await http.get(f"{API_BASE}/run-ids")
         res.raise_for_status()
         return res.json()["data"]
 
 
 async def fetch_logs(run_id: str):
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as http:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0)) as http:
         res = await http.get(f"{API_BASE}/search", params={"runId": run_id})
         res.raise_for_status()
         return res.json()["data"]
 
 
 async def fetch_tools():
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as http:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0)) as http:
         res = await http.get(TOOLS_API)
         res.raise_for_status()
         return res.json()
