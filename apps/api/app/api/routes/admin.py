@@ -2,7 +2,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from prisma.models import User
 
 from app.api.deps import get_admin_user
@@ -354,6 +355,121 @@ async def admin_usage_user_detail(
         logs=public_logs,
     )
 
+
+# ── Builder Persona schemas ───────────────────────────────────────────────────
+
+class BuilderPersonaPublic(BaseModel):
+    id: str
+    name: str
+    systemPrompt: str
+    email: str
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class BuilderPersonaCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    systemPrompt: str = Field(..., min_length=1, max_length=4000)
+    email: str = Field(..., min_length=1, max_length=200)
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+class BuilderPersonaUpdateRequest(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=120)
+    systemPrompt: str | None = Field(None, min_length=1, max_length=4000)
+    email: str | None = Field(None, min_length=1, max_length=200)
+    password: str | None = Field(None, min_length=1, max_length=200)
+
+
+def _persona_to_public(p: object) -> BuilderPersonaPublic:
+    from prisma.models import BuilderPersona  # type: ignore[attr-defined]
+    assert isinstance(p, BuilderPersona)
+    return BuilderPersonaPublic(
+        id=p.id,
+        name=p.name,
+        systemPrompt=p.systemPrompt,
+        email=p.email,
+        createdAt=p.createdAt,
+        updatedAt=p.updatedAt,
+    )
+
+
+@router.get("/builder-personas", response_model=list[BuilderPersonaPublic])
+async def admin_list_builder_personas(
+    _admin: User = Depends(get_admin_user),
+) -> list[BuilderPersonaPublic]:
+    personas = await prisma.builderpersona.find_many(order={"createdAt": "desc"})
+    return [_persona_to_public(p) for p in personas]
+
+
+@router.post(
+    "/builder-personas",
+    response_model=BuilderPersonaPublic,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_create_builder_persona(
+    payload: BuilderPersonaCreateRequest,
+    _admin: User = Depends(get_admin_user),
+) -> BuilderPersonaPublic:
+    persona = await prisma.builderpersona.create(
+        data={
+            "name": payload.name,
+            "systemPrompt": payload.systemPrompt,
+            "email": payload.email,
+            "password": payload.password,
+        }
+    )
+    return _persona_to_public(persona)
+
+
+@router.patch("/builder-personas/{persona_id}", response_model=BuilderPersonaPublic)
+async def admin_update_builder_persona(
+    persona_id: str,
+    payload: BuilderPersonaUpdateRequest,
+    _admin: User = Depends(get_admin_user),
+) -> BuilderPersonaPublic:
+    existing = await prisma.builderpersona.find_unique(where={"id": persona_id})
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+    data: dict[str, Any] = {}
+    if payload.name is not None:
+        data["name"] = payload.name
+    if payload.systemPrompt is not None:
+        data["systemPrompt"] = payload.systemPrompt
+    if payload.email is not None:
+        data["email"] = payload.email
+    if payload.password is not None:
+        data["password"] = payload.password
+    persona = await prisma.builderpersona.update(where={"id": persona_id}, data=data)
+    return _persona_to_public(persona)
+
+
+@router.delete("/builder-personas/{persona_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def admin_delete_builder_persona(
+    persona_id: str,
+    _admin: User = Depends(get_admin_user),
+) -> None:
+    existing = await prisma.builderpersona.find_unique(where={"id": persona_id})
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+    await prisma.builderpersona.delete(where={"id": persona_id})
+
+
+@router.post("/builder-personas/{persona_id}/run")
+async def admin_run_builder_persona(
+    persona_id: str,
+    _admin: User = Depends(get_admin_user),
+) -> StreamingResponse:
+    from app.services.builder_agent_service import run_builder_agent
+
+    return StreamingResponse(
+        run_builder_agent(persona_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ── Workflow Builder Issues ───────────────────────────────────────────────────
 
 @router.get("/workflow-builder-issues", response_model=list[WorkflowBuilderIssuePublic])
 async def admin_list_workflow_builder_issues(

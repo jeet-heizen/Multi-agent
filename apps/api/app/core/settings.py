@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "multi-agent-api"
     APP_SECRET_KEY: str
     DATABASE_URL: str
+    APP_BASE_URL: str = "http://localhost:8000"  # self-referencing base URL for builder agent
     # Access token: 30 days
     ACCESS_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 30
     # Refresh token: 30 days (can be adjusted separately if needed)
