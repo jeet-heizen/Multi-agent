@@ -267,6 +267,29 @@ def write_csv(rows):
 # MAIN PIPELINE
 # -------------------------
 
+MAX_CONCURRENT_EVALUATIONS = 10
+
+
+async def evaluate_run_task(run_id, tools, capabilities_md, semaphore):
+    async with semaphore:
+        print(f"Evaluating {run_id}")
+        logs = await fetch_logs(run_id)
+        evaluation, info = await evaluate_run(run_id, logs, tools, capabilities_md)
+        return {
+            "runId": run_id,
+            "evaluationScore": evaluation.get("score"),
+            "reason": evaluation.get("reason"),
+            "diagnosisCategory": evaluation["diagnosis"]["category"],
+            "diagnosisSeverity": evaluation["diagnosis"]["severity"],
+            "diagnosisIssue": evaluation["diagnosis"]["issue"],
+            "diagnosisFix": evaluation["diagnosis"]["fix"],
+            "intent": evaluation.get("intent"),
+            "desiredBehavior": evaluation.get("desiredBehavior"),
+            "observedBehavior": evaluation.get("observedBehavior"),
+            "errorLogs": json.dumps(info["errors"])[:2000],
+            "runLog": json.dumps(logs)[:5000],
+        }
+
 
 async def main():
     print("Fetching tools + capabilities...")
@@ -279,32 +302,9 @@ async def main():
 
     print(f"{len(run_ids)} runs found")
 
-    results = []
-
-    for r in run_ids:
-        run_id = r["runId"]
-        print(f"Evaluating {run_id}")
-
-        logs = await fetch_logs(run_id)
-
-        evaluation, info = await evaluate_run(run_id, logs, tools, capabilities_md)
-
-        results.append(
-            {
-                "runId": run_id,
-                "evaluationScore": evaluation.get("score"),
-                "reason": evaluation.get("reason"),
-                "diagnosisCategory": evaluation["diagnosis"]["category"],
-                "diagnosisSeverity": evaluation["diagnosis"]["severity"],
-                "diagnosisIssue": evaluation["diagnosis"]["issue"],
-                "diagnosisFix": evaluation["diagnosis"]["fix"],
-                "intent": evaluation.get("intent"),
-                "desiredBehavior": evaluation.get("desiredBehavior"),
-                "observedBehavior": evaluation.get("observedBehavior"),
-                "errorLogs": json.dumps(info["errors"])[:2000],
-                "runLog": json.dumps(logs)[:5000],
-            }
-        )
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_EVALUATIONS)
+    tasks = [evaluate_run_task(r["runId"], tools, capabilities_md, semaphore) for r in run_ids]
+    results = await asyncio.gather(*tasks)
 
     write_csv(results)
     print(f"Saved → {OUTPUT_FILE}")
