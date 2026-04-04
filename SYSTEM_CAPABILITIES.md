@@ -4,9 +4,9 @@
 
 ## Table of Contents
 
-1. [Builtin Tools (77+)](#builtin-tools)
+1. [Builtin Tools (95+)](#builtin-tools)
 2. [API Routes (40+)](#api-routes)
-3. [External Integrations (13+)](#external-integrations)
+3. [External Integrations (15+)](#external-integrations)
 4. [Schema Definitions](#schema-definitions)
 5. [Architecture Patterns](#architecture-patterns)
 
@@ -597,6 +597,126 @@
 
 ---
 
+### Notion (via Nango)
+
+#### `notion_search`
+
+- **Description:** Search all pages and databases in Notion
+- **Parameters:**
+
+  | Name    | Type    | Required | Constraints     | Description     |
+  | ------- | ------- | -------- | --------------- | --------------- |
+  | `query` | string  | Yes      | 1-500 chars     | Search query    |
+  | `filter`| string  | No       | `page` or `database` | Filter type |
+  | `sort`  | dict    | No       | —               | Sort direction  |
+
+- **Output:** `{results: [{id, title, type, url}]}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_query_database`
+
+- **Description:** Query a Notion database
+- **Parameters:**
+
+  | Name         | Type    | Required | Constraints | Description        |
+  | ------------ | ------- | -------- | ----------- | ------------------ |
+  | `database_id`| string  | Yes      | —           | Database ID        |
+  | `filter`    | dict    | No       | —           | Notion filter      |
+  | `sorts`     | list    | No       | —           | Sort options       |
+  | `page_size` | integer | No       | 1-100       | Results per page   |
+
+- **Output:** `{results, hasMore, nextCursor}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_get_page`
+
+- **Description:** Get a Notion page by ID
+- **Parameters:**
+
+  | Name      | Type   | Required | Constraints | Description |
+  | --------- | ------ | -------- | ----------- | ----------- |
+  | `page_id` | string | Yes      | —           | Page ID     |
+
+- **Output:** `{id, createdTime, lastEditedTime, properties, url}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_create_page`
+
+- **Description:** Create a new Notion page
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `parent`     | dict   | Yes      | —           | Parent page/database|
+  | `properties` | dict  | Yes      | —           | Page properties    |
+  | `children`   | list   | No       | —           | Block children     |
+
+- **Output:** `{id, createdTime, url}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_update_page`
+
+- **Description:** Update a Notion page
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `page_id`    | string | Yes      | —           | Page ID            |
+  | `properties` | dict   | Yes      | —           | Properties to update|
+
+- **Output:** `{id, lastEditedTime}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_append_blocks`
+
+- **Description:** Append blocks to a Notion page
+- **Parameters:**
+
+  | Name      | Type   | Required | Constraints | Description        |
+  | --------- | ------ | -------- | ----------- | ------------------ |
+  | `block_id`| string | Yes      | —           | Parent block ID    |
+  | `children`| list   | Yes      | —           | Blocks to append   |
+
+- **Output:** `{results, blockIds}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_get_block_children`
+
+- **Description:** Get children of a Notion block
+- **Parameters:**
+
+  | Name      | Type    | Required | Constraints     | Description        |
+  | --------- | ------- | -------- | --------------- | ------------------ |
+  | `block_id`| string  | Yes      | —               | Block ID           |
+  | `page_size`| integer | No       | 1-100, default 100 | Max blocks      |
+
+- **Output:** `{results, hasMore, nextCursor}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+#### `notion_create_database`
+
+- **Description:** Create a new Notion database
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `parent`     | dict   | Yes      | —           | Parent page        |
+  | `title`      | list   | Yes      | —           | Database title     |
+  | `properties` | dict   | Yes      | —           | Schema properties  |
+
+- **Output:** `{id, createdTime, url}`
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
+---
+
 ### Data & Document Processing
 
 #### `json_transform`
@@ -655,6 +775,129 @@
 
 - **Output:** `{key, value, found}` (get) / `{key, value}` (set) / `{deleted}` (delete) / `{keys}` (list)
 - **File:** `apps/api/app/tools/builtin/data_store_tools.py`
+
+#### `db_collection_create`
+
+- **Description:** Create a user database collection
+- **Parameters:**
+
+  | Name    | Type   | Required | Constraints   | Description        |
+  | ------- | ------ | -------- | ------------- | ------------------ |
+  | `name`  | string | Yes      | 1-100 chars   | Collection name    |
+  | `schema`| dict   | No       | JSON Schema   | Record schema      |
+
+- **Output:** `{id, name, schema, recordCount}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_insert`
+
+- **Description:** Insert a record into a collection
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `record`     | dict   | Yes      | —           | Record to insert   |
+
+- **Output:** `{id, collection, record}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_records_list`
+
+- **Description:** List records from a collection
+- **Parameters:**
+
+  | Name         | Type    | Required | Constraints     | Description        |
+  | ------------ | ------- | -------- | --------------- | ------------------ |
+  | `collection` | string  | Yes      | —               | Collection name    |
+  | `limit`     | integer | No       | 1-100, default 20 | Max records       |
+  | `offset`    | integer | No       | —               | Pagination offset  |
+
+- **Output:** `{records, total, limit, offset}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_update`
+
+- **Description:** Update a record in a collection
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `id`         | string | Yes      | —           | Record ID          |
+  | `record`     | dict   | Yes      | —           | New record data    |
+
+- **Output:** `{id, collection, record}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_delete`
+
+- **Description:** Delete a record from a collection
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `id`         | string | Yes      | —           | Record ID          |
+
+- **Output:** `{deleted, id}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_patch`
+
+- **Description:** Patch specific fields of a record
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `id`         | string | Yes      | —           | Record ID          |
+  | `patch`      | dict   | Yes      | —           | Fields to update   |
+
+- **Output:** `{id, collection, patch, result}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_record_upsert`
+
+- **Description:** Insert or update a record
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `id`         | string | No       | —           | Record ID (for update) |
+  | `record`     | dict   | Yes      | —           | Record data        |
+
+- **Output:** `{created, id, collection, record}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_records_query`
+
+- **Description:** Query records with filters
+- **Parameters:**
+
+  | Name         | Type   | Required | Constraints | Description        |
+  | ------------ | ------ | -------- | ----------- | ------------------ |
+  | `collection` | string | Yes      | —           | Collection name    |
+  | `filter`     | dict   | Yes      | MongoDB-style filter | Filter query |
+  | `limit`     | integer | No       | 1-100       | Max results        |
+  | `offset`    | integer | No       | —           | Pagination offset  |
+
+- **Output:** `{records, total, limit, offset}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
+
+#### `db_aggregate`
+
+- **Description:** Run aggregation pipeline on records
+- **Parameters:**
+
+  | Name          | Type   | Required | Constraints | Description          |
+  | ------------- | ------ | -------- | ----------- | -------------------- |
+  | `collection`  | string | Yes      | —           | Collection name      |
+  | `pipeline`    | list   | Yes      | —           | Aggregation pipeline |
+
+- **Output:** `{results}`
+- **File:** `apps/api/app/tools/builtin/user_db_tools.py`
 
 ---
 
@@ -1436,19 +1679,39 @@
 | #   | Service                 | Purpose                                     | Auth/Secret                | File                                      |
 | --- | ----------------------- | ------------------------------------------- | -------------------------- | ----------------------------------------- |
 | 1   | **Google OAuth 2.0**    | Gmail, Calendar, Drive                      | OAuth 2.0 flow             | `app/services/google_oauth_service.py`    |
-| 2   | **Slack**               | Notifications via webhooks                  | `SLACK_WEBHOOK_URL`        | `app/tools/builtin/notification_tools.py` |
-| 3   | **Discord**             | Notifications via webhooks                  | `DISCORD_WEBHOOK_URL`      | `app/tools/builtin/notification_tools.py` |
-| 4   | **Telegram**            | Bot messaging                               | Per-channel config         | `app/tools/builtin/telegram_tools.py`     |
-| 5   | **X/Twitter API v2**    | Tweet fetch, search, timeline               | `X_BEARER_TOKEN`           | `app/tools/builtin/twitter_tools.py`      |
-| 6   | **OpenAI**              | Chat completions, GPT-4, embeddings, vision | `OPENAI_API_KEY`           | Multiple files                            |
-| 7   | **Exa Search**          | Web search (primary)                        | `EXA_API_KEY`              | `app/tools/builtin/web_tools.py`          |
-| 8   | **Tavily Search**       | Web search (fallback)                       | `TAVILY_API_KEY`           | `app/tools/builtin/web_tools.py`          |
-| 9   | **Serper**              | Google Search API                           | `SERPER_API_KEY`           | `app/tools/builtin/scraping_tools.py`     |
-| 10  | **Firecrawl**           | Web scraping & crawling                     | `FIRECRAWL_API_KEY`        | `app/tools/builtin/scraping_tools.py`     |
-| 11  | **Steel.dev**           | Browser automation                          | `STEEL_API_KEY`            | `app/tools/builtin/browser_tools.py`      |
-| 12  | **LangChain/LangGraph** | LLM orchestration                           | —                          | `app/llm/langgraph/`                      |
-| 13  | **Prisma ORM**          | MongoDB database                            | `DATABASE_URL`             | `app/db/client.py`                        |
-| 14  | **SMTP**                | Outbound email                              | `SMTP_HOST/PORT/USER/PASS` | `app/tools/builtin/email_tools.py`        |
+| 2   | **Notion**              | Search, pages, databases via Nango         | OAuth 2.0 (Nango)          | `app/services/notion_nango_actions_catalog.py` |
+| 3   | **Slack**               | Notifications via webhooks                  | `SLACK_WEBHOOK_URL`        | `app/tools/builtin/notification_tools.py` |
+| 4   | **Discord**             | Notifications via webhooks                  | `DISCORD_WEBHOOK_URL`      | `app/tools/builtin/notification_tools.py` |
+| 5   | **Telegram**            | Bot messaging                               | Per-channel config         | `app/tools/builtin/telegram_tools.py`     |
+| 6   | **X/Twitter API v2**    | Tweet fetch, search, timeline               | `X_BEARER_TOKEN`           | `app/tools/builtin/twitter_tools.py`      |
+| 7   | **OpenAI**              | Chat completions, GPT-4, embeddings, vision | `OPENAI_API_KEY`           | Multiple files                            |
+| 8   | **Exa Search**          | Web search (primary)                        | `EXA_API_KEY`              | `app/tools/builtin/web_tools.py`          |
+| 9   | **Tavily Search**       | Web search (fallback)                       | `TAVILY_API_KEY`           | `app/tools/builtin/web_tools.py`          |
+| 10  | **Serper**              | Google Search API                           | `SERPER_API_KEY`           | `app/tools/builtin/scraping_tools.py`     |
+| 11  | **Firecrawl**           | Web scraping & crawling                     | `FIRECRAWL_API_KEY`        | `app/tools/builtin/scraping_tools.py`     |
+| 12  | **Steel.dev**           | Browser automation                          | `STEEL_API_KEY`            | `app/tools/builtin/browser_tools.py`      |
+| 13  | **LangChain/LangGraph** | LLM orchestration                           | —                          | `app/llm/langgraph/`                      |
+| 14  | **Prisma ORM**          | MongoDB database                            | `DATABASE_URL`             | `app/db/client.py`                        |
+| 15  | **SMTP**                | Outbound email                              | `SMTP_HOST/PORT/USER/PASS` | `app/tools/builtin/email_tools.py`        |
+
+
+---
+
+## Agents
+
+The system includes pre-configured sub-agents for specialized tasks:
+
+| Agent | Description | Tools Enabled |
+| ---- | ----------- | -------------- |
+| **Notion Manager** | Specialized in managing Notion workspaces - create, update, search, and delete data | `notion_search`, `notion_query_database`, `notion_get_page`, `notion_create_page`, `notion_update_page`, `notion_append_blocks`, `notion_get_block_children`, `notion_create_database`, `memory_search`, `memory_add` |
+| **Twitter Lookup** | Fetch, search, and analyze tweets from X (Twitter) | `twitter_fetch_tweet`, `twitter_search`, `twitter_user_timeline`, `twitter_batch_lookup`, `twitter_conversation_count`, `memory_search`, `memory_add` |
+| **Gmail Agent** | Read, search, and send emails via Gmail | `gmail_list_emails`, `gmail_get_email`, `gmail_send_email`, `gmail_search_emails`, `send_email_from_app` |
+| **Calendar Agent** | Manage Google Calendar events | `gcal_list_events`, `gcal_get_event`, `gcal_create_event`, `gcal_update_event`, `gcal_delete_event` |
+| **Meeting Summarizer** | Generate concise bullet-point summaries from meeting transcripts | Default tools + `summarize` skill |
+| **Page Builder** | Create AI-generated HTML dashboards and pages | `page_create`, `page_upsert`, `page_edit` |
+| **Researcher** | Web search and content extraction | `web_search`, `serper_search`, `firecrawl_scrape`, `firecrawl_crawl`, `http_request` |
+
+Users can also create custom agents via the `/agents` API or in the UI.
 
 
 ---

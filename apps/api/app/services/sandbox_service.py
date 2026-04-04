@@ -127,7 +127,31 @@ def _stop_sandbox_sync(user_id: str) -> bool:
 
 async def ensure_sandbox(user_id: str) -> str:
     """Async wrapper: find or create sandbox container."""
-    return await anyio.to_thread.run_sync(lambda: _ensure_sandbox_sync(user_id))
+    from app.services.execution_logger import execution_logger
+
+    span = await execution_logger.log(
+        event_type="SANDBOX_INIT",
+        content={"user_id": user_id},
+    )
+    try:
+        result = await anyio.to_thread.run_sync(lambda: _ensure_sandbox_sync(user_id))
+        await execution_logger.log(
+            event_type="SANDBOX_INIT",
+            parent_span_id=span,
+            content={"user_id": user_id, "status": "success"},
+        )
+        return result
+    except Exception as exc:
+        await execution_logger.log(
+            event_type="ERROR",
+            parent_span_id=span,
+            content={
+                "error": str(exc),
+                "errorType": type(exc).__name__,
+                "context": {"user_id": user_id, "operation": "ensure_sandbox"},
+            },
+        )
+        raise
 
 
 async def exec_in_sandbox(
@@ -137,13 +161,40 @@ async def exec_in_sandbox(
     env: list[str] | None = None,
 ) -> dict[str, object]:
     """Async wrapper: run command in sandbox with timeout."""
+    from app.services.execution_logger import execution_logger
+
     t = timeout if timeout is not None else settings.SANDBOX_TIMEOUT
+
+    span = await execution_logger.log(
+        event_type="SANDBOX_EXEC",
+        content={"user_id": user_id, "command": command[:200], "timeout": t},
+    )
     try:
-        return await asyncio.wait_for(
+        result = await asyncio.wait_for(
             anyio.to_thread.run_sync(lambda: _exec_sync(user_id, command, t, env=env)),
             timeout=t,
         )
+        await execution_logger.log(
+            event_type="SANDBOX_EXEC",
+            parent_span_id=span,
+            content={
+                "user_id": user_id,
+                "command": command[:200],
+                "exitCode": result.get("exitCode"),
+                "timedOut": result.get("timedOut", False),
+            },
+        )
+        return result
     except asyncio.TimeoutError:
+        await execution_logger.log(
+            event_type="ERROR",
+            parent_span_id=span,
+            content={
+                "error": f"Command timed out after {t} seconds.",
+                "errorType": "TimeoutError",
+                "context": {"user_id": user_id, "command": command[:200], "timeout": t},
+            },
+        )
         return {
             "exitCode": -1,
             "stdout": "",

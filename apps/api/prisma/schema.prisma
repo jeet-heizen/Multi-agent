@@ -153,6 +153,42 @@ model ExecutionLog {
   @@index([timestamp])
 }
 
+model Evaluation {
+  runId            String   @id @map("_id")
+  conversationId   String   @db.ObjectId
+  userId           String   @db.ObjectId
+
+  score            Float
+  reason           String?
+  intent           String?
+  desiredBehavior  String?
+  observedBehavior String?
+
+  diagnosisCategory    String
+  diagnosisSeverity    String
+  diagnosisIssue       String?
+  diagnosisRootCause  String?
+  diagnosisFix        String?
+  diagnosisConfidence  Float?
+
+  flagsHasErrors        Boolean?
+  flagsAnomalyDetected Boolean?
+  flagsPrematureExit   Boolean?
+
+  errorLogs      Json?
+  executionLogs  Json?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([runId])
+  @@index([conversationId])
+  @@index([userId])
+  @@index([diagnosisCategory])
+  @@index([diagnosisSeverity])
+  @@index([createdAt])
+}
+
 model DataStore {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   userId    String   @db.ObjectId
