@@ -9,6 +9,7 @@ from app.api.routes.calendar_public import router as calendar_public_router
 from app.api.routes.chat_channels import router as chat_channels_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.cron import router as cron_router
+from app.api.routes.evaluator_agent import router as evaluator_agent_router
 from app.api.routes.execution_logger import router as execution_log_router
 from app.api.routes.gmail_agent import router as gmail_agent_router
 from app.api.routes.google_auth import router as google_auth_router
@@ -86,4 +87,7 @@ api_router.include_router(phone_router, prefix="/phone", tags=["phone"])
 api_router.include_router(notion_nango_router, prefix="/integrations/notion", tags=["integrations"])
 api_router.include_router(onboarding_router, prefix="/onboarding", tags=["onboarding"])
 api_router.include_router(execution_log_router, prefix="/execution-logs", tags=["execution-logs"])
+api_router.include_router(
+    evaluator_agent_router, prefix="/evaluator-agent", tags=["evaluator-agent"]
+)
 api_router.include_router(user_db_router, prefix="/user-db", tags=["user-db"])
