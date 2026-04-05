@@ -20,6 +20,7 @@ from app.api.routes.mentions import router as mentions_router
 from app.api.routes.notes import router as notes_router
 from app.api.routes.notifications import router as notifications_router
 from app.api.routes.notion_nango import router as notion_nango_router
+from app.api.routes.slack_nango import router as slack_nango_router
 from app.api.routes.onboarding import router as onboarding_router
 from app.api.routes.pages import router as pages_router
 from app.api.routes.phone import router as phone_router
@@ -85,6 +86,7 @@ api_router.include_router(gmail_agent_router, prefix="/gmail-agent", tags=["gmai
 api_router.include_router(workspace_router, prefix="/workspace", tags=["workspace"])
 api_router.include_router(phone_router, prefix="/phone", tags=["phone"])
 api_router.include_router(notion_nango_router, prefix="/integrations/notion", tags=["integrations"])
+api_router.include_router(slack_nango_router, prefix="/integrations/slack", tags=["integrations"])
 api_router.include_router(onboarding_router, prefix="/onboarding", tags=["onboarding"])
 api_router.include_router(execution_log_router, prefix="/execution-logs", tags=["execution-logs"])
 api_router.include_router(

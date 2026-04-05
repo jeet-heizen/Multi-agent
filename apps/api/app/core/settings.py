@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     # Notion via Nango
     NOTION_NANGO_INTEGRATION_ID: str | None = None
 
+    # Slack via Nango
+    SLACK_NANGO_INTEGRATION_ID: str | None = None
+
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900
