@@ -35,6 +35,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 import { SocialBuildPanel } from "@/features/admin/components/SocialBuildPanel"
 import { WorkflowBuilderIssuesPanel } from "@/features/admin/components/WorkflowBuilderIssuesPanel"
 import { BuilderAgentPanel } from "@/features/admin/components/BuilderAgentPanel"
+import { EvaluatorAgentPanel } from "@/features/admin/components/EvaluatorAgentPanel"
 
 const PLANS = ["free", "plus", "pro"] as const;
 const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
@@ -601,6 +602,12 @@ export default function AdminPage(): React.JSX.Element {
             >
               Builder Agent
             </TabsTrigger>
+            <TabsTrigger
+              value="evaluator-agent"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Evaluator Agent
+            </TabsTrigger>
           </TabsList>
         </div>
 
@@ -832,6 +839,10 @@ export default function AdminPage(): React.JSX.Element {
         {/* ── Builder Agent tab ── */}
         <TabsContent value="builder-agent" className="m-0 flex-1 min-h-0 overflow-hidden p-4">
           <BuilderAgentPanel />
+        </TabsContent>
+        {/* ── Evaluator Agent tab ── */}
+        <TabsContent value="evaluator-agent" className="m-0 flex-1 min-h-0 overflow-y-auto">
+          <EvaluatorAgentPanel />
         </TabsContent>
       </Tabs>
     </div>
