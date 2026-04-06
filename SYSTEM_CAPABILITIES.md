@@ -630,6 +630,19 @@
 - **Requires:** Notion connection via Nango
 - **File:** `app/services/notion_nango_actions_catalog.py`
 
+#### `notion_get_database`
+
+- **Description:** Retrieve a Notion database schema including all property names and types. **Always call this before `notion_create_page` or `notion_update_page`** to get the exact property names defined in the database.
+- **Parameters:**
+
+  | Name          | Type   | Required | Constraints | Description  |
+  | ------------- | ------ | -------- | ----------- | ------------ |
+  | `database_id` | string | Yes      | —           | Database ID  |
+
+- **Output:** `{id, title, properties}` — `properties` is a map of exact property names to their type configs
+- **Requires:** Notion connection via Nango
+- **File:** `app/services/notion_nango_actions_catalog.py`
+
 #### `notion_get_page`
 
 - **Description:** Get a Notion page by ID
@@ -645,7 +658,7 @@
 
 #### `notion_create_page`
 
-- **Description:** Create a new Notion page
+- **Description:** Create a new Notion page. **Always call `notion_get_database` first** to verify exact property names before calling this tool.
 - **Parameters:**
 
   | Name         | Type   | Required | Constraints | Description        |
@@ -1703,7 +1716,7 @@ The system includes pre-configured sub-agents for specialized tasks:
 
 | Agent | Description | Tools Enabled |
 | ---- | ----------- | -------------- |
-| **Notion Manager** | Specialized in managing Notion workspaces - create, update, search, and delete data | `notion_search`, `notion_query_database`, `notion_get_page`, `notion_create_page`, `notion_update_page`, `notion_append_blocks`, `notion_get_block_children`, `notion_create_database`, `memory_search`, `memory_add` |
+| **Notion Manager** | Specialized in managing Notion workspaces - create, update, search, and delete data | `notion_search`, `notion_query_database`, `notion_get_database`, `notion_get_page`, `notion_create_page`, `notion_update_page`, `notion_append_blocks`, `notion_get_block_children`, `notion_create_database`, `memory_search`, `memory_add` |
 | **Twitter Lookup** | Fetch, search, and analyze tweets from X (Twitter) | `twitter_fetch_tweet`, `twitter_search`, `twitter_user_timeline`, `twitter_batch_lookup`, `twitter_conversation_count`, `memory_search`, `memory_add` |
 | **Gmail Agent** | Read, search, and send emails via Gmail | `gmail_list_emails`, `gmail_get_email`, `gmail_send_email`, `gmail_search_emails`, `send_email_from_app` |
 | **Calendar Agent** | Manage Google Calendar events | `gcal_list_events`, `gcal_get_event`, `gcal_create_event`, `gcal_update_event`, `gcal_delete_event` |

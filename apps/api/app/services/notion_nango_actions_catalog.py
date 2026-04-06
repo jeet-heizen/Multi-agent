@@ -9,6 +9,7 @@ from app.tools.builtin.nango_actions_tools import NangoActionTool
 _NOTION_TOOL_TO_ACTION: dict[str, str] = {
     "notion_search": "search",
     "notion_query_database": "query-database",
+    "notion_get_database": "retrieve-database",
     "notion_get_page": "retrieve-page",
     "notion_create_page": "create-page",
     "notion_update_page": "update-page",
@@ -21,6 +22,19 @@ _NOTION_TOOL_TO_ACTION: dict[str, str] = {
 # Each block in 'children' MUST have exactly one valid block type key at the top level.
 # Never place a bare 'children' field at the root of a block without specifying its type.
 _NOTION_TOOL_DESCRIPTION_OVERRIDES: dict[str, str] = {
+    "notion_create_page": (
+        "Create a new page (record) in a Notion database or as a child of an existing page. "
+        "CRITICAL PROPERTY NAME RULES:\n"
+        "1. ALWAYS call notion_get_database first to retrieve the target database schema and see the EXACT property names that exist.\n"
+        "2. NEVER guess or assume property names — use only names returned by notion_get_database.\n"
+        "3. Property names are case-sensitive and must match exactly (e.g. 'Title' ≠ 'title', 'Source Type' ≠ 'source_type').\n"
+        "4. If you cannot call notion_get_database first (e.g. database ID is unknown), use notion_search to find the database, then call notion_get_database.\n\n"
+        "CORRECT workflow for database page creation:\n"
+        "  Step 1: notion_get_database({\"database_id\": \"<id>\"}) → inspect returned 'properties' keys\n"
+        "  Step 2: notion_create_page({\"parent\": {\"database_id\": \"<id>\"}, \"properties\": {<use exact keys from step 1>}})\n\n"
+        "WRONG (causes validation error):\n"
+        "  notion_create_page with assumed property names like 'Name', 'Source Type', 'Platforms' without verifying schema first"
+    ),
     "notion_append_blocks": (
         "Append content blocks to a Notion page. "
         "The 'children' array must contain properly-typed block objects. "
