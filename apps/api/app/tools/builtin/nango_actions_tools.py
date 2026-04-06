@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,6 +11,23 @@ from app.services.nango_service import trigger_action
 from app.tools.dynamic.schema_to_model import build_input_model_from_schema
 from app.tools.dynamic.user_tool_webhook import UserToolInput
 from app.tools.types import ToolContext
+
+
+def _deserialize_json_strings(value: Any) -> Any:
+    """If a value is a string that encodes a JSON object or array, parse and return it.
+
+    This handles the case where an LLM serializes a structured parameter (e.g. a filter
+    object) as a JSON string instead of a JSON object, which causes downstream API
+    validation errors (e.g. Notion's filter must be an object, not a string).
+    """
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                return json.loads(stripped)
+            except json.JSONDecodeError:
+                pass
+    return value
 
 
 async def get_nango_connection_id_for_user(*, user_id: str, integration_id: str) -> str | None:
@@ -40,10 +58,14 @@ class NangoActionTool:
 
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         if isinstance(payload, UserToolInput):
-            tool_input: dict[str, Any] = payload.arguments
+            tool_input: dict[str, Any] = {
+                k: _deserialize_json_strings(v) for k, v in payload.arguments.items()
+            }
         else:
             tool_input = {
-                k: v for k, v in payload.model_dump(by_alias=True).items() if v is not None
+                k: _deserialize_json_strings(v)
+                for k, v in payload.model_dump(by_alias=True).items()
+                if v is not None
             }
 
         connection_id = await get_nango_connection_id_for_user(
