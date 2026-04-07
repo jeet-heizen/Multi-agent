@@ -27,7 +27,7 @@ IMAGE_TAG="${1:-latest}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-COMPOSE="docker compose --project-directory $REPO_ROOT -f $SCRIPT_DIR/docker-compose.yml"
+COMPOSE="docker compose -f $SCRIPT_DIR/docker-compose.yml"
 
 # ── Sanity checks ─────────────────────────────────────────────────────────────
 if [ ! -f "$REPO_ROOT/apps/api/.env" ]; then
