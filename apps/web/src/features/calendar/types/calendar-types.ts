@@ -165,6 +165,9 @@ export interface MeetingDeploymentPublic {
   recordingStatus: string | null;
   recordingUrl: string | null;
   recordingDurationMs: number | null;
+  transcriptStatus?: string | null;
+  transcriptJson?: Record<string, unknown> | null;
+  summaryJson?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }

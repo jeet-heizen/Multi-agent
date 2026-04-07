@@ -1,0 +1,104 @@
+name: Build & Push to ECR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag (defaults to git SHA)"
+        required: false
+        default: ""
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REGISTRY: 575108922291.dkr.ecr.ap-south-1.amazonaws.com
+  SERVER_REPO: multigaent/server
+  WEB_REPO: multigaent/web
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Amazon ECR
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+      - name: Create ECR repositories if they do not exist
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          for repo in "$SERVER_REPO" "$WEB_REPO"; do
+            if ! aws ecr describe-repositories \
+                  --repository-names "$repo" \
+                  --region "$AWS_REGION" > /dev/null 2>&1; then
+              echo "Creating ECR repository: $repo"
+              aws ecr create-repository \
+                --repository-name "$repo" \
+                --region "$AWS_REGION" \
+                --image-scanning-configuration scanOnPush=true \
+                --image-tag-mutability MUTABLE
+            else
+              echo "ECR repository already exists: $repo"
+            fi
+          done
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${{ github.sha }}"
+          fi
+          echo "value=$TAG" >> "$GITHUB_OUTPUT"
+
+      # ── Server (API) image ────────────────────────────────────────────────
+      - name: Build and push server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.SERVER_REPO }}:latest
+            ${{ env.ECR_REGISTRY }}/${{ env.SERVER_REPO }}:${{ steps.tag.outputs.value }}
+          # Layer cache stored in GitHub Actions cache per scope
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,scope=server,mode=max
+
+      # ── Web image ─────────────────────────────────────────────────────────
+      # No build-args needed — env vars are injected at runtime via /public/env.js
+      # NEXT_PUBLIC_* vars are baked into the JS bundle at build time.
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.WEB_REPO }}:latest
+            ${{ env.ECR_REGISTRY }}/${{ env.WEB_REPO }}:${{ steps.tag.outputs.value }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Summary
+        run: |
+          echo "### Images pushed" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Service | Image |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| server  | \`$ECR_REGISTRY/$SERVER_REPO:${{ steps.tag.outputs.value }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| web     | \`$ECR_REGISTRY/$WEB_REPO:${{ steps.tag.outputs.value }}\` |" >> "$GITHUB_STEP_SUMMARY"

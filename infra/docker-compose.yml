@@ -16,12 +16,16 @@ services:
       - build-only
 
   api:
+    # ECR image used in production; docker-compose build falls back to the
+    # build section below when running locally without the ECR image.
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/server:${IMAGE_TAG:-latest}
     build:
       context: ../
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     env_file:
-      - ../apps/api/.env
+      - path: ../apps/api/.env
+        required: true
     environment:
       # Docker overrides
       QDRANT_HOST: "qdrant"
@@ -37,12 +41,16 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 
   web:
+    # ECR image used in production; docker-compose build falls back to the
+    # build section below when running locally without the ECR image.
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/web:${IMAGE_TAG:-latest}
     build:
       context: ../
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     env_file:
-      - ../apps/web/.env.local
+      - path: ../apps/web/.env.local
+        required: true
     environment:
       PORT: "3000"
     depends_on:
@@ -53,4 +61,3 @@ services:
 volumes:
   qdrant_data:
   api_data:
-

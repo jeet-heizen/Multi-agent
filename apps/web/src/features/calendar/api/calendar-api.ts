@@ -1,4 +1,6 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch } from "@/lib/api";
+import { getAccessToken } from "@/features/auth/utils/token-storage";
 import type {
   AvailabilityCreatePayload,
   AvailabilityPublic,
@@ -148,6 +150,34 @@ export interface BookingTranscriptResponse {
 export interface BookingSummaryResponse {
   bookingId: string;
   summary: Record<string, unknown>;
+}
+
+function apiBase(): string {
+  return (runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000")).replace(/\/$/, "");
+}
+
+export function getBookingRecordingStreamUrl(bookingId: string): string {
+  const token = getAccessToken() ?? "";
+  return `${apiBase()}/calendar/bookings/${bookingId}/recording?token=${encodeURIComponent(token)}`;
+}
+
+export function getDeploymentRecordingStreamUrl(deploymentId: string): string {
+  const token = getAccessToken() ?? "";
+  return `${apiBase()}/calendar/meeting-deployments/${deploymentId}/recording?token=${encodeURIComponent(token)}`;
+}
+
+export function generateBookingTranscript(bookingId: string, force = false) {
+  return apiFetch<{ status: string; message: string }>(
+    `/calendar/bookings/${bookingId}/generate-transcript?force=${force}`,
+    { method: "POST" },
+  );
+}
+
+export function generateDeploymentTranscript(deploymentId: string, force = false) {
+  return apiFetch<{ status: string; message: string }>(
+    `/calendar/meeting-deployments/${deploymentId}/generate-transcript?force=${force}`,
+    { method: "POST" },
+  );
 }
 
 export function getMeetingTranscript(bookingId: string) {

@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prisma.models import User
 
@@ -38,6 +38,35 @@ async def get_current_user_optional(
     except AccessTokenError:
         return None
     return await get_user_by_id(user_id=user_id)
+
+
+async def get_current_user_token_or_query(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    token: str | None = Query(default=None),
+) -> User:
+    """Auth dep that accepts a Bearer header OR a ?token= query param.
+
+    Used by streaming endpoints where <video src> cannot set headers.
+    """
+    raw = None
+    if credentials and credentials.scheme.lower() == "bearer":
+        raw = credentials.credentials
+    elif token:
+        raw = token
+
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
+    try:
+        user_id = verify_access_token(raw)
+    except AccessTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    user = await get_user_by_id(user_id=user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+
+    return user
 
 
 async def get_admin_user(

@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch, ApiError } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
@@ -92,7 +93,7 @@ export async function* socialBuildExecuteDirect(payload: {
   research_snippets: string[];
   target_user_id: string;
 }): AsyncGenerator<BuildStreamEvent> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 
@@ -137,7 +138,7 @@ export async function* socialBuildExecute(
   plan_json: BuildPlanJSON,
   target_user_id: string,
 ): AsyncGenerator<BuildStreamEvent> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 

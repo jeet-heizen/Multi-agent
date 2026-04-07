@@ -15,7 +15,9 @@ WORKDIR /app/apps/web
 RUN pnpm exec next build
 WORKDIR /app
 
+RUN chmod +x /app/apps/web/scripts/generate-runtime-env.sh
+
 EXPOSE 3000
 
-CMD ["pnpm", "--filter", "web", "start"]
-
+# Generate /public/env.js from runtime env vars, then start Next.js
+CMD ["/bin/sh", "-c", "/app/apps/web/scripts/generate-runtime-env.sh && pnpm --filter web start"]

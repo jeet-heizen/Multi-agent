@@ -126,10 +126,12 @@ TASK:
 
 5. DIAGNOSE ROOT CAUSE:
 
-A. AGENT → wrong agent / bad prompt
-B. CODE → exception / tool failure / logic bug (GitHub issue)
-C. EXTERNAL → API failure / rate limits / cost inefficiency
+A. AGENT → wrong agent / bad prompt / incorrect tool usage
+B. CODE → unhandled exception in application logic / tool implementation bug / logic error
+C. EXTERNAL → infrastructure failure (missing Docker image, sandbox unavailable, container not found) / API failure / rate limits / network timeout / missing environment config / cost inefficiency
 D. NONE
+
+IMPORTANT: If the error originates from infrastructure setup (e.g. missing Docker images, sandbox containers not built, missing environment variables, connection refused to external services), classify as EXTERNAL — NOT CODE. CODE is reserved for bugs in the application logic itself, not missing deployment prerequisites.
 
 6. Suggest FIX:
 - must be actionable
@@ -201,7 +203,6 @@ RETURN STRICT JSON:
     if has_error:
         parsed["flags"] = parsed.get("flags", {})
         parsed["flags"]["hasErrors"] = True
-        parsed["score"] = min(parsed.get("score", 0.5), 0.3)
 
         error_summary = "; ".join(
             e.get("content", {}).get("error", str(e))[:100] for e in info["errors"]
@@ -209,10 +210,9 @@ RETURN STRICT JSON:
         parsed["reason"] = f"Execution failed with error: {error_summary}"
 
         category = parsed.get("diagnosis", {}).get("category", "NONE")
+        error_text = json.dumps(info["errors"]).lower()
 
         if category == "NONE":
-            error_text = json.dumps(info["errors"]).lower()
-
             if any(
                 x in error_text
                 for x in [
@@ -224,15 +224,54 @@ RETURN STRICT JSON:
                     "tool not found",
                 ]
             ):
+                category = "AGENT"
                 parsed["diagnosis"]["category"] = "AGENT"
                 parsed["diagnosis"]["issue"] = "Agent made invalid tool call"
                 parsed["diagnosis"]["severity"] = "medium"
 
+            elif any(
+                x in error_text
+                for x in [
+                    "image not found",
+                    "not found locally",
+                    "build it with",
+                    "docker",
+                    "sandbox",
+                    "container",
+                    "connection refused",
+                    "timed out",
+                    "timeout",
+                    "rate limit",
+                    "rate_limit",
+                    "api key",
+                    "unauthorized",
+                    "403",
+                    "429",
+                    "environment variable",
+                    "no such file",
+                    "permission denied",
+                ]
+            ):
+                category = "EXTERNAL"
+                parsed["diagnosis"]["category"] = "EXTERNAL"
+                parsed["diagnosis"]["issue"] = "Infrastructure or external dependency failure"
+                parsed["diagnosis"]["severity"] = "medium"
+                parsed["diagnosis"]["rootCause"] = error_summary
+
             else:
+                category = "CODE"
                 parsed["diagnosis"]["category"] = "CODE"
                 parsed["diagnosis"]["issue"] = "Unhandled runtime error"
                 parsed["diagnosis"]["severity"] = "high"
                 parsed["diagnosis"]["rootCause"] = error_summary
+
+        # Apply score penalty based on error category:
+        # EXTERNAL errors are outside agent control — use a softer cap
+        # AGENT/CODE errors indicate real failures — use a stricter cap
+        if category == "EXTERNAL":
+            parsed["score"] = min(parsed.get("score", 0.6), 0.6)
+        else:
+            parsed["score"] = min(parsed.get("score", 0.5), 0.3)
 
     return parsed, info
 

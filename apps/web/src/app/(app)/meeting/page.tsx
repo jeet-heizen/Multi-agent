@@ -5,7 +5,6 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar,
-  ExternalLink,
   Play,
   RefreshCw,
   Users,
@@ -36,7 +35,7 @@ export default function MeetingAgentPage() {
 
   const [bookings, setBookings] = React.useState<BookingPublic[]>([]);
   const [deployments, setDeployments] = React.useState<MeetingDeploymentPublic[]>([]);
-  const [loading, setLoading] = React.useState(false);
+  const [, setLoading] = React.useState(false);
 
   const [deployMeetingUrl, setDeployMeetingUrl] = React.useState("");
   const [deployBotName, setDeployBotName] = React.useState("");
@@ -353,7 +352,8 @@ export default function MeetingAgentPage() {
                 {bookings.map((b) => (
                   <div
                     key={b.id}
-                    className="flex items-center justify-between rounded-lg border border-border p-4"
+                    className="flex items-center justify-between rounded-lg border border-border p-4 cursor-pointer hover:bg-muted/40 transition-colors"
+                    onClick={() => router.push(`/meeting/${b.id}`)}
                   >
                     <div className="flex items-center gap-3">
                       <Calendar className="size-5 text-muted-foreground" />
@@ -376,17 +376,18 @@ export default function MeetingAgentPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => router.push(`/calendar/bookings/${b.id}`)}
-                      >
-                        View
-                      </Button>
+                      {(b.summaryJson || b.transcriptJson) && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-600">
+                          {b.summaryJson ? "Summary ready" : "Transcript ready"}
+                        </span>
+                      )}
                       <Button
                         variant="outline"
                         size="icon"
-                        onClick={() => void handleSyncBooking(b.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleSyncBooking(b.id);
+                        }}
                         title="Sync recording status"
                       >
                         <RefreshCw className="size-4" />
@@ -403,7 +404,8 @@ export default function MeetingAgentPage() {
                     {deployments.map((d) => (
                       <div
                         key={d.id}
-                        className="flex items-center justify-between rounded-lg border border-border p-4"
+                        className="flex items-center justify-between rounded-lg border border-border p-4 cursor-pointer hover:bg-muted/40 transition-colors"
+                        onClick={() => router.push(`/meeting/deployment/${d.id}`)}
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">
@@ -417,10 +419,18 @@ export default function MeetingAgentPage() {
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
+                          {(d.summaryJson || d.transcriptJson) && (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-600">
+                              {d.summaryJson ? "Summary ready" : "Transcript ready"}
+                            </span>
+                          )}
                           <Button
                             variant="outline"
                             size="icon"
-                            onClick={() => void handleSyncDeployment(d.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleSyncDeployment(d.id);
+                            }}
                             title="Sync recording status"
                           >
                             <RefreshCw className="size-4" />

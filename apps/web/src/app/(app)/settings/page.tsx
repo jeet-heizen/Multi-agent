@@ -18,10 +18,11 @@ import { GoogleIntegrationCard } from "@/features/settings/components/GoogleInte
 import { NotionIntegrationCard } from "@/features/settings/components/NotionIntegrationCard";
 import { ChatChannelsPanel } from "@/features/settings/components/ChatChannelsPanel";
 import { apiFetch } from "@/lib/api";
+import { runtimeEnv } from "@/lib/runtime-env";
 import type { SecretKeyItem } from "@/features/settings/types/secrets-types";
 
 function getApiBaseUrlFromEnv(): string {
-  return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
 }
 
 const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };
