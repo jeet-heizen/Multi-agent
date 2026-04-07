@@ -34,6 +34,7 @@ import type { SkillPublic } from "@/features/skills/types/skills-types";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
 import { SocialBuildPanel } from "@/features/admin/components/SocialBuildPanel"
 import { WorkflowBuilderIssuesPanel } from "@/features/admin/components/WorkflowBuilderIssuesPanel"
+import { BuilderAgentPanel } from "@/features/admin/components/BuilderAgentPanel"
 import { EvaluatorAgentPanel } from "@/features/admin/components/EvaluatorAgentPanel"
 
 const PLANS = ["free", "plus", "pro"] as const;
@@ -596,6 +597,12 @@ export default function AdminPage(): React.JSX.Element {
               Workflow Builder Issues
             </TabsTrigger>
             <TabsTrigger
+              value="builder-agent"
+              className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+            >
+              Builder Agent
+            </TabsTrigger>
+            <TabsTrigger
               value="evaluator-agent"
               className="rounded-none border-b-2 border-transparent px-4 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
             >
@@ -829,6 +836,10 @@ export default function AdminPage(): React.JSX.Element {
           <WorkflowBuilderIssuesPanel />
         </TabsContent>
 
+        {/* ── Builder Agent tab ── */}
+        <TabsContent value="builder-agent" className="m-0 flex-1 min-h-0 overflow-hidden p-4">
+          <BuilderAgentPanel />
+        </TabsContent>
         {/* ── Evaluator Agent tab ── */}
         <TabsContent value="evaluator-agent" className="m-0 flex-1 min-h-0 overflow-y-auto">
           <EvaluatorAgentPanel />

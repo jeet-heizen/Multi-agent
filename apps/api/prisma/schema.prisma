@@ -900,3 +900,14 @@ model UserDbRecord {
   @@index([userId, collectionId])
   @@index([userId, collectionId, createdAt])
 }
+
+/// Admin-managed personas for the Builder Agent panel.
+model BuilderPersona {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  systemPrompt String
+  email        String
+  password     String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}

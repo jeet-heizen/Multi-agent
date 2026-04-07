@@ -377,6 +377,8 @@ async def fetch_execution_logs(filters, limit, cursor, sortOrder):
     return logs
 
 
+# WARN: The `distinct` function of the prisma find_many clause has a tendancy to timeout. 
+# FIX: Ideally, use mongo aggregations
 async def fetch_unique_run_ids(filters, limit):
     where = build_where_clause(filters)
 

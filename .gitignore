@@ -41,3 +41,4 @@ packages/api-client/node_modules/
 runs/
 docker-sanbox
 webagents.py
+apps/.DS_Store

@@ -276,11 +276,34 @@ RETURN STRICT JSON:
     return parsed, info
 
 
+async def fetch_run_ids_from_db(hours: int = 6) -> list[dict]:
+    """Fetch run_ids directly from the execution-logs collection."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(UTC) - timedelta(hours=hours)
+
+    logs = await prisma.executionlog.find_many(
+        where={"timestamp": {"gte": cutoff}},
+        distinct=["runId"],
+        order={"timestamp": "desc"},
+        take=50,
+    )
+
+    return [
+        {"runId": log.runId, "latestTimestamp": log.timestamp}
+        for log in logs
+        if log.runId is not None
+    ]
+
+
 async def fetch_run_ids() -> list[dict]:
     http = await get_http_client()
-    res = await http.get(f"{API_BASE}/run-ids")
-    res.raise_for_status()
-    return res.json().get("data", [])
+    try:
+        res = await http.get(f"{API_BASE}/run-ids")
+        res.raise_for_status()
+        return res.json().get("data", [])
+    except httpx.HTTPStatusError:
+        return await fetch_run_ids_from_db()
 
 
 async def fetch_logs(run_id: str) -> list[dict]:
