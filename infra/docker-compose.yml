@@ -24,7 +24,8 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     env_file:
-      - ../apps/api/.env
+      - path: ../apps/api/.env
+        required: true
     environment:
       # Docker overrides
       QDRANT_HOST: "qdrant"
@@ -48,7 +49,8 @@ services:
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     env_file:
-      - ../apps/web/.env.local
+      - path: ../apps/web/.env.local
+        required: true
     environment:
       PORT: "3000"
     depends_on:
