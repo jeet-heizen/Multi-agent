@@ -26,22 +26,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Trim any accidental whitespace/newlines that can happen when pasting
-      # secrets into the GitHub UI — that causes the signature mismatch error.
-      - name: Configure AWS credentials
-        env:
-          RAW_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          RAW_SECRET: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        run: |
-          echo "AWS_ACCESS_KEY_ID=$(printf '%s' "$RAW_KEY_ID" | tr -d '[:space:]')" >> "$GITHUB_ENV"
-          echo "AWS_SECRET_ACCESS_KEY=$(printf '%s' "$RAW_SECRET" | tr -d '[:space:]')" >> "$GITHUB_ENV"
-          echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
-
       - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
       - name: Create ECR repositories if they do not exist
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
           for repo in "$SERVER_REPO" "$WEB_REPO"; do
             if ! aws ecr describe-repositories \
