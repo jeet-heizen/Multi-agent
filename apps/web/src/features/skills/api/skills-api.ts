@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
@@ -16,7 +17,7 @@ export async function disableSkill(skillName: string): Promise<void> {
 }
 
 export async function scanSkillZip(file: File): Promise<ScanResult> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
   const token = getAccessToken();
   if (!token) throw new Error("Not authenticated");
 
@@ -34,7 +35,7 @@ export async function scanSkillZip(file: File): Promise<ScanResult> {
 }
 
 export async function installSkillZip(file: File): Promise<SkillPublic> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
   const token = getAccessToken();
   if (!token) throw new Error("Not authenticated");
 

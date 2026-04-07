@@ -15,13 +15,14 @@ import {
   saveNotionConnection,
 } from "../api/notion-nango-api";
 import type { NotionNangoStatus } from "../types/notion-nango-types";
+import { runtimeEnv } from "@/lib/runtime-env";
 
 function getNangoConnectBaseUrl(): string | undefined {
-  return process.env.NEXT_PUBLIC_NANGO_CONNECT_BASE_URL;
+  return runtimeEnv("NEXT_PUBLIC_NANGO_CONNECT_BASE_URL") || undefined;
 }
 
 function getNangoApiBaseUrl(): string | undefined {
-  return process.env.NEXT_PUBLIC_NANGO_API_BASE_URL;
+  return runtimeEnv("NEXT_PUBLIC_NANGO_API_BASE_URL") || undefined;
 }
 
 async function pollUntilConnected(reload: () => Promise<NotionNangoStatus>, timeoutMs = 15_000): Promise<void> {

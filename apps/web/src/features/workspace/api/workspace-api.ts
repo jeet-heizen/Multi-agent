@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
@@ -9,7 +10,7 @@ export interface WorkspaceFile {
 }
 
 function apiBase(): string {
-  return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
 }
 
 export async function listWorkspaceFiles(): Promise<WorkspaceFile[]> {

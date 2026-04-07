@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 import { ApiError } from "@/lib/api";
@@ -44,7 +45,7 @@ export async function* streamPageEdit(
   pageId: string,
   instruction: string,
 ): AsyncGenerator<PageEditStreamEvent> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 

@@ -1,4 +1,5 @@
 import { getAccessToken } from "@/features/auth/utils/token-storage";
+import { runtimeEnv } from "@/lib/runtime-env";
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -15,7 +16,7 @@ export type ApiFetchOptions = Omit<RequestInit, "body"> & {
 };
 
 function getApiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
 }
 
 export async function apiFetch<TResponse>(

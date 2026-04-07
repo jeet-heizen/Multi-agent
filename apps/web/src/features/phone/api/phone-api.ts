@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { runtimeEnv } from "@/lib/runtime-env";
 import type {
   CallEndPayload,
   CallRecord,
@@ -11,7 +12,7 @@ import type {
 // because they need to happen before/during the SIP session.
 
 function voipUrl(): string {
-  return (process.env.NEXT_PUBLIC_VOIP_API_URL ?? "https://voip.pags.ai").replace(/\/$/, "");
+  return runtimeEnv("NEXT_PUBLIC_VOIP_API_URL", "https://voip.pags.ai").replace(/\/$/, "");
 }
 
 export async function getSipCredentials(extension = "1000"): Promise<SipCredentials> {

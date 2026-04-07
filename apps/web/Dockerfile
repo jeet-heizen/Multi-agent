@@ -4,20 +4,6 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-# NEXT_PUBLIC_* vars are inlined into the JS bundle by Next.js at build time.
-# env_file at container runtime has no effect on them — they must be passed
-# here as build args. Set these as GitHub Actions Variables and pass via
-# build-args in the workflow (see .github/workflows/build-push-ecr.yml).
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ARG NEXT_PUBLIC_VOIP_API_URL=http://localhost:5000
-ARG NEXT_PUBLIC_NANGO_API_BASE_URL=http://localhost:3003
-ARG NEXT_PUBLIC_NANGO_CONNECT_BASE_URL=http://localhost:3003
-
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-ENV NEXT_PUBLIC_VOIP_API_URL=$NEXT_PUBLIC_VOIP_API_URL
-ENV NEXT_PUBLIC_NANGO_API_BASE_URL=$NEXT_PUBLIC_NANGO_API_BASE_URL
-ENV NEXT_PUBLIC_NANGO_CONNECT_BASE_URL=$NEXT_PUBLIC_NANGO_CONNECT_BASE_URL
-
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json /app/
 COPY apps/web /app/apps/web
 COPY packages/api-client /app/packages/api-client
@@ -29,6 +15,9 @@ WORKDIR /app/apps/web
 RUN pnpm exec next build
 WORKDIR /app
 
+RUN chmod +x /app/apps/web/scripts/generate-runtime-env.sh
+
 EXPOSE 3000
 
-CMD ["pnpm", "--filter", "web", "start"]
+# Generate /public/env.js from runtime env vars, then start Next.js
+CMD ["/bin/sh", "-c", "/app/apps/web/scripts/generate-runtime-env.sh && pnpm --filter web start"]

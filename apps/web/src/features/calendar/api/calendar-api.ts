@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtime-env";
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 import type {
@@ -152,7 +153,7 @@ export interface BookingSummaryResponse {
 }
 
 function apiBase(): string {
-  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+  return (runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000")).replace(/\/$/, "");
 }
 
 export function getBookingRecordingStreamUrl(bookingId: string): string {
