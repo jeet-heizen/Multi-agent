@@ -1140,6 +1140,221 @@ async def store_transcript_for_deployment(
     return updated
 
 
+async def stream_recording(raw_url: str, range_header: str | None = None):
+    """Stream a recording to the browser, resolving S3 URLs via boto3.
+
+    Supports the Range header so browsers can seek inside the video.
+    """
+    from fastapi.responses import StreamingResponse
+
+    # Normalise to s3:// if needed
+    url = raw_url
+    if not url.startswith("s3://"):
+        s3_uri = _to_s3_uri(url)
+        if s3_uri:
+            url = s3_uri
+
+    if url.startswith("s3://"):
+        from app.core.settings import settings
+        import boto3  # type: ignore[import-untyped]
+
+        path = url[5:]
+        bucket, _, key = path.partition("/")
+
+        def _get(range_str: str | None):
+            client = boto3.client(
+                "s3",
+                aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
+                aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+                region_name=settings.AWS_REGION,
+            )
+            kwargs: dict = {"Bucket": bucket, "Key": key}
+            if range_str:
+                kwargs["Range"] = range_str
+            return client.get_object(**kwargs)
+
+        resp = await anyio.to_thread.run_sync(lambda: _get(range_header))
+        body = resp["Body"]
+        content_length = resp["ContentLength"]
+        content_type = resp.get("ContentType", "video/mp4")
+        content_range = resp.get("ContentRange")
+
+        def _iter():
+            chunk_size = 1024 * 256  # 256 KB chunks
+            while True:
+                chunk = body.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+
+        status_code = 206 if range_header else 200
+        headers = {
+            "Content-Length": str(content_length),
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-cache",
+        }
+        if content_range:
+            headers["Content-Range"] = content_range
+
+        return StreamingResponse(
+            _iter(),
+            status_code=status_code,
+            media_type=content_type,
+            headers=headers,
+        )
+
+    # Presigned or plain HTTPS — proxy via httpx with streaming
+    import httpx
+
+    req_headers = {}
+    if range_header:
+        req_headers["Range"] = range_header
+
+    client = httpx.AsyncClient(timeout=None)
+    upstream = await client.send(
+        httpx.Request("GET", url, headers=req_headers),
+        stream=True,
+        follow_redirects=True,
+    )
+
+    status_code = upstream.status_code
+    content_type = upstream.headers.get("content-type", "video/mp4")
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache"}
+    if cl := upstream.headers.get("content-length"):
+        headers["Content-Length"] = cl
+    if cr := upstream.headers.get("content-range"):
+        headers["Content-Range"] = cr
+
+    async def _aiter():
+        async for chunk in upstream.aiter_bytes(chunk_size=1024 * 256):
+            yield chunk
+        await client.aclose()
+
+    return StreamingResponse(
+        _aiter(),
+        status_code=status_code,
+        media_type=content_type,
+        headers=headers,
+    )
+
+
+def _generate_presigned_url(raw_url: str, expires: int = 3600) -> str:
+    """Return a presigned HTTPS URL for *raw_url*.
+
+    - ``s3://bucket/key`` or plain S3 HTTPS  → generate presigned URL via boto3.
+    - Already-presigned or other HTTPS URL   → return as-is.
+    """
+    if not raw_url.startswith("s3://"):
+        s3_uri = _to_s3_uri(raw_url)
+        if s3_uri:
+            raw_url = s3_uri
+
+    if raw_url.startswith("s3://"):
+        from app.core.settings import settings
+        import boto3  # type: ignore[import-untyped]
+
+        path = raw_url[5:]
+        bucket, _, key = path.partition("/")
+        client = boto3.client(
+            "s3",
+            aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+            region_name=settings.AWS_REGION,
+        )
+        return client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": key},
+            ExpiresIn=expires,
+        )
+
+    return raw_url
+
+
+async def get_booking_recording_url(booking_id: str) -> str:
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking or not booking.recordingUrl:
+        raise ValueError("Recording not available")
+    return _generate_presigned_url(booking.recordingUrl)
+
+
+async def get_deployment_recording_url(deployment_id: str) -> str:
+    dep = await prisma.meetingdeployment.find_unique(where={"id": deployment_id})
+    if not dep or not dep.recordingUrl:
+        raise ValueError("Recording not available")
+    return _generate_presigned_url(dep.recordingUrl)
+
+
+async def trigger_booking_transcript(booking_id: str, force: bool = False) -> dict:
+    """Kick off transcription for a booking in the background and return immediately."""
+    booking = await prisma.booking.find_first(where={"id": booking_id})
+    if not booking:
+        raise ValueError("Booking not found")
+    if not booking.recordingUrl:
+        raise ValueError("Recording not available yet — sync the meeting first")
+
+    if not force and booking.transcriptStatus == "completed":
+        return {"status": "completed", "message": "Transcript already exists"}
+
+    # Mark as processing immediately so the caller sees feedback.
+    await prisma.booking.update(
+        where={"id": booking_id},
+        data={"transcriptStatus": "processing"},
+    )
+
+    deployment_id = booking.meetingDeploymentId or booking_id
+
+    async def _run():
+        try:
+            await _trigger_transcription(
+                external_deployment_id=deployment_id,
+                recording_url=booking.recordingUrl,
+                booking_id=booking_id,
+            )
+        except Exception as exc:
+            logger.error("Background transcription failed for booking %s: %s", booking_id, exc)
+            await prisma.booking.update(
+                where={"id": booking_id},
+                data={"transcriptStatus": "failed"},
+            )
+
+    asyncio.create_task(_run())
+    return {"status": "processing", "message": "Transcription started"}
+
+
+async def trigger_deployment_transcript(deployment_id: str, force: bool = False) -> dict:
+    """Kick off transcription for a standalone deployment in the background."""
+    dep = await prisma.meetingdeployment.find_unique(where={"id": deployment_id})
+    if not dep:
+        raise ValueError("Deployment not found")
+    if not dep.recordingUrl:
+        raise ValueError("Recording not available yet — sync the deployment first")
+
+    if not force and dep.transcriptStatus == "completed":
+        return {"status": "completed", "message": "Transcript already exists"}
+
+    await prisma.meetingdeployment.update(
+        where={"id": deployment_id},
+        data={"transcriptStatus": "processing"},
+    )
+
+    async def _run():
+        try:
+            await _trigger_transcription(
+                external_deployment_id=dep.deploymentId,
+                recording_url=dep.recordingUrl,
+                deployment_db_id=deployment_id,
+            )
+        except Exception as exc:
+            logger.error("Background transcription failed for deployment %s: %s", deployment_id, exc)
+            await prisma.meetingdeployment.update(
+                where={"id": deployment_id},
+                data={"transcriptStatus": "failed"},
+            )
+
+    asyncio.create_task(_run())
+    return {"status": "processing", "message": "Transcription started"}
+
+
 async def get_booking_transcript(booking_id: str) -> dict:
     booking = await prisma.booking.find_first(where={"id": booking_id})
     if not booking:

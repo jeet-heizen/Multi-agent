@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from prisma.models import User
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_token_or_query
 from app.schemas.calendar import (
     AvailabilityCreateRequest,
     AvailabilityPublic,
@@ -275,6 +276,76 @@ async def sync_meeting(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return _booking_to_public(updated)
+
+
+@router.get("/bookings/{booking_id}/recording")
+async def stream_booking_recording(
+    booking_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_token_or_query),
+) -> StreamingResponse:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if not booking.recordingUrl:
+        raise HTTPException(status_code=404, detail="Recording not available")
+    return await calendar_service.stream_recording(
+        booking.recordingUrl, request.headers.get("range")
+    )
+
+
+@router.get("/meeting-deployments/{deployment_id}/recording")
+async def stream_deployment_recording(
+    deployment_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_token_or_query),
+) -> StreamingResponse:
+    from app.db.client import prisma as _prisma
+    dep = await _prisma.meetingdeployment.find_unique(where={"id": deployment_id})
+    if not dep or dep.userId != current_user.id:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    if not dep.recordingUrl:
+        raise HTTPException(status_code=404, detail="Recording not available")
+    return await calendar_service.stream_recording(
+        dep.recordingUrl, request.headers.get("range")
+    )
+
+
+@router.post("/bookings/{booking_id}/generate-transcript")
+async def generate_booking_transcript(
+    booking_id: str,
+    current_user: User = Depends(get_current_user),
+    force: bool = False,
+) -> dict:
+    try:
+        booking = await calendar_service.get_booking(booking_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if booking.hostUserId != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    try:
+        return await calendar_service.trigger_booking_transcript(booking_id, force=force)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/meeting-deployments/{deployment_id}/generate-transcript")
+async def generate_deployment_transcript(
+    deployment_id: str,
+    current_user: User = Depends(get_current_user),
+    force: bool = False,
+) -> dict:
+    from app.db.client import prisma as _prisma
+    dep = await _prisma.meetingdeployment.find_unique(where={"id": deployment_id})
+    if not dep or dep.userId != current_user.id:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    try:
+        return await calendar_service.trigger_deployment_transcript(deployment_id, force=force)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/bookings/{booking_id}/transcript")
