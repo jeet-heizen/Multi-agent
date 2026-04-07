@@ -17,7 +17,8 @@
       "Bash(node migrate_onboarding.mjs)",
       "Bash(cp \"/Users/jeet/Downloads/Multi agent/apps/api/migrate_onboarding.mjs\" /tmp/migrate_tmp/)",
       "Read(//private/tmp/migrate_tmp/**)",
-      "Bash(prisma db:*)"
+      "Bash(prisma db:*)",
+      "Bash(chmod +x \"/Users/jeet/Downloads/Multi agent/infra/deploy.sh\")"
     ],
     "additionalDirectories": [
       "/private/tmp/migrate_tmp",

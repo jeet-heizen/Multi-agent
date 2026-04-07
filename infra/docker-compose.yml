@@ -16,6 +16,9 @@ services:
       - build-only
 
   api:
+    # ECR image used in production; docker-compose build falls back to the
+    # build section below when running locally without the ECR image.
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/server:${IMAGE_TAG:-latest}
     build:
       context: ../
       dockerfile: apps/api/Dockerfile
@@ -37,6 +40,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 
   web:
+    # ECR image used in production; docker-compose build falls back to the
+    # build section below when running locally without the ECR image.
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/web:${IMAGE_TAG:-latest}
     build:
       context: ../
       dockerfile: apps/web/Dockerfile
@@ -53,4 +59,3 @@ services:
 volumes:
   qdrant_data:
   api_data:
-
