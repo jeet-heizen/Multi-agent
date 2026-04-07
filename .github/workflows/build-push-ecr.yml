@@ -81,6 +81,8 @@ jobs:
           cache-to: type=gha,scope=server,mode=max
 
       # ── Web image ─────────────────────────────────────────────────────────
+      # NEXT_PUBLIC_* vars are baked into the JS bundle at build time.
+      # Set them in GitHub → Settings → Variables → Actions (not Secrets).
       - name: Build and push web image
         uses: docker/build-push-action@v6
         with:
@@ -90,6 +92,11 @@ jobs:
           tags: |
             ${{ env.ECR_REGISTRY }}/${{ env.WEB_REPO }}:latest
             ${{ env.ECR_REGISTRY }}/${{ env.WEB_REPO }}:${{ steps.tag.outputs.value }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_VOIP_API_URL=${{ vars.NEXT_PUBLIC_VOIP_API_URL }}
+            NEXT_PUBLIC_NANGO_API_BASE_URL=${{ vars.NEXT_PUBLIC_NANGO_API_BASE_URL }}
+            NEXT_PUBLIC_NANGO_CONNECT_BASE_URL=${{ vars.NEXT_PUBLIC_NANGO_CONNECT_BASE_URL }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 

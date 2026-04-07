@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
-# deploy.sh — deploy services using ECR (api) + local build (web)
-#
-# Why web is built locally:
-#   Next.js bakes NEXT_PUBLIC_* vars at build time — env_file at runtime
-#   has no effect on them. Building web locally ensures your .env.local
-#   values are embedded correctly in the Next.js bundle.
+# deploy.sh — pull latest ECR images and restart services
 #
 # Prerequisites on the VM (one-time setup):
-#   1. AWS credentials configured via `aws configure` or:
+#   1. AWS credentials via `aws configure` or:
 #        export AWS_ACCESS_KEY_ID=...
 #        export AWS_SECRET_ACCESS_KEY=...
-#        export AWS_DEFAULT_REGION=ap-south-1
 #   2. .env files placed at:
 #        <repo-root>/apps/api/.env
 #        <repo-root>/apps/web/.env.local
 #
+# Note: NEXT_PUBLIC_* vars are baked into the web image at CI build time
+# via GitHub Actions Variables — not from .env.local at runtime.
+# To change them, update the GitHub Variables and re-run the workflow.
+#
 # Usage:
-#   ./deploy.sh          # api pulls :latest, web builds from local source
-#   ./deploy.sh abc1234  # api pulls a specific tag
+#   ./deploy.sh          # pulls :latest
+#   ./deploy.sh abc1234  # pulls a specific tag
 set -euo pipefail
 
 ECR_REGISTRY="575108922291.dkr.ecr.ap-south-1.amazonaws.com"
@@ -50,16 +48,9 @@ aws ecr get-login-password --region "$AWS_REGION" \
 export ECR_REGISTRY
 export IMAGE_TAG
 
-# ── Pull server (API) image from ECR ─────────────────────────────────────────
-# API env vars are runtime-only, so pulling the pre-built ECR image is fine.
-echo "==> Pulling server image from ECR (tag: $IMAGE_TAG)..."
-$COMPOSE pull api
-
-# ── Build web image locally ───────────────────────────────────────────────────
-# NEXT_PUBLIC_* vars must be present at build time. Building locally ensures
-# your apps/web/.env.local values are baked into the Next.js bundle.
-echo "==> Building web image locally (bakes in .env.local)..."
-$COMPOSE build web
+# ── Pull images from ECR ──────────────────────────────────────────────────────
+echo "==> Pulling images from ECR (tag: $IMAGE_TAG)..."
+$COMPOSE pull api web
 
 # ── Start all services ────────────────────────────────────────────────────────
 echo "==> Starting services..."
