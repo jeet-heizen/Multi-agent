@@ -32,13 +32,35 @@ def _whisper_async_url() -> str:
 # ── Meeting recording helpers ────────────────────────────────────────
 
 
+import re as _re
+
+_S3_HTTPS_RE = _re.compile(
+    r"^https?://([^.]+)\.s3(?:\.[^.]+)?\.amazonaws\.com/(.+?)(\?.*)?$"
+)
+
+
+def _to_s3_uri(url: str) -> str | None:
+    """Return ``s3://bucket/key`` if *url* is a plain (non-presigned) S3 HTTPS URL, else None."""
+    m = _S3_HTTPS_RE.match(url)
+    if m and not m.group(3):  # no query string → not presigned
+        return f"s3://{m.group(1)}/{m.group(2)}"
+    return None
+
+
 async def _download_recording(url: str) -> bytes:
     """Download a meeting recording.
 
     Handles two URL schemes:
-    - ``s3://bucket/key`` – uses boto3 with AWS credentials from settings.
-    - ``http(s)://…``     – uses httpx (works for presigned S3 URLs too).
+    - ``s3://bucket/key``            – uses boto3 with AWS credentials from settings.
+    - plain S3 HTTPS (no query str)  – converted to s3:// and fetched via boto3.
+    - presigned / other HTTPS URLs   – fetched directly via httpx.
     """
+    # Convert plain (non-presigned) S3 HTTPS URLs to s3:// so boto3 is used.
+    if not url.startswith("s3://"):
+        s3_uri = _to_s3_uri(url)
+        if s3_uri:
+            url = s3_uri
+
     if url.startswith("s3://"):
         from app.core.settings import settings
         import boto3  # type: ignore[import-untyped]
