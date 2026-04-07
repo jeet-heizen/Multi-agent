@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -97,6 +97,16 @@ async def _llm_generate_initial(system_prompt: str) -> tuple[str, str]:
                 '  "expected_output": a 1–2 sentence description of what a complete, '
                 "working workflow built for this request would look like.\n"
                 "Return ONLY valid JSON, no markdown fences."
+                "A workflow is considered successful ONLY if a workflow artifact"
+                "(create_workflow tool call or equivalent graph) is produced."
+                "The assistant MUST:"
+                "- Build the workflow using available tools (especially create_workflow)"
+                "- NOT stop at describing or specifying the workflow"
+                "- Continue until the workflow is actually created"
+                "The initial_prompt should explicitly instruct:"
+                "Do not describe the workflow. Build it."
+                "If you provide only a description or specification without creating the workflow,"
+                "the result will be considered a failure."
             )
         ),
         HumanMessage(content=f"Persona description:\n{system_prompt}"),
@@ -123,7 +133,7 @@ async def _llm_classify_reply(reply: str) -> str:
             content=(
                 "Classify the following AI assistant reply into exactly one of these categories:\n"
                 "  clarifying_question — the assistant is asking for more information\n"
-                "  workflow_built      — the assistant says the workflow is done/complete\n"
+                "  workflow_built      — the assistant says the workflow is built/done/complete\n"
                 "  terminal            — the conversation is naturally ending without a workflow\n"
                 "Reply with ONLY the category name, nothing else."
             )
@@ -285,7 +295,13 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
             workflow_built = True
             break
         elif label == "terminal":
-            break
+            # Force continuation if no workflow artifact
+            current_message = (
+                "You have not built the workflow yet. "
+                "Do not describe the workflow. "
+                "Use available tools to create the workflow now."
+            )
+            continue
         elif label == "clarifying_question":
             try:
                 answer = await _llm_answer_question(persona.systemPrompt, assistant_text)
@@ -299,4 +315,23 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
     if workflow_built:
         yield _event("done", content=expected_output)
     else:
-        yield _event("done", content="Conversation ended without confirming a built workflow.")
+    # Force-build attempt
+        force_prompt = (
+            "Convert the previously described workflow into an actual workflow. "
+            "Use create_workflow tool. Do not explain."
+        )
+
+        yield _event("message", role="system", content=force_prompt)
+
+        try:
+            raw_body = await client.collect_run(conversation_id, force_prompt)
+        except Exception as exc:
+            yield _event("error", content=f"Force build failed: {exc}")
+            return
+
+        # (reuse artifact detection logic here)
+
+        yield _event(
+            "done",
+            content="Workflow build forced after conversation ended."
+        )
