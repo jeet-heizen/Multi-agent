@@ -375,7 +375,7 @@ export default function PhonePage() {
 
   /* ── Render ───────────────────────────────────────────────────────── */
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col overflow-auto">
       {/* Header */}
       <div className="shrink-0 border-b border-border px-6 py-4">
         <div className="flex items-center justify-between gap-4">
@@ -402,7 +402,7 @@ export default function PhonePage() {
       </div>
 
       {/* Body */}
-      <Tabs defaultValue="dialer" className="flex flex-1 flex-col overflow-hidden">
+      <Tabs defaultValue="dialer" className="flex flex-1 flex-col overflow-visible">
         <div className="shrink-0 px-6 pt-4">
           <TabsList>
             <TabsTrigger value="dialer" className="gap-1.5">
@@ -475,18 +475,42 @@ export default function PhonePage() {
 
               {/* Keypad (hidden during active call) */}
               {!callInProgress && (
-                <div className="mb-4 grid grid-cols-3 gap-2">
-                  {KEYPAD_KEYS.map((row) =>
-                    row.map((key) => (
-                      <button
-                        key={key}
-                        onClick={() => setDialNumber((p) => p + key)}
-                        className="flex h-12 items-center justify-center rounded-lg border border-border bg-card text-base font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
-                      >
-                        {key}
-                      </button>
-                    )),
-                  )}
+                <div className="mb-4 space-y-2">
+                  <div className="grid grid-cols-3 gap-2">
+                    {KEYPAD_KEYS.map((row) =>
+                      row.map((key) => (
+                        <button
+                          key={key}
+                          onClick={() => setDialNumber((p) => p + key)}
+                          className="flex h-12 items-center justify-center rounded-lg border border-border bg-card text-base font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
+                        >
+                          {key}
+                        </button>
+                      )),
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      onClick={() =>
+                        setDialNumber((p) => (p.startsWith("+") ? p : `+${p}`))
+                      }
+                      className="flex h-11 items-center justify-center rounded-lg border border-border bg-card text-base font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
+                    >
+                      +
+                    </button>
+                    <button
+                      onClick={() => setDialNumber((p) => p.slice(0, -1))}
+                      className="flex h-11 items-center justify-center rounded-lg border border-border bg-card text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
+                    >
+                      Backspace
+                    </button>
+                    <button
+                      onClick={() => setDialNumber("")}
+                      className="flex h-11 items-center justify-center rounded-lg border border-border bg-card text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
+                    >
+                      Clear
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -569,7 +593,7 @@ export default function PhonePage() {
         {/* ── History tab ─────────────────────────────────────────────── */}
         <TabsContent
           value="history"
-          className="flex flex-1 flex-col overflow-hidden px-6 py-4"
+          className="flex flex-1 flex-col overflow-visible px-6 py-4"
         >
           <div className="mb-3 flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
