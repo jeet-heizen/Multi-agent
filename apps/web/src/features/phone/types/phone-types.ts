@@ -39,3 +39,10 @@ export interface CallRecord {
   questionsAnswersSummary: string | null;
   createdAt: string;
 }
+
+export interface IvrDigitsPayload {
+  callSid: string;
+  digits: string;
+  description?: string;
+  timestamp?: string;
+}

@@ -153,10 +153,18 @@ async def _trigger_transcription(
             )
         raise
 
-    # Build the webhook callback URL using TUNNEL_URL (public) if available.
+    # Build a unique callback URL for this specific meeting so the webhook
+    # handler can directly identify the target record from the URL path,
+    # without an extra DB scan by external meeting_id.
     from app.core.settings import settings
     api_base = (settings.TUNNEL_URL or settings.API_BASE_URL).rstrip("/")
-    callback_url = f"{api_base}/webhooks/meeting/transcription"
+    if booking_id:
+        callback_url = f"{api_base}/webhooks/meeting/transcription/booking/{booking_id}"
+    elif deployment_db_id:
+        callback_url = f"{api_base}/webhooks/meeting/transcription/deployment/{deployment_db_id}"
+    else:
+        # Fallback to generic URL (should not normally be reached).
+        callback_url = f"{api_base}/webhooks/meeting/transcription"
 
     form_data: dict[str, str] = {
         "meeting_id": external_deployment_id,
@@ -176,9 +184,9 @@ async def _trigger_transcription(
         )
 
     logger.info(
-        "Transcription triggered for deployment %s (booking=%s)",
+        "Transcription triggered for deployment %s → callback %s",
         external_deployment_id,
-        booking_id,
+        callback_url,
     )
 
 

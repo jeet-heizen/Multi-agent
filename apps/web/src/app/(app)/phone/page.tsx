@@ -28,6 +28,7 @@ import {
   getSipCredentials,
   initiateCall,
   notifyCallEnd,
+  notifyIvrDigits,
   getCallHistory,
 } from "@/features/phone/api/phone-api";
 import type { CallRecord, SipCredentials } from "@/features/phone/types/phone-types";
@@ -103,6 +104,7 @@ export default function PhonePage() {
   const [callSid, setCallSid] = React.useState<string | null>(null);
   const [callStartMs, setCallStartMs] = React.useState<number | null>(null);
   const [elapsed, setElapsed] = React.useState(0);
+  const [dtmfSequence, setDtmfSequence] = React.useState("");
 
   /* ── History state ────────────────────────────────────────────────── */
   const [history, setHistory] = React.useState<CallRecord[]>([]);
@@ -211,6 +213,7 @@ export default function PhonePage() {
     setCallSid(null);
     setCallStartMs(null);
     setElapsed(0);
+    setDtmfSequence("");
     sessionRef.current = null;
 
     if (audioRef.current) {
@@ -230,6 +233,35 @@ export default function PhonePage() {
 
     // Give the backend ~5 s head-start before refreshing history
     setTimeout(() => void fetchHistory(), 5_000);
+  }
+
+  function sendDtmfKey(key: string) {
+    if (callState !== "active" || !callSid) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const session = sessionRef.current as any;
+    if (!session) return;
+
+    try {
+      if (typeof session.sendDTMF === "function") {
+        session.sendDTMF(key);
+      } else if (typeof session.dtmf === "function") {
+        session.dtmf(key);
+      } else {
+        throw new Error("Current SIP session does not support DTMF");
+      }
+
+      setDtmfSequence((prev) => (prev + key).slice(-32));
+      void notifyIvrDigits({
+        callSid,
+        digits: key,
+        description: "In-call keypad",
+        timestamp: new Date().toISOString(),
+      }).catch((e) => {
+        console.warn("Failed to store IVR digits:", e);
+      });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to send DTMF");
+    }
   }
 
   /* --------------------------------------------------------------------
@@ -455,6 +487,33 @@ export default function PhonePage() {
                       </button>
                     )),
                   )}
+                </div>
+              )}
+
+              {/* In-call DTMF keypad */}
+              {callState === "active" && (
+                <div className="mb-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      In-call keypad
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Sent: {dtmfSequence || "None"}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {KEYPAD_KEYS.map((row) =>
+                      row.map((key) => (
+                        <button
+                          key={`dtmf-${key}`}
+                          onClick={() => sendDtmfKey(key)}
+                          className="flex h-11 items-center justify-center rounded-lg border border-border bg-card text-base font-medium transition-colors hover:bg-accent hover:text-accent-foreground active:scale-95"
+                        >
+                          {key}
+                        </button>
+                      )),
+                    )}
+                  </div>
                 </div>
               )}
 

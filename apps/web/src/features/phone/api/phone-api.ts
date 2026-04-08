@@ -3,6 +3,7 @@ import { runtimeEnv } from "@/lib/runtime-env";
 import type {
   CallEndPayload,
   CallRecord,
+  IvrDigitsPayload,
   InitiateCallPayload,
   SipCredentials,
 } from "../types/phone-types";
@@ -39,6 +40,14 @@ export async function initiateCall(payload: InitiateCallPayload): Promise<void> 
 
 export function notifyCallEnd(payload: CallEndPayload): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/phone/selfhosted/call-end", {
+    method: "POST",
+    auth: false,
+    body: payload,
+  });
+}
+
+export function notifyIvrDigits(payload: IvrDigitsPayload): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/phone/selfhosted/ivr", {
     method: "POST",
     auth: false,
     body: payload,
