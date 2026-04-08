@@ -155,7 +155,7 @@ async def _trigger_transcription(
 
     # Build the webhook callback URL using TUNNEL_URL (public) if available.
     from app.core.settings import settings
-    api_base = (os.getenv("TUNNEL_URL") or settings.API_BASE_URL).rstrip("/")
+    api_base = (settings.TUNNEL_URL or settings.API_BASE_URL).rstrip("/")
     callback_url = f"{api_base}/webhooks/meeting/transcription"
 
     form_data: dict[str, str] = {
