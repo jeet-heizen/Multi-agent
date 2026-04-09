@@ -320,7 +320,7 @@ class WorkflowSessionBuildInput(BaseModel):
     name: str = Field(min_length=1, max_length=200, description="Workflow name.")
     description: str = Field(
         min_length=10,
-        max_length=5000,
+        max_length=10000,
         description="Full natural-language description for AI graph generation.",
     )
     trigger_type: str = Field(default="manual", pattern="^(manual|cron)$")
