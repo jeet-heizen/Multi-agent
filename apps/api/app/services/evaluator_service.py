@@ -1,12 +1,15 @@
 import asyncio
 import json
+import logging
 import os
+from urllib.parse import quote_plus
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 from openai import AsyncOpenAI
 
+from app.core.settings import settings
 from app.db.client import prisma
 
 OPENAI_MODEL = "gpt-4.1-mini"
@@ -19,6 +22,69 @@ TOOLS_API = "http://127.0.0.1:8000/tools"
 CAPABILITIES_FILE = "system_capabilities.md"
 
 _http_client: httpx.AsyncClient | None = None
+logger = logging.getLogger(__name__)
+
+
+def _is_non_workflow_terminal_event(event_type: str) -> bool:
+    return event_type == "ERROR" or event_type.endswith("_END")
+
+
+def _looks_like_object_id(value: str) -> bool:
+    if len(value) != 24:
+        return False
+    return all(ch in "0123456789abcdef" for ch in value.lower())
+
+
+async def _is_workflow_run(run_id: str) -> bool:
+    if not _looks_like_object_id(run_id):
+        return False
+
+    try:
+        run = await prisma.workflowrun.find_unique(where={"id": run_id})
+    except Exception:
+        return False
+
+    return run is not None
+
+
+async def should_trigger_evaluation_for_event(run_id: str, event_type: str) -> bool:
+    normalized_event = (event_type or "").strip().upper()
+    if not run_id or not normalized_event:
+        return False
+
+    if not _is_non_workflow_terminal_event(normalized_event):
+        return False
+
+    if await _is_workflow_run(run_id):
+        return normalized_event == "WORKFLOW_END"
+
+    return True
+
+
+async def trigger_evaluator_webhook_for_event(run_id: str, event_type: str) -> bool:
+    if not await should_trigger_evaluation_for_event(run_id=run_id, event_type=event_type):
+        return False
+
+    encoded_run_id = quote_plus(run_id)
+    url = f"{settings.API_BASE_URL}/evaluator-agent/run?run_id={encoded_run_id}"
+
+    try:
+        # Use a dedicated client for this internal webhook.
+        # run_evaluator() closes the shared evaluator HTTP client at startup,
+        # which can interrupt an in-flight request if we reuse that shared client.
+        # Evaluator execution can take longer than a normal API request.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=5.0)) as webhook_client:
+            response = await webhook_client.post(url)
+            response.raise_for_status()
+        return True
+    except Exception:
+        logger.exception(
+            "Failed to call evaluator webhook for run_id=%s event_type=%s url=%s",
+            run_id,
+            event_type,
+            url,
+        )
+        return False
 
 
 async def get_http_client() -> httpx.AsyncClient:
@@ -318,6 +384,75 @@ async def fetch_tools() -> list:
     res = await http.get(TOOLS_API)
     res.raise_for_status()
     return res.json()
+
+
+async def chat_with_evaluation_context(
+    run_id: str,
+    messages: list[dict[str, str]],
+) -> str:
+    evaluation = await prisma.evaluation.find_unique(where={"runId": run_id})
+
+    logs: list[dict] = []
+    try:
+        logs = await fetch_logs(run_id)
+    except Exception:
+        logs = []
+
+    info = extract_key_info(logs)
+
+    summary_lines = [f"Run ID: {run_id}"]
+    if evaluation is not None:
+        summary_lines.extend(
+            [
+                f"Score: {evaluation.score}",
+                f"Category: {evaluation.diagnosisCategory}",
+                f"Severity: {evaluation.diagnosisSeverity}",
+                f"Issue: {evaluation.diagnosisIssue or 'N/A'}",
+                f"Root Cause: {evaluation.diagnosisRootCause or 'N/A'}",
+                f"Fix: {evaluation.diagnosisFix or 'N/A'}",
+                f"Intent: {evaluation.intent or 'N/A'}",
+                f"Desired Behavior: {evaluation.desiredBehavior or 'N/A'}",
+                f"Observed Behavior: {evaluation.observedBehavior or 'N/A'}",
+            ]
+        )
+    else:
+        summary_lines.append("No evaluation record exists yet for this run.")
+
+    error_snippets = [
+        str(item.get("content", {}).get("error", item.get("content", "")))[:300]
+        for item in info.get("errors", [])
+    ]
+    if error_snippets:
+        summary_lines.append("Errors:\n- " + "\n- ".join(error_snippets[:5]))
+
+    system_prompt = (
+        "You are an evaluation assistant. The user is inspecting one run. "
+        "Use ONLY the provided summary and errors. Be concrete and concise. "
+        "When there is an issue, explain what happened and suggest next steps.\n\n"
+        + "\n".join(summary_lines)
+    )
+
+    sanitized_messages: list[dict[str, str]] = []
+    for message in messages:
+        role = message.get("role", "user")
+        content = (message.get("content") or "").strip()
+        if role not in {"user", "assistant"}:
+            continue
+        if not content:
+            continue
+        sanitized_messages.append({"role": role, "content": content})
+
+    if not sanitized_messages:
+        sanitized_messages = [{"role": "user", "content": "Summarize this run."}]
+
+    response = await client.chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=[{"role": "system", "content": system_prompt}, *sanitized_messages],
+        temperature=0.2,
+    )
+
+    content = response.choices[0].message.content
+    return content or "No response generated."
 
 
 async def get_unevaluated_run_ids(hours: int = 6) -> list[str]:

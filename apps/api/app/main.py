@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_router
 from app.core.settings import settings
 from app.db.client import prisma_lifespan
+from app.middleware.error_logging_middleware import ErrorLoggingMiddleware
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,6 +26,7 @@ def _configure_langsmith() -> None:
 def create_app() -> FastAPI:
     _configure_langsmith()
     app = FastAPI(title=settings.APP_NAME, lifespan=prisma_lifespan)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
@@ -32,9 +34,11 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    app.add_middleware(ErrorLoggingMiddleware)
+
     app.include_router(api_router)
     return app
 
 
 app = create_app()
-

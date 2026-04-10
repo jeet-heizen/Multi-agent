@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from app.db.client import prisma
 from app.services.evaluator_service import (
+    chat_with_evaluation_context,
     close_http_client,
     get_unevaluated_run_ids,
     run_evaluation,
@@ -24,6 +25,20 @@ class EvaluationFetchResponse(BaseModel):
     count: int
     data: list[dict[str, Any]]
     nextCursor: str | None = None
+
+
+class EvaluationChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class EvaluationChatRequest(BaseModel):
+    run_id: str
+    messages: list[EvaluationChatMessage]
+
+
+class EvaluationChatResponse(BaseModel):
+    answer: str
 
 
 @router.post("/run")
@@ -61,6 +76,7 @@ async def fetch_evaluations(
     start_time: datetime | None = None,
     end_time: datetime | None = None,
     limit: int = 50,
+    page: int = 1,
     cursor: str | None = None,
 ) -> EvaluationFetchResponse:
     """Fetch evaluations with filters."""
@@ -83,16 +99,26 @@ async def fetch_evaluations(
         if end_time:
             where["createdAt"]["lte"] = end_time
 
-    query: dict[str, Any] = {"where": where, "order": {"createdAt": "desc"}, "take": limit}
+    query: dict[str, Any] = {
+        "where": where,
+        "order": [{"createdAt": "desc"}, {"runId": "desc"}],
+        "take": limit + 1,
+    }
 
     if cursor:
-        query["cursor"] = {"id": cursor}
+        query["cursor"] = {"runId": cursor}
         query["skip"] = 1
+    elif page > 1:
+        query["skip"] = (page - 1) * limit
 
     evaluations = await prisma.evaluation.find_many(**query)
+    has_more = len(evaluations) > limit
+    if has_more:
+        evaluations = evaluations[:limit]
 
     data = [
         {
+            "id": e.runId,
             "runId": e.runId,
             "conversationId": e.conversationId,
             "userId": e.userId,
@@ -118,10 +144,19 @@ async def fetch_evaluations(
         for e in evaluations
     ]
 
-    next_cursor = evaluations[-1].id if len(evaluations) == limit else None
+    next_cursor = evaluations[-1].runId if has_more and evaluations else None
 
     return EvaluationFetchResponse(
         count=len(data),
         data=data,
         nextCursor=next_cursor,
     )
+
+
+@router.post("/chat")
+async def chat_with_evaluation(payload: EvaluationChatRequest) -> EvaluationChatResponse:
+    answer = await chat_with_evaluation_context(
+        run_id=payload.run_id,
+        messages=[m.model_dump() for m in payload.messages],
+    )
+    return EvaluationChatResponse(answer=answer)
