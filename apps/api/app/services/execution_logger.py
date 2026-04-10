@@ -12,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.db.client import prisma
+from app.services.evaluator_service import trigger_evaluator_webhook_for_event
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ def _get_prisma():
 
     prisma = prisma_client
     return prisma
+
+
+def _new_object_id() -> str:
+    # Prisma @db.ObjectId fields expect a 24-char hex string.
+    return uuid4().hex[:24]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,12 +178,97 @@ async def _persist_execution_log(data: dict[str, Any]) -> None:
             data.get("eventType"),
             data.get("spanId"),
         )
+
+        run_id = str(data.get("runId") or "")
+        event_type = str(data.get("eventType") or "")
+        if run_id and event_type:
+            try:
+                await trigger_evaluator_webhook_for_event(run_id=run_id, event_type=event_type)
+            except Exception:
+                logger.exception(
+                    "EXECUTION_LOGGER: evaluator trigger failed run_id=%s event_type=%s",
+                    run_id,
+                    event_type,
+                )
     except Exception:
         # Use error-level to avoid being filtered out in dev.
         logger.exception("EXECUTION_LOGGER: execution log persistence failed")
 
 
 class ExecutionLogger:
+    def log_for_user_sync(
+        self,
+        *,
+        user_id: str | None,
+        run_id: str,
+        event_type: Any,
+        content: Any,
+        conversation_id: str | None = None,
+        turn_index: int | None = None,
+        parent_span_id: str | None = None,
+        duration_ms: int | float | None = None,
+        agent_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> str:
+        if not user_id:
+            logger.warning(
+                "EXECUTION_LOGGER: skipping log_for_user_sync because user_id is missing"
+            )
+            return ""
+
+        token = _session_context.set(
+            ExecutionContext(
+                user_id=user_id,
+                run_id=run_id,
+                conversation_id=conversation_id or _new_object_id(),
+                turn_index=turn_index if turn_index is not None else 0,
+                agent_id=agent_id,
+                agent_name=agent_name,
+                parent_span_id=parent_span_id,
+            )
+        )
+        try:
+            return self.log_sync(
+                event_type=event_type,
+                content=content,
+                parent_span_id=parent_span_id,
+                duration_ms=duration_ms,
+                agent_id=agent_id,
+                agent_name=agent_name,
+            )
+        finally:
+            _session_context.reset(token)
+
+    async def log_for_user(
+        self,
+        *,
+        user_id: str | None,
+        run_id: str,
+        event_type: Any,
+        content: Any,
+        conversation_id: str | None = None,
+        turn_index: int | None = None,
+        parent_span_id: str | None = None,
+        duration_ms: int | float | None = None,
+        agent_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> str:
+        if not SELF_IMPROVING_SANDBOX:
+            return ""
+
+        return self.log_for_user_sync(
+            user_id=user_id,
+            run_id=run_id,
+            event_type=event_type,
+            content=content,
+            conversation_id=conversation_id,
+            turn_index=turn_index,
+            parent_span_id=parent_span_id,
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            agent_name=agent_name,
+        )
+
     def set_context_sync(
         self,
         run_id: str,
@@ -377,7 +468,7 @@ async def fetch_execution_logs(filters, limit, cursor, sortOrder):
     return logs
 
 
-# WARN: The `distinct` function of the prisma find_many clause has a tendancy to timeout. 
+# WARN: The `distinct` function of the prisma find_many clause has a tendancy to timeout.
 # FIX: Ideally, use mongo aggregations
 async def fetch_unique_run_ids(filters, limit):
     where = build_where_clause(filters)
@@ -397,5 +488,6 @@ async def fetch_unique_run_ids(filters, limit):
         for log in logs
         if log.runId is not None
     ]
+
 
 execution_logger = ExecutionLogger()

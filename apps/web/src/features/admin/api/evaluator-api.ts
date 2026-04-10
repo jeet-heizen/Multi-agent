@@ -34,6 +34,7 @@ export interface EvaluatorFetchParams {
   start_time?: string;
   end_time?: string;
   limit?: number;
+  page?: number;
   cursor?: string;
 }
 
@@ -53,6 +54,15 @@ export interface EvaluatorRunResponse {
   }>;
 }
 
+export interface EvaluationChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface EvaluationChatResponse {
+  answer: string;
+}
+
 const BASE = "/evaluator-agent";
 
 export async function fetchEvaluations(
@@ -68,6 +78,7 @@ export async function fetchEvaluations(
   if (params.start_time) search.set("start_time", params.start_time);
   if (params.end_time) search.set("end_time", params.end_time);
   if (params.limit) search.set("limit", String(params.limit));
+  if (params.page) search.set("page", String(params.page));
   if (params.cursor) search.set("cursor", params.cursor);
 
   return await apiFetch(`${BASE}/fetch?${search.toString()}`, {
@@ -81,5 +92,18 @@ export async function runEvaluator(
   const search = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
   return await apiFetch(`${BASE}/run${search}`, {
     method: "POST",
+  });
+}
+
+export async function chatWithEvaluation(
+  runId: string,
+  messages: EvaluationChatMessage[],
+): Promise<EvaluationChatResponse> {
+  return await apiFetch(`${BASE}/chat`, {
+    method: "POST",
+    body: {
+      run_id: runId,
+      messages,
+    },
   });
 }
