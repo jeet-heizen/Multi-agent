@@ -22,7 +22,7 @@ import { runtimeEnv } from "@/lib/runtime-env";
 import type { SecretKeyItem } from "@/features/settings/types/secrets-types";
 
 function getApiBaseUrlFromEnv(): string {
-  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
+  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
 }
 
 const PLAN_CREDITS: Record<string, number> = { free: 10.0, plus: 50.0, pro: 100.0 };

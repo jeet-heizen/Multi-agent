@@ -1,7 +1,7 @@
 import { apiFetch } from "@/lib/api";
 import { getAccessToken } from "@/features/auth/utils/token-storage";
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 

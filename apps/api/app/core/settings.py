@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "multi-agent-api"
     APP_SECRET_KEY: str
     DATABASE_URL: str
-    APP_BASE_URL: str = "http://localhost:8000"  # self-referencing base URL for builder agent
+    APP_BASE_URL: str = "http://localhost:8001"  # self-referencing base URL for builder agent
     # Access token: 30 days
     ACCESS_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 30
     # Refresh token: 30 days (can be adjusted separately if needed)
@@ -113,7 +113,7 @@ class Settings(BaseSettings):
 
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
-    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/auth/google/callback"
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8001/auth/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
     APP_GMAIL_SENDER: str = "jeetghoshmem@gmail.com"
     TUNNEL_URL: str | None = None
@@ -156,10 +156,10 @@ class Settings(BaseSettings):
 
     # Public base URL of this API server (used to build webhook callback URLs).
     # Set TUNNEL_URL for ngrok/localtunnel; otherwise set API_BASE_URL.
-    API_BASE_URL: str = "http://localhost:8000"
+    API_BASE_URL: str = "http://localhost:8001"
 
-    # Gmail Agent external service URL
-    GMAIL_AGENT_API_URL: str = "http://localhost:8001"
+    # Gmail Agent external service URL (separate microservice; not the main FastAPI port)
+    GMAIL_AGENT_API_URL: str = "http://localhost:8002"
 
     # Self-hosted VoIP API (Flask)
     VOIP_API_URL: str = "https://voip.pags.ai"

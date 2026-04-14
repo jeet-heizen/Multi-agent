@@ -11,8 +11,8 @@ from openai import AsyncOpenAI
 # CONFIG
 # -------------------------
 
-API_BASE = "http://127.0.0.1:8000/execution-logs"
-TOOLS_API = "http://127.0.0.1:8000/tools"
+API_BASE = "http://127.0.0.1:8001/execution-logs"
+TOOLS_API = "http://127.0.0.1:8001/tools"
 CAPABILITIES_FILE = "system_capabilities.md"
 
 OPENAI_MODEL = "gpt-4.1-mini"

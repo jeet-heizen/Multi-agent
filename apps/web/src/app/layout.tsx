@@ -34,8 +34,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      {/* Loads runtime env vars from /public/env.js (generated at container startup) */}
-      <Script src="/env.js" strategy="beforeInteractive" />
+      <head>
+        {/* Loads runtime env vars from /public/env.js (generated at container startup) */}
+        <Script src="/env.js" strategy="beforeInteractive" />
+      </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} min-h-screen bg-background text-foreground antialiased`}
         suppressHydrationWarning

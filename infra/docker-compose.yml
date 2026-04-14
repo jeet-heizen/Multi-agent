@@ -34,7 +34,7 @@ services:
     depends_on:
       - qdrant
     ports:
-      - "8000:8000"
+      - "8001:8001"
     volumes:
       - api_data:/app/data
       - ./data/workspace:/app/data/workspace

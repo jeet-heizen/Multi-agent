@@ -14,7 +14,7 @@ You can spin it up locally and experiment with agents, skills, tools, workflows,
 
 1. **Environment**
    - Copy `apps/api/.env.example` → `apps/api/.env` and fill in required values.
-   - Copy `apps/web/.env.example` → `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL` to the API URL (usually `http://localhost:8000`).
+   - Copy `apps/web/.env.example` → `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL` to the API URL (usually `http://localhost:8001`).
 
 2. **Start everything with Docker**
 
@@ -25,7 +25,7 @@ docker compose up --build
 
 This will start:
 
-- `api` at `http://localhost:8000`
+- `api` at `http://localhost:8001`
 - `web` at `http://localhost:3000`
 - `qdrant` for vector storage
 
