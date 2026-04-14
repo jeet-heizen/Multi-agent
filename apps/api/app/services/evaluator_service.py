@@ -190,16 +190,22 @@ TASK:
 - incorrect tool usage
 - incorrect agent usage
 
-   5. DIAGNOSE ROOT CAUSE:
- 
-   A. AGENT → wrong agent / bad prompt / incorrect tool usage
-   B. CODE → unhandled exception in application logic / tool implementation bug / logic error
-   C. EXTERNAL → infrastructure failure (missing Docker image, sandbox unavailable, container not found) / API failure / rate limits / network timeout / missing environment config / cost inefficiency
-   D. FEATURE → missing feature or unimplemented integration (e.g., attempting to use Instagram, LinkedIn, or other unsupported services based on available capabilities)
-   E. WORKFLOW_CONFIGURATION → incorrect or incomplete workflow setup, including invalid or placeholder values in inputs, missing required data, or improper sequencing of steps
-   F. NONE
+5. DIAGNOSE ROOT CAUSE:
+  
+    A. AGENT → wrong agent / bad prompt / incorrect tool usage
+    B. CODE → unhandled exception in application logic / tool implementation bug / logic error
+    C. EXTERNAL → infrastructure failure (missing Docker image, sandbox unavailable, container not found) / API failure / rate limits / network timeout / missing environment config / cost inefficiency
+    D. FEATURE → attempting functionality NOT implemented in the current system (e.g., calling LinkedIn API when it's not in SYSTEM_CAPABILITIES.md, using unsupported integrations)
+    E. WORKFLOW_CONFIGURATION → incorrect or incomplete workflow setup, including invalid or placeholder values in inputs, missing required data, or improper sequencing of steps
+    F. NONE
 
-IMPORTANT: If the error originates from infrastructure setup (e.g. missing Docker images, sandbox containers not built, missing environment variables, connection refused to external services), classify as EXTERNAL — NOT CODE. CODE is reserved for bugs in the application logic itself, not missing deployment prerequisites.
+IMPORTANT CLASSIFICATION RULES:
+- Before classifying an issue as EXTERNAL, verify that the feature or integration being called is implemented and listed in SYSTEM_CAPABILITIES.md.
+- EXTERNAL: Only for implemented features that fail due to external factors (API errors, auth failures, rate limits, network issues). This means the system supports the integration/tool but the call failed externally.
+- FEATURE: For attempts to use functionality NOT implemented or supported by the system per SYSTEM_CAPABILITIES.md. For example, calling an unsupported API or integration (e.g., Buffer if not listed) should be FEATURE, not EXTERNAL.
+- When http_request or generic API calls are used, inspect the target URL or service. If the target service is not in SYSTEM_CAPABILITIES.md, classify as FEATURE.
+- CODE is reserved for internal application bugs, not missing features or external failures.
+- If uncertain, prioritize FEATURE classification when the integration is not confirmed supported.
 
 6. Suggest FIX:
 - must be actionable
@@ -276,100 +282,6 @@ RETURN STRICT JSON:
             e.get("content", {}).get("error", str(e))[:100] for e in info["errors"]
         )
         parsed["reason"] = f"Execution failed with error: {error_summary}"
-
-        category = parsed.get("diagnosis", {}).get("category", "NONE")
-        error_text = json.dumps(info["errors"]).lower()
-
-        if category == "NONE":
-            if any(
-                x in error_text
-                for x in [
-                    "invalid tool",
-                    "schema",
-                    "validation",
-                    "missing required",
-                    "unexpected argument",
-                    "tool not found",
-                ]
-            ):
-                category = "AGENT"
-                parsed["diagnosis"]["category"] = "AGENT"
-                parsed["diagnosis"]["issue"] = "Agent made invalid tool call"
-                parsed["diagnosis"]["severity"] = "medium"
-
-            elif any(
-                x in error_text
-                for x in [
-                    "image not found",
-                    "not found locally",
-                    "build it with",
-                    "docker",
-                    "sandbox",
-                    "container",
-                    "connection refused",
-                    "timed out",
-                    "timeout",
-                    "rate limit",
-                    "rate_limit",
-                    "api key",
-                    "unauthorized",
-                    "403",
-                    "429",
-                    "environment variable",
-                    "no such file",
-                    "permission denied",
-                ]
-            ):
-                category = "EXTERNAL"
-                parsed["diagnosis"]["category"] = "EXTERNAL"
-                parsed["diagnosis"]["issue"] = "Infrastructure or external dependency failure"
-                parsed["diagnosis"]["severity"] = "medium"
-                parsed["diagnosis"]["rootCause"] = error_summary
-
-            elif any(
-                x in error_text
-                for x in [
-                    "unknown",
-                    "placeholder",
-                    "invalid id",
-                    "missing required",
-                    "validation failed",
-                    "should be a valid",
-                    "instead was",
-                    "path failed validation",
-                    "failed validation",
-                    "invalid input",
-                    "missing field",
-                    "required field",
-                    "not a valid",
-                    "malformed",
-                    "incorrect format",
-                ]
-            ):
-                category = "WORKFLOW_CONFIGURATION"
-                parsed["diagnosis"]["category"] = "WORKFLOW_CONFIGURATION"
-                parsed["diagnosis"]["issue"] = "Invalid or incomplete workflow configuration"
-                parsed["diagnosis"]["severity"] = "high"
-                parsed["diagnosis"]["rootCause"] = error_summary
-
-            else:
-                category = "CODE"
-                parsed["diagnosis"]["category"] = "CODE"
-                parsed["diagnosis"]["issue"] = "Unhandled runtime error"
-                parsed["diagnosis"]["severity"] = "high"
-                parsed["diagnosis"]["rootCause"] = error_summary
-
-        # Apply score penalty based on error category:
-        # EXTERNAL errors are outside agent control — use a softer cap
-        # FEATURE errors indicate missing capabilities — use a medium cap
-        # WORKFLOW_CONFIGURATION errors indicate invalid setup — use a medium-high cap
-        # AGENT/CODE errors indicate real failures — use a stricter cap
-        if category == "EXTERNAL":
-            parsed["score"] = min(parsed.get("score", 0.6), 0.6)
-        elif category in ["FEATURE", "WORKFLOW_CONFIGURATION"]:
-            parsed["score"] = min(parsed.get("score", 0.5), 0.5)
-        else:
-            parsed["score"] = min(parsed.get("score", 0.5), 0.3)
 
     return parsed, info
 
