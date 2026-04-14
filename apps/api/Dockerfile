@@ -29,5 +29,7 @@ COPY apps/api/scripts /app/scripts
 
 RUN chmod +x /app/scripts/start.sh && prisma generate --schema /app/prisma/schema.prisma
 
+EXPOSE 8001
+
 CMD ["/app/scripts/start.sh"]
 

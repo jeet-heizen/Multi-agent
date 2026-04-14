@@ -10,7 +10,7 @@ export interface WorkspaceFile {
 }
 
 function apiBase(): string {
-  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
+  return runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
 }
 
 export async function listWorkspaceFiles(): Promise<WorkspaceFile[]> {

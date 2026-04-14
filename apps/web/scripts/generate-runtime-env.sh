@@ -8,7 +8,7 @@ OUT="/app/apps/web/public/env.js"
 
 cat > "$OUT" <<EOF
 window.__env = {
-  NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8000}",
+  NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8001}",
   NEXT_PUBLIC_VOIP_API_URL: "${NEXT_PUBLIC_VOIP_API_URL:-http://localhost:5000}",
   NEXT_PUBLIC_NANGO_API_BASE_URL: "${NEXT_PUBLIC_NANGO_API_BASE_URL:-}",
   NEXT_PUBLIC_NANGO_CONNECT_BASE_URL: "${NEXT_PUBLIC_NANGO_CONNECT_BASE_URL:-}",

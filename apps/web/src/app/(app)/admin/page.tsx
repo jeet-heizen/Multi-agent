@@ -554,7 +554,7 @@ export default function AdminPage(): React.JSX.Element {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top nav */}
       <div className="flex items-center justify-between border-b px-4 py-3">
         <span className="text-sm font-semibold">Admin</span>
@@ -837,7 +837,7 @@ export default function AdminPage(): React.JSX.Element {
         </TabsContent>
 
         {/* ── Builder Agent tab ── */}
-        <TabsContent value="builder-agent" className="m-0 flex-1 min-h-0 overflow-hidden p-4">
+        <TabsContent value="builder-agent" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden p-4">
           <BuilderAgentPanel />
         </TabsContent>
         {/* ── Evaluator Agent tab ── */}

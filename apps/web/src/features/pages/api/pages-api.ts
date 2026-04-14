@@ -45,7 +45,7 @@ export async function* streamPageEdit(
   pageId: string,
   instruction: string,
 ): AsyncGenerator<PageEditStreamEvent> {
-  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 

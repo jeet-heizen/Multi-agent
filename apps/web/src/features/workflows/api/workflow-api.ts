@@ -298,7 +298,7 @@ export async function submitBuilderClarification(
 export async function* streamBuilderEvents(
   sessionId: string,
 ): AsyncGenerator<BuilderEvent> {
-  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 
@@ -353,7 +353,7 @@ export async function* runWorkflowStream(
   variables?: Record<string, string>,
   dryRun = false,
 ): AsyncGenerator<WorkflowStreamEvent> {
-  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000");
+  const baseUrl = runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
   const token = getAccessToken();
   if (!token) throw new ApiError("Not authenticated", 401);
 

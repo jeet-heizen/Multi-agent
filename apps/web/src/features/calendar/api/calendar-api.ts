@@ -153,7 +153,7 @@ export interface BookingSummaryResponse {
 }
 
 function apiBase(): string {
-  return (runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8000")).replace(/\/$/, "");
+  return (runtimeEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001")).replace(/\/$/, "");
 }
 
 export function getBookingRecordingStreamUrl(bookingId: string): string {

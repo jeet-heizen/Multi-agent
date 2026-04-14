@@ -14,8 +14,8 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "your-api-key-here")
 
 client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
-API_BASE = "http://127.0.0.1:8000/execution-logs"
-TOOLS_API = "http://127.0.0.1:8000/tools"
+API_BASE = "http://127.0.0.1:8001/execution-logs"
+TOOLS_API = "http://127.0.0.1:8001/tools"
 CAPABILITIES_FILE = "system_capabilities.md"
 
 _http_client: httpx.AsyncClient | None = None

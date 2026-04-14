@@ -258,13 +258,13 @@ export function BuilderAgentPanel(): React.JSX.Element {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex h-full gap-4 overflow-hidden">
+    <div className="flex min-h-0 flex-1 gap-4 overflow-hidden">
       {/* ── Left: persona list ─────────────────────────────────────────────── */}
-      <div className="flex w-52 shrink-0 flex-col gap-2">
+      <div className="flex min-h-0 w-52 shrink-0 flex-col gap-2">
         <Button size="sm" variant="outline" onClick={newPersona} className="w-full">
           + New Persona
         </Button>
-        <ScrollArea className="flex-1 rounded-md border">
+        <ScrollArea className="min-h-0 flex-1 rounded-md border">
           <div className="flex flex-col gap-1 p-2">
             {personas.length === 0 && (
               <p className="px-2 py-4 text-center text-xs text-muted-foreground">
@@ -389,14 +389,14 @@ export function BuilderAgentPanel(): React.JSX.Element {
       </Card>
 
       {/* ── Right: results ────────────────────────────────────────────────── */}
-      <Card className="flex min-w-0 flex-1 flex-col">
-        <CardHeader className="pb-3">
+      <Card className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <CardHeader className="shrink-0 pb-3">
           <CardTitle className="text-sm">Run Results</CardTitle>
         </CardHeader>
-        <CardContent className="flex flex-1 flex-col gap-3 overflow-hidden">
+        <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           {/* Generated prompt + expected output banners */}
           {run.generatedPrompt && (
-            <div className="rounded border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950">
+            <div className="shrink-0 rounded border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950">
               <p className="mb-1 text-xs font-semibold text-blue-700 dark:text-blue-300">
                 Generated Prompt
               </p>
@@ -404,7 +404,7 @@ export function BuilderAgentPanel(): React.JSX.Element {
             </div>
           )}
           {run.expectedOutput && (
-            <div className="rounded border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950">
+            <div className="shrink-0 rounded border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950">
               <p className="mb-1 text-xs font-semibold text-green-700 dark:text-green-300">
                 Expected Output
               </p>
@@ -412,84 +412,85 @@ export function BuilderAgentPanel(): React.JSX.Element {
             </div>
           )}
 
-          {/* Conversation transcript */}
-          {run.messages.length === 0 && !run.running && (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              Select a persona and click &quot;Run Builder Agent&quot; to start.
-            </p>
-          )}
-
-          <ScrollArea className="flex-1">
-            <div className="flex flex-col gap-2 pr-2">
-              {run.messages.map((msg, i) => {
-                if (msg.kind === "status") {
-                  return (
-                    <div key={i} className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        {msg.label}
-                      </Badge>
-                      {msg.content && (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {msg.content}
-                        </span>
-                      )}
-                    </div>
-                  );
-                }
-                if (msg.kind === "message") {
-                  const isUser = msg.role === "user";
-                  return (
-                    <div
-                      key={i}
-                      className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-                    >
-                      <div
-                        className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${
-                          isUser
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-foreground"
-                        }`}
-                      >
-                        <p className="mb-0.5 text-[10px] font-semibold opacity-60">
-                          {isUser ? "Builder Agent" : "AI"}
-                        </p>
-                        <p className="whitespace-pre-wrap">{msg.content}</p>
+          {/* Conversation transcript: native overflow so flex height always yields a scroll region */}
+          <div className="relative min-h-0 min-w-0 flex-1">
+            <div className="absolute inset-0 overflow-y-auto overflow-x-hidden">
+              <div className="flex flex-col gap-2 pr-2">
+                {run.messages.length === 0 && !run.running && (
+                  <p className="py-8 text-center text-xs text-muted-foreground">
+                    Select a persona and click &quot;Run Builder Agent&quot; to start.
+                  </p>
+                )}
+                {run.messages.map((msg, i) => {
+                  if (msg.kind === "status") {
+                    return (
+                      <div key={i} className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-xs">
+                          {msg.label}
+                        </Badge>
+                        {msg.content && (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {msg.content}
+                          </span>
+                        )}
                       </div>
-                    </div>
-                  );
-                }
-                if (msg.kind === "done") {
-                  return (
-                    <div
-                      key={i}
-                      className="rounded border border-green-300 bg-green-50 px-3 py-2 text-xs text-green-800 dark:border-green-700 dark:bg-green-950 dark:text-green-200"
-                    >
-                      ✓ Done — {msg.content}
-                    </div>
-                  );
-                }
-                if (msg.kind === "error") {
-                  return (
-                    <div
-                      key={i}
-                      className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-                    >
-                      ✗ Error — {msg.content}
-                    </div>
-                  );
-                }
-                return null;
-              })}
-              {run.running && (
-                <div className="flex items-center gap-2 py-1">
-                  <span className="animate-pulse text-xs text-muted-foreground">
-                    Builder agent is working…
-                  </span>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
+                    );
+                  }
+                  if (msg.kind === "message") {
+                    const isUser = msg.role === "user";
+                    return (
+                      <div
+                        key={i}
+                        className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                      >
+                        <div
+                          className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${
+                            isUser
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted text-foreground"
+                          }`}
+                        >
+                          <p className="mb-0.5 text-[10px] font-semibold opacity-60">
+                            {isUser ? "Builder Agent" : "AI"}
+                          </p>
+                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (msg.kind === "done") {
+                    return (
+                      <div
+                        key={i}
+                        className="rounded border border-green-300 bg-green-50 px-3 py-2 text-xs text-green-800 dark:border-green-700 dark:bg-green-950 dark:text-green-200"
+                      >
+                        ✓ Done — {msg.content}
+                      </div>
+                    );
+                  }
+                  if (msg.kind === "error") {
+                    return (
+                      <div
+                        key={i}
+                        className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+                      >
+                        ✗ Error — {msg.content}
+                      </div>
+                    );
+                  }
+                  return null;
+                })}
+                {run.running && (
+                  <div className="flex items-center gap-2 py-1">
+                    <span className="animate-pulse text-xs text-muted-foreground">
+                      Builder agent is working…
+                    </span>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
             </div>
-          </ScrollArea>
+          </div>
         </CardContent>
       </Card>
     </div>
