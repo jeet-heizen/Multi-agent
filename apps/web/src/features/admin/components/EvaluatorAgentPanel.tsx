@@ -533,55 +533,57 @@ export function EvaluatorAgentPanel(): React.JSX.Element {
                       </div>
                     </div>
 
-                    {selected.intent && (
-                      <Section title="Intent" content={selected.intent} />
-                    )}
-                    {selected.desiredBehavior && (
-                      <Section
-                        title="Desired Behavior"
-                        content={selected.desiredBehavior}
-                      />
-                    )}
-                    {selected.observedBehavior && (
-                      <Section
-                        title="Observed Behavior"
-                        content={selected.observedBehavior}
-                      />
-                    )}
-                    {selected.reason && (
-                      <Section title="Reason" content={selected.reason} />
-                    )}
-                    {selected.diagnosisRootCause && (
-                      <Section
-                        title="Root Cause"
-                        content={selected.diagnosisRootCause}
-                      />
-                    )}
-                    {selected.diagnosisFix && (
-                      <Section title="Fix" content={selected.diagnosisFix} />
-                    )}
+                    <ScrollArea className="flex-1 min-h-0 h-full">
+                      {selected.intent && (
+                        <Section title="Intent" content={selected.intent} />
+                      )}
+                      {selected.desiredBehavior && (
+                        <Section
+                          title="Desired Behavior"
+                          content={selected.desiredBehavior}
+                        />
+                      )}
+                      {selected.observedBehavior && (
+                        <Section
+                          title="Observed Behavior"
+                          content={selected.observedBehavior}
+                        />
+                      )}
+                      {selected.reason && (
+                        <Section title="Reason" content={selected.reason} />
+                      )}
+                      {selected.diagnosisRootCause && (
+                        <Section
+                          title="Root Cause"
+                          content={selected.diagnosisRootCause}
+                        />
+                      )}
+                      {selected.diagnosisFix && (
+                        <Section title="Fix" content={selected.diagnosisFix} />
+                      )}
 
-                    {errorLogs && errorLogs.length > 0 && (
-                      <details className="rounded-md border">
-                        <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
-                          Error Logs ({errorLogs.length})
-                        </summary>
-                        <pre className="max-h-72 overflow-auto p-3 text-xs">
-                          {JSON.stringify(errorLogs, null, 2)}
-                        </pre>
-                      </details>
-                    )}
+                      {errorLogs && errorLogs.length > 0 && (
+                        <details className="rounded-md border">
+                          <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
+                            Error Logs ({errorLogs.length})
+                          </summary>
+                          <pre className="max-h-72 overflow-auto p-3 text-xs">
+                            {JSON.stringify(errorLogs, null, 2)}
+                          </pre>
+                        </details>
+                      )}
 
-                    {executionLogs && (
-                      <details className="rounded-md border">
-                        <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
-                          Execution Logs ({executionLogs.length})
-                        </summary>
-                        <pre className="max-h-72 overflow-auto p-3 text-xs">
-                          {JSON.stringify(executionLogs, null, 2)}
-                        </pre>
-                      </details>
-                    )}
+                      {executionLogs && (
+                        <details className="rounded-md border">
+                          <summary className="cursor-pointer px-3 py-2 text-xs font-semibold">
+                            Execution Logs ({executionLogs.length})
+                          </summary>
+                          <pre className="max-h-72 overflow-auto p-3 text-xs">
+                            {JSON.stringify(executionLogs, null, 2)}
+                          </pre>
+                        </details>
+                      )}
+                    </ScrollArea>
                   </div>
                 </div>
               ) : (
@@ -605,7 +607,7 @@ export function EvaluatorAgentPanel(): React.JSX.Element {
                     </div>
 
                     {/* Messages (ONLY scroll container) */}
-                    <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                    <ScrollArea className="flex-1 overflow-y-auto space-y-3 pr-1">
                       {chatMessages.map((message, index) => (
                         <div
                           key={`${message.role}-${index}`}
@@ -633,7 +635,7 @@ export function EvaluatorAgentPanel(): React.JSX.Element {
                       )}
 
                       <div ref={chatEndRef} />
-                    </div>
+                    </ScrollArea>
 
                     {/* Input */}
                     <div className="mt-3 flex gap-2">
