@@ -212,7 +212,7 @@ export function AppSidebar({
         </div>
 
         {/* ── Main nav ──────────────────────────────────────────────── */}
-        <nav className="flex-1 overflow-y-auto px-3">
+        <nav className="flex-1 overflow-x-hidden px-2">
           <div className="flex flex-col gap-0.5">
             {navItems.map((item) => {
               const active = isActive(item.href);

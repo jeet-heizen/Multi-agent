@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 from urllib.parse import quote_plus
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,7 +20,7 @@ client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 API_BASE = "http://127.0.0.1:8000/execution-logs"
 TOOLS_API = "http://127.0.0.1:8000/tools"
-CAPABILITIES_FILE = "system_capabilities.md"
+CAPABILITIES_FILE = Path(__file__).resolve().parents[4] / "SYSTEM_CAPABILITIES.md"
 
 _http_client: httpx.AsyncClient | None = None
 logger = logging.getLogger(__name__)
@@ -103,8 +104,7 @@ async def close_http_client() -> None:
 
 def load_capabilities_markdown() -> str:
     try:
-        with open(CAPABILITIES_FILE) as f:
-            return f.read()
+        return CAPABILITIES_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
         return "No system capabilities documentation available."
 
@@ -191,13 +191,21 @@ TASK:
 - incorrect agent usage
 
 5. DIAGNOSE ROOT CAUSE:
+  
+    A. AGENT → wrong agent / bad prompt / incorrect tool usage
+    B. CODE → unhandled exception in application logic / tool implementation bug / logic error
+    C. EXTERNAL → infrastructure failure (missing Docker image, sandbox unavailable, container not found) / API failure / rate limits / network timeout / missing environment config / cost inefficiency
+    D. FEATURE → attempting functionality NOT implemented in the current system (e.g., calling LinkedIn API when it's not in SYSTEM_CAPABILITIES.md, using unsupported integrations)
+    E. WORKFLOW_CONFIGURATION → incorrect or incomplete workflow setup, including invalid or placeholder values in inputs, missing required data, or improper sequencing of steps
+    F. NONE
 
-A. AGENT → wrong agent / bad prompt / incorrect tool usage
-B. CODE → unhandled exception in application logic / tool implementation bug / logic error
-C. EXTERNAL → infrastructure failure (missing Docker image, sandbox unavailable, container not found) / API failure / rate limits / network timeout / missing environment config / cost inefficiency
-D. NONE
-
-IMPORTANT: If the error originates from infrastructure setup (e.g. missing Docker images, sandbox containers not built, missing environment variables, connection refused to external services), classify as EXTERNAL — NOT CODE. CODE is reserved for bugs in the application logic itself, not missing deployment prerequisites.
+IMPORTANT CLASSIFICATION RULES:
+- Before classifying an issue as EXTERNAL, verify that the feature or integration being called is implemented and listed in SYSTEM_CAPABILITIES.md.
+- EXTERNAL: Only for implemented features that fail due to external factors (API errors, auth failures, rate limits, network issues). This means the system supports the integration/tool but the call failed externally.
+- FEATURE: For attempts to use functionality NOT implemented or supported by the system per SYSTEM_CAPABILITIES.md. For example, calling an unsupported API or integration (e.g., Buffer if not listed) should be FEATURE, not EXTERNAL.
+- When http_request or generic API calls are used, inspect the target URL or service. If the target service is not in SYSTEM_CAPABILITIES.md, classify as FEATURE.
+- CODE is reserved for internal application bugs, not missing features or external failures.
+- If uncertain, prioritize FEATURE classification when the integration is not confirmed supported.
 
 6. Suggest FIX:
 - must be actionable
@@ -215,14 +223,14 @@ RETURN STRICT JSON:
   "score": 0.0,
   "reason": "...",
 
-  "diagnosis": {{
-    "category": "AGENT | CODE | EXTERNAL | NONE",
-    "confidence": 0.0,
-    "issue": "...",
-    "rootCause": "...",
-    "fix": "...",
-    "severity": "low | medium | high | critical"
-  }},
+    "diagnosis": {{
+        "category": "AGENT | CODE | EXTERNAL | FEATURE | WORKFLOW_CONFIGURATION | NONE",
+        "confidence": 0.0,
+        "issue": "...",
+        "rootCause": "...",
+        "fix": "...",
+        "severity": "low | medium | high | critical"
+    }},
 
   "flags": {{
     "hasErrors": true,
@@ -275,70 +283,6 @@ RETURN STRICT JSON:
         )
         parsed["reason"] = f"Execution failed with error: {error_summary}"
 
-        category = parsed.get("diagnosis", {}).get("category", "NONE")
-        error_text = json.dumps(info["errors"]).lower()
-
-        if category == "NONE":
-            if any(
-                x in error_text
-                for x in [
-                    "invalid tool",
-                    "schema",
-                    "validation",
-                    "missing required",
-                    "unexpected argument",
-                    "tool not found",
-                ]
-            ):
-                category = "AGENT"
-                parsed["diagnosis"]["category"] = "AGENT"
-                parsed["diagnosis"]["issue"] = "Agent made invalid tool call"
-                parsed["diagnosis"]["severity"] = "medium"
-
-            elif any(
-                x in error_text
-                for x in [
-                    "image not found",
-                    "not found locally",
-                    "build it with",
-                    "docker",
-                    "sandbox",
-                    "container",
-                    "connection refused",
-                    "timed out",
-                    "timeout",
-                    "rate limit",
-                    "rate_limit",
-                    "api key",
-                    "unauthorized",
-                    "403",
-                    "429",
-                    "environment variable",
-                    "no such file",
-                    "permission denied",
-                ]
-            ):
-                category = "EXTERNAL"
-                parsed["diagnosis"]["category"] = "EXTERNAL"
-                parsed["diagnosis"]["issue"] = "Infrastructure or external dependency failure"
-                parsed["diagnosis"]["severity"] = "medium"
-                parsed["diagnosis"]["rootCause"] = error_summary
-
-            else:
-                category = "CODE"
-                parsed["diagnosis"]["category"] = "CODE"
-                parsed["diagnosis"]["issue"] = "Unhandled runtime error"
-                parsed["diagnosis"]["severity"] = "high"
-                parsed["diagnosis"]["rootCause"] = error_summary
-
-        # Apply score penalty based on error category:
-        # EXTERNAL errors are outside agent control — use a softer cap
-        # AGENT/CODE errors indicate real failures — use a stricter cap
-        if category == "EXTERNAL":
-            parsed["score"] = min(parsed.get("score", 0.6), 0.6)
-        else:
-            parsed["score"] = min(parsed.get("score", 0.5), 0.3)
-
     return parsed, info
 
 
@@ -390,6 +334,7 @@ async def chat_with_evaluation_context(
     run_id: str,
     messages: list[dict[str, str]],
 ) -> str:
+    capabilities_md = load_capabilities_markdown()
     evaluation = await prisma.evaluation.find_unique(where={"runId": run_id})
 
     logs: list[dict] = []
@@ -427,8 +372,13 @@ async def chat_with_evaluation_context(
 
     system_prompt = (
         "You are an evaluation assistant. The user is inspecting one run. "
-        "Use ONLY the provided summary and errors. Be concrete and concise. "
+        "Use the run summary, run errors, and system capabilities reference. "
+        "Ground your answer in what the platform actually supports. "
+        "Be concrete and concise. "
         "When there is an issue, explain what happened and suggest next steps.\n\n"
+        + "SYSTEM CAPABILITIES (Markdown):\n"
+        + capabilities_md
+        + "\n\n"
         + "\n".join(summary_lines)
     )
 
@@ -592,7 +542,7 @@ async def run_evaluation(run_id: str) -> dict[str, Any] | None:
             },
         },
     )
-    if evaluation["diagnosis"]["category"] == "CODE":
+    if evaluation["diagnosis"]["category"] in ["CODE", "FEATURE"]:
         try:
             await create_github_issue(run_id, evaluation, info, logs)
         except Exception as e:

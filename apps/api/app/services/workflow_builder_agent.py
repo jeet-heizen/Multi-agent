@@ -15,14 +15,18 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 logger = logging.getLogger(__name__)
 
+# Capabilities file for checking available integrations
+CAPABILITIES_FILE = Path(__file__).resolve().parents[4] / "SYSTEM_CAPABILITIES.md"
 
 # ---------------------------------------------------------------------------
 # In-memory session store
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class _BuilderSession:
@@ -43,10 +47,16 @@ def get_session(session_id: str) -> _BuilderSession | None:
 def remove_session(session_id: str) -> None:
     _sessions.pop(session_id, None)
 
+def load_capabilities_markdown() -> str:
+    try:
+        return CAPABILITIES_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "No system capabilities documentation available."
 
 # ---------------------------------------------------------------------------
 # LLM helper
 # ---------------------------------------------------------------------------
+
 
 async def _llm_json(
     system: str,
@@ -74,7 +84,7 @@ async def _llm_json(
         raw = raw.strip()
         for fence in ("```json", "```"):
             if raw.startswith(fence):
-                raw = raw[len(fence):]
+                raw = raw[len(fence) :]
         if raw.endswith("```"):
             raw = raw[:-3]
         return raw.strip()
@@ -82,7 +92,11 @@ async def _llm_json(
     raw = ""
     for attempt in range(2):
         try:
-            correction = "" if attempt == 0 else "\n\nIMPORTANT: Return ONLY valid JSON — no markdown, no explanation."
+            correction = (
+                ""
+                if attempt == 0
+                else "\n\nIMPORTANT: Return ONLY valid JSON — no markdown, no explanation."
+            )
             resp = await model.ainvoke(
                 [SystemMessage(content=system + correction), HumanMessage(content=user)]
             )
@@ -177,8 +191,8 @@ Rules:
 
     user = f"""User request: {raw_prompt}{user_ctx}
 
-Available agents: {', '.join(agents_names) if agents_names else 'none'}
-Available tools (first 40): {', '.join(tools_names)}"""
+Available agents: {", ".join(agents_names) if agents_names else "none"}
+Available tools (first 40): {", ".join(tools_names)}"""
 
     result = await _llm_json(system, user, user_id=user_id)
     if not isinstance(result, dict):
@@ -250,20 +264,21 @@ async def _generate_plan(
       }
     """
     agents_list = capabilities.get("agents", [])
-    agents_info = "\n".join(f'  - name: "{a.get("name")}", id: "{a.get("id")}"' for a in agents_list)
+    agents_info = "\n".join(
+        f'  - name: "{a.get("name")}", id: "{a.get("id")}"' for a in agents_list
+    )
 
     tools_info_lines = []
     all_tool_names: list[str] = []
     from app.tools.factory import build_tool_registry
+
     registry = build_tool_registry()
     for t in registry.list_tools():
         all_tool_names.append(t.name)
         schema = t.input_model.model_json_schema()
         props = schema.get("properties", {})
         required = set(schema.get("required", []))
-        args_summary = ", ".join(
-            f'{k}{"*" if k in required else ""}' for k in props
-        )
+        args_summary = ", ".join(f"{k}{'*' if k in required else ''}" for k in props)
         tools_info_lines.append(f'  "{t.name}": {t.description[:80]} | args: {args_summary}')
 
     tools_info = "\n".join(tools_info_lines[:60])
@@ -272,12 +287,16 @@ async def _generate_plan(
     rag_docs_section = ""
     try:
         from app.services.tool_docs_index_service import search_tool_docs
+
         rag_results = await search_tool_docs(raw_prompt, limit=8)
         if rag_results:
             rag_lines = []
             for r in rag_results:
                 rag_lines.append(f"### {r['heading']}\n{r['content'].strip()}")
-            rag_docs_section = "\n\n## Detailed Tool Documentation (from RAG search — use these exact parameter names)\n" + "\n\n".join(rag_lines)
+            rag_docs_section = (
+                "\n\n## Detailed Tool Documentation (from RAG search — use these exact parameter names)\n"
+                + "\n\n".join(rag_lines)
+            )
     except Exception as exc:
         logger.debug("RAG tool doc search failed in _generate_plan: %s", exc)
 
@@ -305,6 +324,9 @@ Create a precise, executable workflow plan as JSON.
 ## Available tools (* = required arg)
 {tools_info}
 {rag_docs_section}
+
+## Available capabilities
+{load_capabilities_markdown()}
 
 ## MINIMAL NODES — CRITICAL
 - Use the FEWEST nodes possible. Every node must justify its existence.
@@ -353,6 +375,7 @@ Return ONLY valid JSON:
 # Main pipeline
 # ---------------------------------------------------------------------------
 
+
 async def run_builder(
     session: _BuilderSession,
     raw_prompt: str,
@@ -394,12 +417,16 @@ async def run_builder(
         user_email = user_info.get("email", "")
         user_timezone = user_info.get("timezone", "UTC")
 
-        analysis = await _analyze_request(raw_prompt, capabilities, user_id, user_email, user_timezone)
+        analysis = await _analyze_request(
+            raw_prompt, capabilities, user_id, user_email, user_timezone
+        )
 
-        await emit({
-            "type": "thinking",
-            "text": f"Intent: {analysis.get('inferred_intent', '')}",
-        })
+        await emit(
+            {
+                "type": "thinking",
+                "text": f"Intent: {analysis.get('inferred_intent', '')}",
+            }
+        )
 
         # ── Phase 2: Clarify (optional) ──────────────────────────────────────
         answers: dict[str, str] = {}
@@ -437,19 +464,30 @@ async def run_builder(
 
         # ── Phase 4: Plan ────────────────────────────────────────────────────
         await emit({"type": "thinking", "text": "Planning nodes and structure…"})
-        plan = await _generate_plan(raw_prompt, analysis, answers, research_context, capabilities, user_id, user_email, user_timezone)
+        plan = await _generate_plan(
+            raw_prompt,
+            analysis,
+            answers,
+            research_context,
+            capabilities,
+            user_id,
+            user_email,
+            user_timezone,
+        )
 
         planned_nodes: list[dict[str, Any]] = plan.get("nodes", [])
-        await emit({
-            "type": "plan_ready",
-            "plan": {
-                "name": plan.get("name", "New Workflow"),
-                "description": plan.get("description", ""),
-                "trigger": plan.get("trigger", "manual"),
-                "cron_expression": plan.get("cron_expression"),
-                "nodes": planned_nodes,
-            },
-        })
+        await emit(
+            {
+                "type": "plan_ready",
+                "plan": {
+                    "name": plan.get("name", "New Workflow"),
+                    "description": plan.get("description", ""),
+                    "trigger": plan.get("trigger", "manual"),
+                    "cron_expression": plan.get("cron_expression"),
+                    "nodes": planned_nodes,
+                },
+            }
+        )
 
         # ── Phase 5: Assemble and save ───────────────────────────────────────
         await emit({"type": "thinking", "text": "Assembling final workflow…"})
@@ -480,7 +518,7 @@ async def run_builder(
                 elif pn.get("agentId"):
                     desc += f" (agent={pn['agentId']}, prompt={pn.get('prompt', '')[:80]})"
                 elif pn.get("url"):
-                    desc += f" ({pn.get('method','GET')} {pn['url']})"
+                    desc += f" ({pn.get('method', 'GET')} {pn['url']})"
                 node_descriptions.append(desc)
 
             user_info_lines = ""
@@ -509,18 +547,15 @@ async def run_builder(
             # --- RAG: Fetch exact docs for tools referenced in the plan ---
             try:
                 from app.services.tool_docs_index_service import get_tool_docs_for_names
-                planned_tool_names = [
-                    pn["toolName"] for pn in planned_nodes if pn.get("toolName")
-                ]
+
+                planned_tool_names = [pn["toolName"] for pn in planned_nodes if pn.get("toolName")]
                 if planned_tool_names:
                     tool_docs = await get_tool_docs_for_names(planned_tool_names)
                     if tool_docs:
                         docs_text = "\n\n".join(
                             f"### {name}\n{doc.strip()}" for name, doc in tool_docs.items()
                         )
-                        build_instruction += (
-                            f"\n\n## Detailed Tool Documentation (use these exact parameter names and types):\n{docs_text}"
-                        )
+                        build_instruction += f"\n\n## Detailed Tool Documentation (use these exact parameter names and types):\n{docs_text}"
             except Exception as exc:
                 logger.debug("RAG tool doc fetch failed in run_builder: %s", exc)
 
@@ -544,12 +579,14 @@ async def run_builder(
             )
 
             workflow_url = f"/workflows?id={skeleton_wf.id}"  # type: ignore[union-attr]
-            await emit({
-                "type": "workflow_ready",
-                "workflowId": skeleton_wf.id,  # type: ignore[union-attr]
-                "workflowUrl": workflow_url,
-                "name": plan.get("name", "New Workflow"),
-            })
+            await emit(
+                {
+                    "type": "workflow_ready",
+                    "workflowId": skeleton_wf.id,  # type: ignore[union-attr]
+                    "workflowUrl": workflow_url,
+                    "name": plan.get("name", "New Workflow"),
+                }
+            )
 
         except WorkflowError as exc:
             await emit({"type": "error", "message": f"Failed to save workflow: {exc}"})
@@ -578,6 +615,7 @@ async def run_builder(
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 async def start_builder_session(
     *,

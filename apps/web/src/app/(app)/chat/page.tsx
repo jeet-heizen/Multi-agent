@@ -29,6 +29,7 @@ import { listPages } from "@/features/pages/api/pages-api";
 import type { PagePublic } from "@/features/pages/types/pages-types";
 import { listWorkflows } from "@/features/workflows/api/workflow-api";
 import type { WorkflowPublic } from "@/features/workflows/api/workflow-api";
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 type ActivityItem =
   | { kind: "tool_start"; tool: string; ts: number }
@@ -1581,7 +1582,7 @@ function ChatInner(): React.JSX.Element {
         ) : (
           <>
           {/* Messages (always visible; wizard appends inline when active) */}
-          <div className="relative flex-1 min-h-0">
+          <ScrollArea className="relative flex-1 min-h-0 h-full">
             <div ref={scrollContainerRef} className="absolute inset-0 overflow-y-auto">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
               {messages.map((m, idx) => {
@@ -1635,7 +1636,7 @@ function ChatInner(): React.JSX.Element {
                 )}
               </div>
             )}
-          </div>
+          </ScrollArea>
           </>
         )}
 

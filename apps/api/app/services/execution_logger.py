@@ -283,8 +283,8 @@ class ExecutionLogger:
             ExecutionContext(
                 user_id=user_id,
                 run_id=run_id,
-                conversation_id=conversation_id,
-                turn_index=turn_index,
+                conversation_id=conversation_id or _new_object_id(),
+                turn_index=turn_index if turn_index is not None else 0,
                 agent_id=agent_id,
                 agent_name=agent_name,
                 parent_span_id=None,
@@ -334,6 +334,10 @@ class ExecutionLogger:
     ) -> str:
         ctx = _session_context.get()
         if ctx is None:
+            return ""
+
+        # Skip logging if required fields are missing to avoid MissingRequiredValueError
+        if ctx.user_id is None or ctx.conversation_id is None:
             return ""
 
         span_id = uuid4().hex

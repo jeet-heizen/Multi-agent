@@ -32,12 +32,14 @@ MAX_TURNS = 12
 
 # ── Event helpers ────────────────────────────────────────────────────────────
 
+
 def _event(type_: str, **kwargs: object) -> str:
     """Encode a single SSE data line."""
     return f"data: {json.dumps({'type': type_, **kwargs})}\n\n"
 
 
 # ── Internal API client ──────────────────────────────────────────────────────
+
 
 class _ApiClient:
     """Thin async HTTP client that talks to our own REST API."""
@@ -78,6 +80,7 @@ class _ApiClient:
 
 # ── LLM helpers ──────────────────────────────────────────────────────────────
 
+
 async def _llm_generate_initial(system_prompt: str) -> tuple[str, str]:
     """
     Returns (initial_prompt, expected_output) using the default LLM.
@@ -107,6 +110,7 @@ async def _llm_generate_initial(system_prompt: str) -> tuple[str, str]:
                 "Do not describe the workflow. Build it."
                 "If you provide only a description or specification without creating the workflow,"
                 "the result will be considered a failure."
+                "The workflow should be made using the workflow manager subagent"
             )
         ),
         HumanMessage(content=f"Persona description:\n{system_prompt}"),
@@ -168,6 +172,7 @@ async def _llm_answer_question(system_prompt: str, question: str) -> str:
 
 # ── Main entry point ─────────────────────────────────────────────────────────
 
+
 async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
     """
     Core builder agent loop. Yields SSE-encoded event strings.
@@ -213,33 +218,52 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
     yield _event("status", status="prompt_generated", content=initial_prompt)
     yield _event("status", status="expected_output", content=expected_output)
 
-    # ── 4. Create conversation ────────────────────────────────────────────────
+    # ── 4. Conversation Management ────────────────────────────────────────────
     client = _ApiClient(base_url, access_token)
+    conversation_id: str | None = persona.conversationId
 
-    # Fetch the user's main agent to get a valid agentId
-    try:
-        agents = await client.get_json("/agents")
-        assert isinstance(agents, list)
-        main_agents = [a for a in agents if a.get("kind") == "main"]
-        if not main_agents:
-            yield _event("error", content="No main agent found for this user account. Create one first.")
-            return
-        agent_id: str = main_agents[0]["id"]
-    except Exception as exc:
-        yield _event("error", content=f"Failed to fetch agents: {exc}")
-        return
-
-    try:
-        conv = await client.post_json(
-            "/conversations",
-            {"agentId": agent_id, "title": f"Builder: {persona.name}"},
+    if conversation_id:
+        yield _event(
+            "status",
+            status="resuming_conversation",
+            content=f"Resuming existing conversation: {conversation_id}",
         )
-        conversation_id: str = conv["id"]
-    except Exception as exc:
-        yield _event("error", content=f"Failed to create conversation: {exc}")
-        return
+    else:
+        # Fetch the user's main agent to get a valid agentId
+        try:
+            agents = await client.get_json("/agents")
+            assert isinstance(agents, list)
+            main_agents = [a for a in agents if a.get("kind") == "main"]
+            if not main_agents:
+                yield _event(
+                    "error", content="No main agent found for this user account. Create one first."
+                )
+                return
+            agent_id: str = main_agents[0]["id"]
+        except Exception as exc:
+            yield _event("error", content=f"Failed to fetch agents: {exc}")
+            return
 
-    yield _event("status", status="conversation_created")
+        try:
+            conv = await client.post_json(
+                "/conversations",
+                {"agentId": agent_id, "title": f"Builder: {persona.name}"},
+            )
+            conversation_id = conv["id"]
+            # Persist the conversation ID to the persona
+            await prisma.builderpersona.update(
+                where={"id": persona_id},
+                data={"conversationId": conversation_id},
+            )
+        except Exception as exc:
+            yield _event("error", content=f"Failed to create conversation: {exc}")
+            return
+
+        yield _event("status", status="conversation_created")
+
+    if not conversation_id:
+        yield _event("error", content="Conversation ID is missing")
+        return
 
     # ── 5. Conversation loop ─────────────────────────────────────────────────
     current_message = initial_prompt
@@ -261,7 +285,7 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
         for line in raw_body.splitlines():
             if not line.startswith("data:"):
                 continue
-            payload = line[len("data:"):].strip()
+            payload = line[len("data:") :].strip()
             if not payload:
                 continue
             # Detect workflow artifact
@@ -269,7 +293,10 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
                 try:
                     artifact_raw = payload.replace("[ARTIFACT]", "").strip()
                     artifact = json.loads(artifact_raw)
-                    if artifact.get("tool") in ("create_workflow", "workflow") or artifact.get("type") == "workflow":
+                    if (
+                        artifact.get("tool") in ("create_workflow", "workflow")
+                        or artifact.get("type") == "workflow"
+                    ):
                         artifact_detected = True
                 except Exception:
                     pass
@@ -315,10 +342,10 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
     if workflow_built:
         yield _event("done", content=expected_output)
     else:
-    # Force-build attempt
+        # Force-build attempt
         force_prompt = (
             "Convert the previously described workflow into an actual workflow. "
-            "Use create_workflow tool. Do not explain."
+            "Use workflow builder agent. Do not explain."
         )
 
         yield _event("message", role="system", content=force_prompt)
@@ -331,7 +358,4 @@ async def run_builder_agent(persona_id: str) -> AsyncGenerator[str, None]:
 
         # (reuse artifact detection logic here)
 
-        yield _event(
-            "done",
-            content="Workflow build forced after conversation ended."
-        )
+        yield _event("done", content="Workflow build forced after conversation ended.")
