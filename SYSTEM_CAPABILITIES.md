@@ -597,6 +597,52 @@
 
 ---
 
+### Social Media (Buffer)
+
+#### `buffer_get_profiles`
+
+- **Description:** List all social media profiles connected to the Buffer account
+- **Parameters:** None
+- **Output:** `{profiles: [{id, service, service_username, avatar, timezone, follower_count, default}], total}`
+- **Requires:** `BUFFER_ACCESS_TOKEN`
+- **File:** `apps/api/app/tools/builtin/buffer_tools.py`
+
+#### `buffer_get_sent_updates`
+
+- **Description:** Get published social media posts for a Buffer profile with engagement metrics
+- **Parameters:**
+
+  | Name         | Type    | Required | Constraints       | Description                  |
+  | ------------ | ------- | -------- | ----------------- | ---------------------------- |
+  | `profile_id` | string  | Yes      | —                 | Buffer profile ID            |
+  | `count`      | integer | No       | 1-100, default 10 | Number of updates to fetch   |
+  | `page`       | integer | No       | ≥1, default 1     | Page number for pagination   |
+  | `since`      | integer | No       | Unix timestamp    | Only updates after this time |
+  | `utc`        | boolean | No       | Default true      | Return times in UTC          |
+
+- **Output:** `{updates: [{id, text, service, sent_at, media, metrics: {clicks, reach, likes, comments, retweets, mentions, shares, favorites}}], total, page, count_returned}`
+- **Requires:** `BUFFER_ACCESS_TOKEN`
+- **File:** `apps/api/app/tools/builtin/buffer_tools.py`
+
+#### `buffer_get_update_analytics`
+
+- **Description:** Get interaction analytics (clicks, likes, retweets, etc.) for a specific Buffer post
+- **Parameters:**
+
+  | Name        | Type    | Required | Constraints                              | Description                  |
+  | ----------- | ------- | -------- | ---------------------------------------- | ---------------------------- |
+  | `update_id` | string  | Yes      | —                                        | Buffer update ID             |
+  | `event`     | string  | No       | clicks/likes/retweets/mentions/shares    | Interaction type (default clicks) |
+  | `count`     | integer | No       | 1-100, default 10                        | Number of interactions       |
+  | `page`      | integer | No       | ≥1, default 1                            | Page number for pagination   |
+  | `utc`       | boolean | No       | Default true                             | Return times in UTC          |
+
+- **Output:** `{update_id, event, interactions, total, page, count_returned}`
+- **Requires:** `BUFFER_ACCESS_TOKEN`
+- **File:** `apps/api/app/tools/builtin/buffer_tools.py`
+
+---
+
 ### Notion (via Nango)
 
 #### `notion_search`
@@ -1684,6 +1730,7 @@
 | 4   | **Discord**             | Notifications via webhooks                  | `DISCORD_WEBHOOK_URL`      | `app/tools/builtin/notification_tools.py` |
 | 5   | **Telegram**            | Bot messaging                               | Per-channel config         | `app/tools/builtin/telegram_tools.py`     |
 | 6   | **X/Twitter API v2**    | Tweet fetch, search, timeline               | `X_BEARER_TOKEN`           | `app/tools/builtin/twitter_tools.py`      |
+| 16  | **Buffer API v1**       | Social profile analytics, sent post metrics | `BUFFER_ACCESS_TOKEN`      | `app/tools/builtin/buffer_tools.py`       |
 | 7   | **OpenAI**              | Chat completions, GPT-4, embeddings, vision | `OPENAI_API_KEY`           | Multiple files                            |
 | 8   | **Exa Search**          | Web search (primary)                        | `EXA_API_KEY`              | `app/tools/builtin/web_tools.py`          |
 | 9   | **Tavily Search**       | Web search (fallback)                       | `TAVILY_API_KEY`           | `app/tools/builtin/web_tools.py`          |

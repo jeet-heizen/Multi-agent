@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     TUNNEL_URL: str | None = None
     google_api_key: str | None = None
 
+    # Buffer API
+    BUFFER_ACCESS_TOKEN: str | None = None
+
     # X (Twitter) API
     X_BEARER_TOKEN: str | None = None
 

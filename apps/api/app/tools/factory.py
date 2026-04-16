@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from app.tools.builtin.agents_tools import AgentsCreateTool, AgentsListTool, AgentsUpdateTool
+from app.tools.builtin.buffer_tools import (
+    BufferGetProfilesTool,
+    BufferGetSentUpdatesTool,
+    BufferGetUpdateAnalyticsTool,
+)
 from app.tools.builtin.browser_tools import (
     BrowserCloseSessionTool,
     BrowserSessionInfoTool,
@@ -174,6 +179,9 @@ def _builtin_tool_instances() -> list:
             TwitterUserTimelineTool(),
             TwitterBatchLookupTool(),
             TwitterConversationCountTool(),
+            BufferGetProfilesTool(),
+            BufferGetSentUpdatesTool(),
+            BufferGetUpdateAnalyticsTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)
