@@ -15,13 +15,14 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, AsyncIterator
+
+from app.core.paths import find_capabilities_file
 
 logger = logging.getLogger(__name__)
 
 # Capabilities file for checking available integrations
-CAPABILITIES_FILE = Path(__file__).resolve().parents[4] / "SYSTEM_CAPABILITIES.md"
+CAPABILITIES_FILE = find_capabilities_file()
 
 # ---------------------------------------------------------------------------
 # In-memory session store

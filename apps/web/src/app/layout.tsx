@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Multi-Agent Playground",
+  title: "Nexus Flow",
   description: "Multi-agent chat with skills and shared memory",
   viewport: {
     width: "device-width",

@@ -26,6 +26,7 @@ COPY apps/api/app /app/app
 COPY apps/api/prisma /app/prisma
 COPY apps/api/skills-bundled /app/skills-bundled
 COPY apps/api/scripts /app/scripts
+COPY SYSTEM_CAPABILITIES.md /app/SYSTEM_CAPABILITIES.md
 
 RUN chmod +x /app/scripts/start.sh && prisma generate --schema /app/prisma/schema.prisma
 

@@ -516,7 +516,7 @@ export default function SettingsPage(): React.JSX.Element {
               <div>
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <AlertTriangle className="size-4 text-destructive" />
-                  Reset Playground
+                  Reset Nexus Flow
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   This will remove all agents and chat history. This action cannot be undone.

@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import os
-from pathlib import Path
 from urllib.parse import quote_plus
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
+from app.core.paths import find_capabilities_file
 from app.core.settings import settings
 from app.db.client import prisma
 
@@ -20,7 +20,7 @@ client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 API_BASE = "http://127.0.0.1:8000/execution-logs"
 TOOLS_API = "http://127.0.0.1:8000/tools"
-CAPABILITIES_FILE = Path(__file__).resolve().parents[4] / "SYSTEM_CAPABILITIES.md"
+CAPABILITIES_FILE = find_capabilities_file()
 
 _http_client: httpx.AsyncClient | None = None
 logger = logging.getLogger(__name__)

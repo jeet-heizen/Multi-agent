@@ -55,9 +55,9 @@ export default function RegisterPage(): React.JSX.Element {
       <header className="flex items-center justify-between px-6 py-4">
         <div className="flex items-center gap-2">
           <div className="flex size-8 items-center justify-center rounded-lg bg-primary">
-            <span className="text-sm font-bold text-primary-foreground">M</span>
+            <span className="text-sm font-bold text-primary-foreground">N</span>
           </div>
-          <span className="text-sm font-semibold text-foreground">Multi-Agent Playground</span>
+          <span className="text-sm font-semibold text-foreground">Nexus Flow</span>
         </div>
         <Link href="#" className="text-sm text-muted-foreground hover:text-foreground">
           Documentation
@@ -70,7 +70,7 @@ export default function RegisterPage(): React.JSX.Element {
           <div className="text-center">
             <h1 className="text-2xl font-bold text-foreground">Create your account</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Get started with the multi-agent playground
+              Get started with Nexus Flow
             </p>
           </div>
 
@@ -145,7 +145,7 @@ export default function RegisterPage(): React.JSX.Element {
 
       {/* Footer */}
       <footer className="py-6 text-center text-xs text-muted-foreground">
-        &copy; {new Date().getFullYear()} Multi-Agent Systems Inc. All rights reserved.
+        &copy; {new Date().getFullYear()} Nexus Flow. All rights reserved.
       </footer>
     </div>
   );

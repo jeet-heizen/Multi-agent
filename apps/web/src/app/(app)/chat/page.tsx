@@ -1207,7 +1207,7 @@ function ChatInner(): React.JSX.Element {
       {/* Conversation sidebar - toggleable on mobile */}
       <aside className={`absolute md:relative z-30 md:z-auto transition-transform duration-300 ease-in-out md:flex min-h-0 flex-col overflow-hidden border-r border-border bg-card md:w-[288px] w-full h-[calc(100%-4rem)] top-16 md:top-0 ${sidebarVisible ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
         <div className="flex items-center justify-between border-b border-border p-4">
-          <h2 className="text-sm font-semibold">Playground</h2>
+          <h2 className="text-sm font-semibold">Nexus Flow</h2>
           <Button
             size="sm"
             className="gap-1"

@@ -26,9 +26,9 @@ export function OnboardingWizard({ initialStep, initialAnswers }: OnboardingWiza
       <header className="flex items-center justify-between px-6 py-4">
         <div className="flex items-center gap-2">
           <div className="flex size-8 items-center justify-center rounded-lg bg-primary">
-            <span className="text-sm font-bold text-primary-foreground">M</span>
+            <span className="text-sm font-bold text-primary-foreground">N</span>
           </div>
-          <span className="text-sm font-semibold text-foreground">Multi-Agent Playground</span>
+          <span className="text-sm font-semibold text-foreground">Nexus Flow</span>
         </div>
       </header>
 
