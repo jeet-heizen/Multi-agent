@@ -2,3 +2,11 @@ packages:
   - "apps/*"
   - "packages/*"
 
+# Dependencies allowed to run install/build scripts. pnpm blocks all build
+# scripts by default for supply-chain safety; these are trusted and need them
+# (sharp compiles its native image binary used by Next.js at runtime).
+onlyBuiltDependencies:
+  - sharp
+  - msw
+  - unrs-resolver
+
