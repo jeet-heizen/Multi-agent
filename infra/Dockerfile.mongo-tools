@@ -1,0 +1,23 @@
+# mongodb-database-tools (mongodump / mongorestore) — NOT bundled in the
+# official `mongo` server image since 4.4, so we build a tiny image for the
+# migration script. Built automatically by infra/migrate-mongo.sh.
+FROM debian:bookworm-slim
+
+# Populated automatically by BuildKit; falls back to amd64 for plain `docker build`.
+ARG TARGETARCH
+ARG TOOLS_VERSION=100.10.0
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates wget; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) ARCH=x86_64 ;; \
+      arm64) ARCH=arm64 ;; \
+      *) echo "unsupported arch: ${TARGETARCH}"; exit 1 ;; \
+    esac; \
+    wget -qO /tmp/tools.deb "https://fastdl.mongodb.org/tools/db/mongodb-database-tools-debian12-${ARCH}-${TOOLS_VERSION}.deb"; \
+    apt-get install -y /tmp/tools.deb; \
+    rm -rf /tmp/tools.deb /var/lib/apt/lists/*
+
+ENTRYPOINT []
+CMD ["bash"]

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import time
+from functools import lru_cache
 from pathlib import Path
 
 from prisma.models import SkillInstall
@@ -74,19 +76,51 @@ def user_skills_root_dir(*, user_id: str) -> Path:
     return USER_DATA_DIR / user_id / "skills"
 
 
+# Short-lived cache of a user's skill installs. load_all_skills_for_user runs
+# once per agent per chat turn (~10×) with the same user_id; this collapses those
+# to one query. Tiny TTL for intra-turn dedup, and skill install/enable/disable
+# calls invalidate_user_skill_installs() so changes take effect immediately.
+_INSTALLS_TTL = 3.0
+_installs_cache: dict[str, tuple[float, list[SkillInstall]]] = {}
+
+
+def invalidate_user_skill_installs(user_id: str) -> None:
+    _installs_cache.pop(user_id, None)
+
+
 async def list_user_skill_installs(*, user_id: str) -> list[SkillInstall]:
-    return await prisma.skillinstall.find_many(where={"userId": user_id}, order={"installedAt": "desc"})
+    hit = _installs_cache.get(user_id)
+    if hit is not None and (time.time() - hit[0]) < _INSTALLS_TTL:
+        return hit[1]
+    rows = await prisma.skillinstall.find_many(where={"userId": user_id}, order={"installedAt": "desc"})
+    _installs_cache[user_id] = (time.time(), rows)
+    return rows
+
+
+@lru_cache(maxsize=1)
+def _load_bundled_skills() -> tuple[ParsedSkill, ...]:
+    """Parse all bundled skills from disk once per process.
+
+    Bundled skills are static (they only change on deploy, which restarts the
+    process and clears this cache). Previously every registry build re-scanned
+    and re-parsed the entire bundled skills directory from disk — and because
+    build_skill_proxy_tools called this once per enabled skill, it was
+    effectively O(enabled × total) blocking file reads on the event loop.
+    """
+    result: list[ParsedSkill] = []
+    for dir_path in discover_bundled_skill_dirs():
+        try:
+            result.append(_parse_skill_from_dir(dir_path=dir_path, location="bundled", enabled=True))
+        except (SkillParseError, SkillDiscoveryError):
+            continue
+    return tuple(result)
 
 
 async def load_all_skills_for_user(*, user_id: str) -> list[ParsedSkill]:
     by_name: dict[str, ParsedSkill] = {}
 
-    for dir_path in discover_bundled_skill_dirs():
-        try:
-            parsed = _parse_skill_from_dir(dir_path=dir_path, location="bundled", enabled=True)
-            by_name[parsed.name] = parsed
-        except (SkillParseError, SkillDiscoveryError):
-            continue
+    for parsed in _load_bundled_skills():
+        by_name[parsed.name] = parsed
 
     installs = await list_user_skill_installs(user_id=user_id)
     for inst in installs:

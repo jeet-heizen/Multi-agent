@@ -94,10 +94,11 @@ def build_supervisor_app(
             cb_list.append(usage_tracker.handler(provider=provider, model=model_name))
 
     try:
-        from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback
+        from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback, execution_logging_enabled
 
-        provider, model_name = resolve_provider_model(config=supervisor_model_config)
-        cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
+        if execution_logging_enabled():
+            provider, model_name = resolve_provider_model(config=supervisor_model_config)
+            cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
     except Exception:
         pass
 
@@ -117,10 +118,11 @@ def build_supervisor_app(
                 worker_cb_list.append(usage_tracker.handler(provider=provider, model=model_name))
 
         try:
-            from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback
+            from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback, execution_logging_enabled
 
-            provider, model_name = resolve_provider_model(config=w.model_config)
-            worker_cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
+            if execution_logging_enabled():
+                provider, model_name = resolve_provider_model(config=w.model_config)
+                worker_cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
         except Exception:
             pass
 

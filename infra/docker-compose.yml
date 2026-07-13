@@ -7,6 +7,99 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
 
+  # ── Self-hosted MongoDB ────────────────────────────────────────────────────
+  # Prisma requires MongoDB to run as a REPLICA SET (it needs transactions), so
+  # even this single node runs with --replSet. Access control + replication
+  # together require an internal-auth keyfile, which mongo-keyfile generates once
+  # with the correct owner/permissions. mongo-init runs rs.initiate() once.
+  mongo-keyfile:
+    image: mongo:7
+    restart: "no"
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        if [ ! -s /keyfile/mongodb-keyfile ]; then
+          head -c 756 /dev/urandom | base64 -w 0 > /keyfile/mongodb-keyfile
+        fi
+        chmod 400 /keyfile/mongodb-keyfile
+        chown 999:999 /keyfile/mongodb-keyfile
+    volumes:
+      - mongo_keyfile:/keyfile
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command:
+      - mongod
+      - --replSet
+      - rs0
+      - --bind_ip_all
+      - --keyFile
+      - /keyfile/mongodb-keyfile
+      - --auth
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in infra/.env}
+    depends_on:
+      mongo-keyfile:
+        condition: service_completed_successfully
+    # Bound to loopback only — reachable from the host (for the migration script
+    # and admin), but NOT exposed to the public internet. Remove the 127.0.0.1
+    # prefix only if you know you need remote access.
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo_data:/data/db
+      - mongo_keyfile:/keyfile
+    healthcheck:
+      # Passes only once the replica set is initiated and this node is primary.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - -u
+        - ${MONGO_ROOT_USERNAME:-root}
+        - -p
+        - ${MONGO_ROOT_PASSWORD}
+        - --authenticationDatabase
+        - admin
+        - --eval
+        - "if (!db.hello().isWritablePrimary) quit(1)"
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+  mongo-init:
+    image: mongo:7
+    restart: "no"
+    depends_on:
+      mongo:
+        condition: service_started
+    environment:
+      MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-root}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        echo "Waiting for mongod to accept connections..."
+        until mongosh --host mongo:27017 -u "$$MONGO_ROOT_USERNAME" -p "$$MONGO_ROOT_PASSWORD" \
+              --authenticationDatabase admin --quiet --eval 'db.runCommand({ ping: 1 })' >/dev/null 2>&1; do
+          sleep 2
+        done
+        echo "Initiating replica set (idempotent)..."
+        mongosh --host mongo:27017 -u "$$MONGO_ROOT_USERNAME" -p "$$MONGO_ROOT_PASSWORD" \
+          --authenticationDatabase admin --quiet --eval '
+            try { rs.status(); print("replica set already initialized"); }
+            catch (e) {
+              rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongo:27017" }] });
+              print("replica set initiated");
+            }'
+
   sandbox:
     build:
       context: ./
@@ -32,7 +125,14 @@ services:
       QDRANT_PORT: "6333"
       SANDBOX_IMAGE: "clawbot-sandbox:latest"
     depends_on:
-      - qdrant
+      qdrant:
+        condition: service_started
+      mongo:
+        condition: service_healthy
+      # Pulls the replica-set initiation into the startup chain so `up -d api`
+      # (or a bare `up -d`) brings the DB fully online before the API starts.
+      mongo-init:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:
@@ -61,3 +161,5 @@ services:
 volumes:
   qdrant_data:
   api_data:
+  mongo_data:
+  mongo_keyfile:

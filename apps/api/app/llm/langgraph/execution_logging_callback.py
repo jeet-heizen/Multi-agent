@@ -12,6 +12,20 @@ except Exception:  # pragma: no cover
         pass
 
 
+def execution_logging_enabled() -> bool:
+    """Whether per-LLM-call execution logging should run.
+
+    Off by default (saves per-turn DB writes + verbose logs); auto-on when the
+    self-improving sandbox is enabled, which consumes these spans.
+    """
+    try:
+        from app.core.settings import settings
+
+        return bool(settings.EXECUTION_LOGGING_ENABLED or settings.SELF_IMPROVING_SANDBOX)
+    except Exception:
+        return False
+
+
 def _safe_serialize(obj: object) -> object:
     if obj is None:
         return None

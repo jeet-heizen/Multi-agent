@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from prisma.models import UserTool as PrismaUserTool
 
@@ -9,6 +10,28 @@ from app.db.client import prisma
 
 class UserToolError(Exception):
     pass
+
+
+# Short-lived cache of a user's full tool set. During a single chat turn the
+# registry is built once per agent (~10×), each previously issuing its own
+# "user tools by name" query for the same user. Fetching the full set once and
+# filtering in memory collapses those to one query. The TTL is tiny (intra-turn
+# dedup) and every write invalidates the user's entry, so there's no staleness.
+_USER_TOOLS_TTL = 3.0
+_user_tools_cache: dict[str, tuple[float, list[PrismaUserTool]]] = {}
+
+
+def _invalidate_user_tools(user_id: str) -> None:
+    _user_tools_cache.pop(user_id, None)
+
+
+async def _all_user_tools_cached(user_id: str) -> list[PrismaUserTool]:
+    hit = _user_tools_cache.get(user_id)
+    if hit is not None and (time.time() - hit[0]) < _USER_TOOLS_TTL:
+        return hit[1]
+    rows = await prisma.usertool.find_many(where={"userId": user_id}, order={"createdAt": "desc"})
+    _user_tools_cache[user_id] = (time.time(), rows)
+    return rows
 
 
 _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -56,6 +79,7 @@ async def create_user_tool(
     if implementation_type == "script" and not (script_body and script_body.strip()):
         raise UserToolError("scriptBody is required when implementationType is 'script'")
 
+    _invalidate_user_tools(user_id)
     return await prisma.usertool.create(
         data={
             "userId": user_id,
@@ -133,6 +157,7 @@ async def update_user_tool(
     if not data:
         return existing
 
+    _invalidate_user_tools(user_id)
     return await prisma.usertool.update(
         where={"id": tool_id},
         data=data,
@@ -143,6 +168,7 @@ async def delete_user_tool(*, user_id: str, tool_id: str) -> bool:
     existing = await get_user_tool(user_id=user_id, tool_id=tool_id)
     if existing is None:
         return False
+    _invalidate_user_tools(user_id)
     await prisma.usertool.delete(where={"id": tool_id})
     return True
 
@@ -150,6 +176,4 @@ async def delete_user_tool(*, user_id: str, tool_id: str) -> bool:
 async def get_user_tools_by_names(*, user_id: str, names: set[str]) -> list[PrismaUserTool]:
     if not names:
         return []
-    return await prisma.usertool.find_many(
-        where={"userId": user_id, "name": {"in": list(names)}},
-    )
+    return [t for t in await _all_user_tools_cached(user_id) if t.name in names]

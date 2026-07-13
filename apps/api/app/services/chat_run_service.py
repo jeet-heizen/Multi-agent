@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 from langchain.agents import create_agent
@@ -28,6 +29,10 @@ from app.services.workflow_capabilities_service import (
 )
 from app.tools.agent_registry import build_registry_for_agent
 from app.tools.types import ToolContext
+
+
+# Max number of most-recent messages loaded into the LLM context per turn.
+_MAX_HISTORY_MESSAGES = 200
 
 
 class ChatRunError(Exception):
@@ -161,9 +166,19 @@ async def build_conversation_turn_app(
 
         await ensure_default_sub_agents(user_id=user_id)
 
-    history = await prisma.message.find_many(
-        where={"conversationId": conversation_id},
-        order={"createdAt": "asc"},
+    # Bound the history we load into the LLM context. Fetching every message ever
+    # sent in a long thread grew unboundedly (DB transfer + token processing +
+    # blocking attachment reads below). We take the most recent messages and
+    # restore chronological order. The cap is generous — normal conversations are
+    # unaffected, and anything beyond a model's context window is truncated anyway.
+    history = list(
+        reversed(
+            await prisma.message.find_many(
+                where={"conversationId": conversation_id},
+                order={"createdAt": "desc"},
+                take=_MAX_HISTORY_MESSAGES,
+            )
+        )
     )
 
     # Execution logging context (internal/dev). One run_id per conversation turn.
@@ -186,7 +201,10 @@ async def build_conversation_turn_app(
         pass
 
     ctx = ToolContext(user_id=user_id, agent_id=agent.id, conversation_id=conversation.id)
-    messages = history_to_langgraph_messages(history, user_id=user_id)
+    # Offload to a thread: for messages with attachments this does synchronous
+    # file/PDF/image reads that would otherwise block the event loop (stalling
+    # every other concurrent request), not just this one.
+    messages = await asyncio.to_thread(history_to_langgraph_messages, history, user_id=user_id)
 
     # Inject mention context by prepending to the last user message.
     # Strip @mention names from the user text so the agent doesn't
@@ -272,27 +290,31 @@ async def build_conversation_turn_app(
         except Exception:
             pass
 
-        worker_specs = []
-        for a in sub_agents:
+        # Build every sub-agent's WorkerSpec concurrently. Each spec needs an
+        # independent secret lookup + registry build (several DB/IO calls); doing
+        # them sequentially made time-to-first-token scale linearly with the
+        # number of sub-agents (~9). asyncio.gather collapses that to one wave.
+        async def _build_worker_spec(a) -> WorkerSpec:
             worker_config = await _model_config_for_agent(a, user_id)
             delegation_ctx = capabilities_for_wm if a.name == "Workflow Manager" else None
-            worker_specs.append(
-                WorkerSpec(
-                    id=a.id,
-                    name=a.name,
-                    prompt=a.systemPrompt or "You are a helpful assistant.",
-                    description=_agent_one_liner(a),
-                    registry=await build_registry_for_agent(
-                        agent=a,
-                        ctx=ToolContext(
-                            user_id=user_id, agent_id=a.id, conversation_id=conversation.id
-                        ),
-                    ),
-                    context_messages=context_messages,
-                    model_config=worker_config,
-                    delegation_context=delegation_ctx,
-                )
+            registry = await build_registry_for_agent(
+                agent=a,
+                ctx=ToolContext(
+                    user_id=user_id, agent_id=a.id, conversation_id=conversation.id
+                ),
             )
+            return WorkerSpec(
+                id=a.id,
+                name=a.name,
+                prompt=a.systemPrompt or "You are a helpful assistant.",
+                description=_agent_one_liner(a),
+                registry=registry,
+                context_messages=context_messages,
+                model_config=worker_config,
+                delegation_context=delegation_ctx,
+            )
+
+        worker_specs = list(await asyncio.gather(*(_build_worker_spec(a) for a in sub_agents)))
 
         cached_routing = await get_cached_routing(user_id=user_id)
         supervisor_prompt = build_supervisor_prompt(
@@ -327,10 +349,11 @@ async def build_conversation_turn_app(
 
     # Execution logging callback (PROMPT_INPUT / LLM_OUTPUT)
     try:
-        from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback
+        from app.llm.langgraph.execution_logging_callback import ExecutionLoggingCallback, execution_logging_enabled
 
-        provider, model_name = resolve_provider_model(config=main_model_config)
-        cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
+        if execution_logging_enabled():
+            provider, model_name = resolve_provider_model(config=main_model_config)
+            cb_list.append(ExecutionLoggingCallback(provider=provider, model=model_name))
     except Exception:
         pass
 

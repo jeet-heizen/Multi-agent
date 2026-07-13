@@ -683,6 +683,9 @@ function ChatInner(): React.JSX.Element {
       const [a, c] = await Promise.all([listAgents(), listConversations()]);
       setAgents(a);
       setConversations(c);
+      // Derive the @mention sub-agent list from the agents we just fetched
+      // instead of issuing a second (expensive) GET /agents below.
+      setMentionAgents(a.filter((ag) => ag.kind === "sub"));
 
       const requestedConversationId = initialConversationParam.current;
       if (requestedConversationId) {
@@ -783,10 +786,9 @@ function ChatInner(): React.JSX.Element {
 
   React.useEffect(() => {
     if (state.status !== "authenticated") return;
-    Promise.all([listPages(), listWorkflows(), listAgents(), getMentionSuggestions()]).then(([p, w, a, s]) => {
+    Promise.all([listPages(), listWorkflows(), getMentionSuggestions()]).then(([p, w, s]) => {
       setPages(p);
       setWorkflows(w);
-      setMentionAgents(a.filter((ag) => ag.kind === "sub"));
       setMentionSuggestions(s);
     }).catch(() => {/* silently ignore */});
   }, [state.status]);

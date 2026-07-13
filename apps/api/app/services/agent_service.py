@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 
 from prisma.models import Agent
 
@@ -7,6 +8,28 @@ from app.db.client import prisma
 from app.prompts import save_user_main_prompt, delete_user_main_prompt
 
 logger = logging.getLogger(__name__)
+
+
+# ── Provisioning guard ──────────────────────────────────────────────────────
+# Default agent provisioning (ensure_main_agent / ensure_default_sub_agents) is
+# idempotent: it rewrites the same prompts and tool lists every call. Its inputs
+# (prompt template files, default tool lists) only change on deploy, which
+# restarts the process and clears this in-memory cache. Previously these ran on
+# every GET /agents and every chat turn — ~18 sequential DB round-trips each.
+# Skipping re-provisioning for a user we've already provisioned this process
+# removes that work from the read and chat-turn hot paths. The TTL bounds how
+# long an admin default change takes to propagate without a restart.
+_PROVISION_TTL_SECONDS = 15 * 60
+_provisioned_at: dict[str, float] = {}
+
+
+def _recently_provisioned(user_id: str) -> bool:
+    ts = _provisioned_at.get(user_id)
+    return ts is not None and (time.time() - ts) < _PROVISION_TTL_SECONDS
+
+
+def _mark_provisioned(user_id: str) -> None:
+    _provisioned_at[user_id] = time.time()
 
 
 def _schedule_routing_cache_rebuild(user_id: str) -> None:
@@ -281,6 +304,9 @@ def _build_platform_capabilities_block() -> str:
 
 
 async def ensure_default_sub_agents(*, user_id: str) -> None:
+    # Skip the ~18-round-trip re-provisioning if we already did it this process.
+    if _recently_provisioned(user_id):
+        return
     # Workflow Manager: helps design and reason about multi-step workflows.
     workflow_name = "Workflow Manager"
     existing_workflow = await prisma.agent.find_first(
@@ -950,8 +976,17 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             },
         )
 
+    _mark_provisioned(user_id)
+
 
 async def ensure_main_agent(*, user_id: str) -> Agent:
+    # If we already provisioned this user this process, skip the template upsert
+    # and the ~18-round-trip sub-agent re-provisioning; just return the main agent.
+    if _recently_provisioned(user_id):
+        existing_main = await prisma.agent.find_first(where={"userId": user_id, "kind": "main"})
+        if existing_main is not None:
+            return existing_main
+        # Fall through to full provisioning if the main agent is somehow missing.
     # Ensure there is a global template that defines the main agent defaults.
     main_template = await prisma.agenttemplate.find_first(
         where={"ownerUserId": None, "name": "Main agent (global)"}
@@ -1026,6 +1061,7 @@ async def ensure_main_agent(*, user_id: str) -> Agent:
 
 async def list_agents(*, user_id: str) -> list[Agent]:
     agents = await prisma.agent.find_many(where={"userId": user_id}, order={"createdAt": "asc"})
+    mutated = False
     for a in agents:
         # Agents linked to a template get their tooling from that template and
         # do not need per-agent defaulting here.
@@ -1035,14 +1071,21 @@ async def list_agents(*, user_id: str) -> list[Agent]:
         if a.kind == "main":
             if not a.enabledToolNames:
                 await prisma.agent.update(where={"id": a.id}, data={"enabledToolNames": _default_main_tools()})
+                mutated = True
             if not a.enabledSkillNames:
                 await prisma.agent.update(where={"id": a.id}, data={"enabledSkillNames": _default_main_skills()})
+                mutated = True
         else:
             if not a.enabledToolNames:
                 await prisma.agent.update(where={"id": a.id}, data={"enabledToolNames": _default_sub_tools()})
+                mutated = True
             if not a.enabledSkillNames:
                 await prisma.agent.update(where={"id": a.id}, data={"enabledSkillNames": _default_sub_skills()})
-    return await prisma.agent.find_many(where={"userId": user_id}, order={"createdAt": "asc"})
+                mutated = True
+    # Only re-fetch when we actually changed something; the common case is a no-op.
+    if mutated:
+        return await prisma.agent.find_many(where={"userId": user_id}, order={"createdAt": "asc"})
+    return agents
 
 
 async def get_agent(*, user_id: str, agent_id: str) -> Agent | None:

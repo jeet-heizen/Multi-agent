@@ -14,6 +14,11 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s — %(message)s",
 )
 
+# Execution-logging trace output is verbose and only relevant to the internal
+# evaluator/self-improving pipeline. Keep it quiet unless explicitly debugging.
+logging.getLogger("execution_logging").setLevel(logging.ERROR)
+logging.getLogger("app.services.execution_logger").setLevel(logging.ERROR)
+
 
 def _configure_langsmith() -> None:
     os.environ.setdefault("LANGSMITH_TRACING", settings.LANGSMITH_TRACING)

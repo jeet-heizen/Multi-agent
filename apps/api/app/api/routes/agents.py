@@ -8,7 +8,6 @@ from app.db.client import prisma
 from app.llm.langgraph.model import PROVIDER_MODELS
 from app.schemas.agents import AgentCreateRequest, AgentPublic, AgentUpdateRequest, coerce_agent_kind
 from app.prompts import load_effective_main_prompt
-from app.services.agent_library.service import get_template
 from app.services.agent_service import AgentError, create_agent, delete_agent, ensure_main_agent, list_agents, update_agent
 from app.services.agent_tooling_service import get_agent_tooling
 
@@ -70,12 +69,21 @@ async def put_favorites(
 async def get_agents(current_user: User = Depends(get_current_user)) -> list[AgentPublic]:
     await ensure_main_agent(user_id=current_user.id)
     agents = await list_agents(user_id=current_user.id)
+
+    # Batch-fetch all referenced templates in a single query instead of one
+    # find_unique per agent (N+1). Most agents share a small set of templates.
+    template_ids = list({a.templateId for a in agents if a.templateId})
+    templates_by_id = {}
+    if template_ids:
+        templates = await prisma.agenttemplate.find_many(where={"id": {"in": template_ids}})
+        templates_by_id = {t.id: t for t in templates}
+
     result: list[AgentPublic] = []
     for a in agents:
         # If the agent is linked to a template, surface the template's current
         # default tool/skill configuration so that the UI reflects admin changes.
         if a.templateId:
-            template = await get_template(template_id=a.templateId)
+            template = templates_by_id.get(a.templateId)
             enabled_tools = template.defaultEnabledToolNames if template else a.enabledToolNames
             enabled_skills = template.defaultEnabledSkillNames if template else a.enabledSkillNames
         else:

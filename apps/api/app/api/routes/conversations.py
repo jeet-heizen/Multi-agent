@@ -427,18 +427,21 @@ async def run_chat_turn(
     mention_names = [m.name for m in payload.mentions] if payload.mentions else None
 
     # Log each @mention as a UsageEvent so the suggestions endpoint can surface
-    # recently-used items. Fire-and-forget — never block the chat response.
+    # recently-used items. Genuinely fire-and-forget — these were previously
+    # awaited in-loop, adding one blocking DB write per mention before setup began.
     for mention in (payload.mentions or []):
-        await log_usage_event_best_effort(
-            user_id=current_user.id,
-            conversation_id=conversation_id,
-            agent_id=None,
-            kind="mention",
-            target_type=mention.type,
-            name=mention.name,
-            target_id=mention.id,
-            status="ok",
-            meta=None,
+        asyncio.create_task(
+            log_usage_event_best_effort(
+                user_id=current_user.id,
+                conversation_id=conversation_id,
+                agent_id=None,
+                kind="mention",
+                target_type=mention.type,
+                name=mention.name,
+                target_id=mention.id,
+                status="ok",
+                meta=None,
+            )
         )
 
     chat_usage = RunUsageTracker()

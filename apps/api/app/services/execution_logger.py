@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 SELF_IMPROVING_SANDBOX = os.getenv("SELF_IMPROVING_SANDBOX", "false").lower() == "true"
-logger.warning(f"WORKFLOW_LOG: SELF_IMPROVING_SANDBOX = {SELF_IMPROVING_SANDBOX}")
+logger.debug("WORKFLOW_LOG: SELF_IMPROVING_SANDBOX = %s", SELF_IMPROVING_SANDBOX)
 
 # Thread-safe queue for cross-thread logging (LangChain callbacks run in threads)
 # Initialized in app.db.client.prisma_lifespan

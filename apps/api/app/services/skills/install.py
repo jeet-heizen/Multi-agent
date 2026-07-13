@@ -8,7 +8,7 @@ from pathlib import Path
 from prisma.models import SkillInstall
 
 from app.db.client import prisma
-from app.services.skills.loader import user_skills_root_dir
+from app.services.skills.loader import invalidate_user_skill_installs, user_skills_root_dir
 from app.services.skills.parser import parse_skill_md
 from app.services.skills.paths import BUNDLED_SKILLS_DIR
 
@@ -69,6 +69,7 @@ async def install_skill_from_zip_bytes(*, user_id: str, zip_bytes: bytes) -> Ski
     except Exception as exc:
         raise SkillInstallError("Failed to register skill install") from exc
 
+    invalidate_user_skill_installs(user_id)
     installed = await prisma.skillinstall.find_first(where={"userId": user_id, "name": skill_name})
     if installed is None:
         raise SkillInstallError("Skill install not found after upsert")
@@ -76,6 +77,7 @@ async def install_skill_from_zip_bytes(*, user_id: str, zip_bytes: bytes) -> Ski
 
 
 async def set_skill_enabled(*, user_id: str, skill_name: str, enabled: bool) -> None:
+    invalidate_user_skill_installs(user_id)
     inst = await prisma.skillinstall.find_first(where={"userId": user_id, "name": skill_name})
     if inst is None:
         bundled_dir = BUNDLED_SKILLS_DIR / skill_name

@@ -172,5 +172,11 @@ class Settings(BaseSettings):
     TRANSCRIPTION_CALLBACK_SECRET: str | None = None
     SELF_IMPROVING_SANDBOX: bool = False
 
+    # Execution logging persists per-LLM-call PROMPT_INPUT/LLM_OUTPUT spans to the
+    # DB (and emits verbose console logs). It only feeds the internal evaluator /
+    # self-improving pipeline, so it is off by default to save the per-turn DB
+    # writes and noise. It turns back on automatically when the sandbox is enabled.
+    EXECUTION_LOGGING_ENABLED: bool = False
+
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

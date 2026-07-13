@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 from app.tools.builtin.agents_tools import AgentsCreateTool, AgentsListTool, AgentsUpdateTool
 from app.tools.builtin.browser_tools import (
     BrowserCloseSessionTool,
@@ -92,6 +94,11 @@ from app.tools.builtin.workflows_tools import (
 from app.tools.registry import ToolRegistry
 
 
+# Built-in tool instances are stateless — the per-request ToolContext is passed
+# at invocation time, not construction time — so they can be built once and
+# reused across every request instead of re-instantiating the entire tool set on
+# every registry build (which happened ~10×/turn: supervisor + each sub-agent).
+@lru_cache(maxsize=1)
 def _builtin_tool_instances() -> list:
     base_registry = ToolRegistry(
         tools=[

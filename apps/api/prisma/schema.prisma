@@ -312,6 +312,8 @@ model Conversation {
 
   @@index([userId])
   @@index([agentId])
+  // Supports GET /conversations (filter by userId, order by updatedAt desc)
+  @@index([userId, updatedAt])
 }
 
 model Message {
@@ -325,6 +327,8 @@ model Message {
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId])
+  // Supports message loads ordered by createdAt within a conversation
+  @@index([conversationId, createdAt])
 }
 
 model SkillInstall {
@@ -407,6 +411,8 @@ model Workflow {
   cronDedupes              WorkflowCronDedupe[]
 
   @@index([userId])
+  // Supports GET /workflows (filter by userId, order by createdAt)
+  @@index([userId, createdAt])
 }
 
 /// One row per (workflow, UTC minute) so only one API replica runs a scheduled workflow per tick.
@@ -609,6 +615,8 @@ model Notification {
 
   @@index([userId])
   @@index([userId, read])
+  // Supports notification list ordered by createdAt desc
+  @@index([userId, createdAt])
 }
 
 model Page {
@@ -625,6 +633,8 @@ model Page {
 
   @@index([userId])
   @@index([userId, slug])
+  // Supports GET /pages (filter by userId, order by updatedAt desc)
+  @@index([userId, updatedAt])
 }
 
 model Todo {

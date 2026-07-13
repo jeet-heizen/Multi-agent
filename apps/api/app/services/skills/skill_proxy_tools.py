@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 
 from app.services.skills.gating import check_skill_eligibility
-from app.services.skills.loader import load_skill_by_name
+from app.services.skills.loader import load_all_skills_for_user, load_skill_by_name
 from app.tools.registry import ToolRegistry
 from app.tools.types import ToolContext
 
@@ -56,9 +56,13 @@ async def build_skill_proxy_tools(
     ctx: ToolContext,
     base_registry: ToolRegistry,
 ) -> list[SkillProxyTool]:
+    # Load the full skill set once and index by name, rather than calling
+    # load_skill_by_name per enabled skill (which re-scanned every skill from
+    # disk each time — O(enabled × total) blocking reads).
+    skills_by_name = {s.name: s for s in await load_all_skills_for_user(user_id=user_id)}
     tools: list[SkillProxyTool] = []
     for skill_name in sorted(enabled_skill_names):
-        skill = await load_skill_by_name(user_id=user_id, skill_name=skill_name)
+        skill = skills_by_name.get(skill_name)
         if skill is None:
             continue
         if not skill.enabled:
