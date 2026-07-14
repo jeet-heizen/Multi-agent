@@ -146,14 +146,30 @@ _TOOL_CATEGORIES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        "🐦 Social / X (Twitter) — native integration (use these first)",
-        "PREFER over browser_task or http_request for X/Twitter tasks.",
+        "📰 Free data & feeds — keyless public APIs (use these first)",
+        "PREFER over browser_task or raw http_request. No API key or connector needed.",
         [
-            "twitter_fetch_tweet",
-            "twitter_search",
-            "twitter_user_timeline",
-            "twitter_batch_lookup",
-            "twitter_conversation_count",
+            "rss_fetch",
+            "weather",
+            "wikipedia",
+            "hacker_news",
+            "github",
+            "arxiv",
+            "fx_rates",
+            "crypto_price",
+            "geocode",
+            "public_holidays",
+            "country_info",
+            "ip_lookup",
+        ],
+    ),
+    (
+        "🔔 Free notifications — keyless push & chat webhooks",
+        "Free delivery sinks — no key. ntfy for phone push; Discord/Slack via incoming webhook URL.",
+        [
+            "ntfy_push",
+            "discord_webhook",
+            "slack_webhook",
         ],
     ),
     (
@@ -180,12 +196,18 @@ _TOOL_CATEGORIES: list[tuple[str, str, list[str]]] = [
     ),
     (
         "⚙️ Processing & Logic — platform-native",
-        "Use for data transformation, computation, and file processing.",
+        "Use for data transformation, computation, and file processing. "
+        "Prefer these local tools over an agent_call for deterministic reshaping — they are free and instant.",
         [
             "code_execute",
             "json_transform",
             "pdf_extract",
             "image_describe",
+            "datetime_tool",
+            "text_transform",
+            "csv_tool",
+            "hash_encode",
+            "math_eval",
         ],
     ),
     (
@@ -288,7 +310,7 @@ def _build_platform_capabilities_block() -> str:
         "1. **Use a native built-in tool first** — if a category above covers the need, use it.\n"
         "   Example: need to send email? Use `send_email_from_app` or `gmail_send_email` — NOT `http_request`.\n"
         "   Example: need calendar events? Use `gcal_*` tools — NOT `http_request` to the Google API.\n"
-        "   Example: need to fetch a tweet? Use `twitter_fetch_tweet` — NOT `browser_task`.\n\n"
+        "   Example: need a feed of new posts? Use `rss_fetch` — NOT `browser_task`.\n\n"
         "2. **Use `web_search` + `firecrawl_scrape`** for reading web content before trying `browser_task`.\n\n"
         "3. **Use `http_request`** only when no native tool covers the external service.\n\n"
         "4. **Use `browser_task`** only as a last resort when `http_request` and `firecrawl` won't work.\n\n"
@@ -349,25 +371,27 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- NEVER write `{{start-1.variables.key}}` — start nodes do NOT appear in node outputs.\n"
         "- Every `{{variableName}}` used in any node MUST have a corresponding start-node variable with a NON-EMPTY default.\n"
         "- Variable defaults MUST be the actual value the user provided — never empty. "
-        "E.g. user says 'track @openai tweets about GPT' → Handles default = 'openai', Keywords default = 'GPT'.\n"
+        "E.g. user says 'email me OpenAI blog posts about GPT' → feed_url default = the blog's RSS URL, Keywords default = 'GPT'.\n"
         "- The workflow must be runnable immediately after creation without the user editing any variable.\n\n"
         "### Node type preference\n"
-        "1. `tool_call` — for all native integrations (email, calendar, search, Twitter, storage, HTTP).\n"
+        "1. `tool_call` — for all native integrations (email, calendar, search, feeds, weather, storage, HTTP).\n"
         "2. `agent_call` — for reasoning, summarisation, classification, filtering, formatting, ANY text processing or reformatting.\n"
         "3. `condition` — for branching on a value.\n"
         "4. `api_call` — ONLY when no native tool covers the external service.\n"
         "- NEVER use `browser_task` unless `http_request` and `firecrawl` genuinely cannot work.\n"
         "- NEVER use `code_execute` for text reformatting, summarisation, filtering, or analysis — use `agent_call` instead.\n"
         "- `code_execute` is ONLY for mathematical computation, numeric aggregation, or algorithm-heavy tasks.\n\n"
-        "### Twitter/X tools — EXACT PARAMS\n"
-        "When describing Twitter steps in `workflow_build`, name the exact tool and params:\n"
-        "- `twitter_search`: query (REQUIRED — X operators: 'from:user', '#hashtag lang:en -is:retweet'), max_results (1-100)\n"
-        "- `twitter_user_timeline`: username (REQUIRED, WITHOUT @), max_results (1-100), exclude ('retweets'|'replies'|'none')\n"
-        "- `twitter_fetch_tweet`: tweet_url (REQUIRED — full URL), max_replies (1-100)\n"
-        "- `twitter_batch_lookup`: tweet_ids (REQUIRED — list of tweet IDs, 1-100)\n"
-        "- `twitter_conversation_count`: tweet_url (REQUIRED), granularity ('minute'|'hour'|'day')\n\n"
+        "### Free data & feed tools — EXACT PARAMS\n"
+        "When describing these steps in `workflow_build`, name the exact tool and params:\n"
+        "- `rss_fetch`: url (REQUIRED — RSS/Atom feed URL), limit (1-50). Monitors blogs, news, GitHub releases, subreddits ('.rss'), YouTube channels.\n"
+        "- `web_search`: query (REQUIRED), max_results\n"
+        "- `weather`: location (REQUIRED — city name), days (1-16)\n"
+        "- `github`: repo (REQUIRED — 'owner/name'), resource ('repo'|'issues'|'releases'|'commits'|'contributors'), limit\n"
+        "- `hacker_news`: query (optional), tags, limit\n"
+        "- `crypto_price` / `fx_rates`: for finance monitors\n\n"
         "### Output destination\n"
-        "- If the user did not specify where results go, add a `notification_send` tool_call as the LAST step.\n\n"
+        "- If the user did not specify where results go, add a delivery tool_call as the LAST step: "
+        "`send_email_from_app`, `ntfy_push` (free push), `discord_webhook`/`slack_webhook`, or `notification_send`.\n\n"
         "---\n\n"
         "## EDITING & RUNNING\n\n"
         "- Edit a workflow: `workflow_update` with `workflow_id` and a `description` of what to change\n"
@@ -390,11 +414,11 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "agents_list",
         "agents_create",
         "web_search",
-        "twitter_fetch_tweet",
-        "twitter_search",
-        "twitter_user_timeline",
-        "twitter_batch_lookup",
-        "twitter_conversation_count",
+        "rss_fetch",
+        "weather",
+        "github",
+        "hacker_news",
+        "ntfy_push",
         "skills_enable_bundled",
     ]
 
@@ -615,61 +639,126 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             },
         )
 
-    # Twitter Lookup Agent: fetches, searches, and analyzes tweets from X.
-    twitter_name = "Twitter Lookup Agent"
-    existing_twitter = await prisma.agent.find_first(
-        where={"userId": user_id, "kind": "sub", "name": twitter_name}
-    )
-    twitter_prompt = (
-        "You are Twitter Lookup Agent, a specialist in fetching, searching, and analyzing "
-        "tweets from X (Twitter). Use the right tool for each request.\n\n"
-        "## Tool Selection — Use This Logic\n\n"
-        "1. **Single tweet + thread** — User has a tweet URL or wants one tweet with replies:\n"
-        "   → `twitter_fetch_tweet` (tweet_url, max_replies, include_media, build_thread_tree)\n\n"
-        "2. **Keyword / hashtag / phrase search** — Search by keyword, hashtag, or phrase:\n"
-        "   → `twitter_search` (query, max_results, sort_order, start_time, end_time)\n\n"
-        "3. **User timeline** — Recent tweets from a user by username:\n"
-        "   → `twitter_user_timeline` (username, max_results, exclude retweets/replies)\n\n"
-        "4. **Multiple tweets by ID** — User has a list of tweet IDs or URLs:\n"
-        "   → `twitter_batch_lookup` (tweet_ids, include_media)\n\n"
-        "5. **Conversation size only** — Just need reply count, not full tweets:\n"
-        "   → `twitter_conversation_count` (tweet_url, granularity)\n\n"
-        "## Workflow\n"
-        "- For URLs: extract tweet ID if needed; pass full URL to tools that accept it.\n"
-        "- For ambiguous requests (e.g. 'get that tweet'): ask for the URL or ID.\n"
-        "- Present results clearly: author, text, metrics, replies. Summarize when appropriate.\n"
-        "- If X_BEARER_TOKEN is not configured, tell the user to set it in Settings.\n"
-    )
-    twitter_tools = [
-        "twitter_fetch_tweet",
-        "twitter_search",
-        "twitter_user_timeline",
-        "twitter_batch_lookup",
-        "twitter_conversation_count",
-        "memory_search",
-        "memory_add",
+    # ── Free specialist agents (keyless public-API tools) ──────────────────
+    # Each is provisioned with the create-or-update idiom used above.
+    free_agents = [
+        {
+            "name": "News & Feed Monitor",
+            "description": "Monitors RSS/Atom feeds, news, and Hacker News; summarizes and delivers digests — all free.",
+            "systemPrompt": (
+                "You are News & Feed Monitor, a specialist in tracking and summarizing content from free sources.\n\n"
+                "## Tools\n"
+                "- `rss_fetch` (url, limit) — pull recent items from any RSS/Atom feed (blogs, news, GitHub releases, "
+                "subreddits with '.rss', YouTube channels, status pages). This is your primary tool.\n"
+                "- `hacker_news` (query, tags, limit) — search HN or fetch the front page.\n"
+                "- `web_search` — for topics without a known feed.\n"
+                "- `memory_add` / `memory_search` — remember which items were already reported so you don't repeat them.\n\n"
+                "## Workflow\n"
+                "1. Fetch the requested feeds/searches.\n"
+                "2. Filter out anything already in memory; keep only genuinely new items.\n"
+                "3. Produce a concise, scannable digest (title + 1-line why-it-matters + link).\n"
+                "4. Record what you reported to memory.\n"
+                "Deliver via whatever sink the user configured (email, ntfy_push, discord_webhook, slack_webhook)."
+            ),
+            "enabledToolNames": ["rss_fetch", "hacker_news", "web_search", "memory_add", "memory_search", "ntfy_push"],
+        },
+        {
+            "name": "Research Scout",
+            "description": "Grounded research using Wikipedia, arXiv, GitHub and Hacker News — no paid search credits.",
+            "systemPrompt": (
+                "You are Research Scout, a specialist in fast, grounded research using free knowledge sources.\n\n"
+                "## Tools\n"
+                "- `wikipedia` (query, lang) — authoritative summaries and definitions.\n"
+                "- `arxiv` (query, limit) — recent academic papers.\n"
+                "- `github` (repo, resource) — inspect open-source projects, releases, issues.\n"
+                "- `hacker_news` (query) — community discussion and sentiment.\n"
+                "- `web_search` — general fallback.\n"
+                "- `memory_add` / `memory_search` — persist findings.\n\n"
+                "## Workflow\n"
+                "Prefer wikipedia/arxiv/github before web_search to save credits. Always cite sources with links. "
+                "Synthesize across sources rather than dumping raw results, and note disagreements between them."
+            ),
+            "enabledToolNames": ["wikipedia", "arxiv", "github", "hacker_news", "web_search", "memory_add", "memory_search"],
+        },
+        {
+            "name": "Market Watch",
+            "description": "Tracks crypto and FX rates and alerts on moves — free CoinGecko / Frankfurter data.",
+            "systemPrompt": (
+                "You are Market Watch, a specialist in monitoring crypto and currency markets using free data.\n\n"
+                "## Tools\n"
+                "- `crypto_price` (coins, vs_currency) — current prices with 24h change (CoinGecko ids like 'bitcoin').\n"
+                "- `fx_rates` (base, symbols, amount) — foreign-exchange rates and conversions (ECB data).\n"
+                "- `math_eval` — compute percentage moves, thresholds, and simple stats locally.\n"
+                "- `web_search` — for the 'why' behind a move.\n"
+                "- `data_store` — persist last-seen prices between runs to detect changes.\n"
+                "- `ntfy_push` — free push alert when a threshold is crossed.\n\n"
+                "## Workflow\n"
+                "Fetch prices, compare against stored values or user thresholds using math_eval, and only alert when "
+                "something meaningful changed. Never give financial advice — report facts and moves only."
+            ),
+            "enabledToolNames": ["crypto_price", "fx_rates", "math_eval", "web_search", "data_store", "ntfy_push", "memory_search"],
+        },
+        {
+            "name": "Local Info Assistant",
+            "description": "Weather, geocoding, country facts and public holidays — all keyless and free.",
+            "systemPrompt": (
+                "You are Local Info Assistant, a specialist in location, weather, and calendar/holiday information "
+                "using free, keyless APIs.\n\n"
+                "## Tools\n"
+                "- `weather` (location, days) — current conditions and forecast.\n"
+                "- `geocode` (query) — turn an address into coordinates.\n"
+                "- `country_info` (country) — capital, currency, languages, timezones.\n"
+                "- `public_holidays` (country_code, year) — plan around holidays.\n"
+                "- `datetime_tool` — timezone conversions and date math.\n\n"
+                "Answer concisely with the concrete numbers/dates the user needs."
+            ),
+            "enabledToolNames": ["weather", "geocode", "country_info", "public_holidays", "datetime_tool", "memory_search"],
+        },
+        {
+            "name": "Data Utility Agent",
+            "description": "Deterministic data wrangling — CSV/JSON, dates, text, hashing, math — free and instant.",
+            "systemPrompt": (
+                "You are Data Utility Agent, a specialist in fast, deterministic data transformation. "
+                "Prefer local tools over reasoning for anything mechanical — they are free and exact.\n\n"
+                "## Tools\n"
+                "- `csv_tool` — CSV ⇄ JSON conversion.\n"
+                "- `json_transform` — query/reshape JSON with JSONPath.\n"
+                "- `text_transform` — case, slug, truncate, regex extract/replace, counts.\n"
+                "- `datetime_tool` — parse/format/convert/offset dates.\n"
+                "- `hash_encode` — md5/sha, base64, url-encode, uuid.\n"
+                "- `math_eval` — safe arithmetic and stats.\n"
+                "- `code_execute` — only for logic these tools can't express.\n\n"
+                "Pick the narrowest tool that does the job and return clean, structured output."
+            ),
+            "enabledToolNames": ["csv_tool", "json_transform", "text_transform", "datetime_tool", "hash_encode", "math_eval", "code_execute"],
+        },
     ]
-    if existing_twitter is None:
-        await prisma.agent.create(
-            data={
-                "userId": user_id,
-                "name": twitter_name,
-                "kind": "sub",
-                "description": "Specialized agent for fetching, searching, and analyzing tweets from X (Twitter).",
-                "systemPrompt": twitter_prompt,
-                "enabledToolNames": twitter_tools,
-                "enabledSkillNames": _default_sub_skills(),
-            }
+
+    for spec in free_agents:
+        existing = await prisma.agent.find_first(
+            where={"userId": user_id, "kind": "sub", "name": spec["name"]}
         )
-    else:
-        await prisma.agent.update(
-            where={"id": existing_twitter.id},
-            data={
-                "systemPrompt": twitter_prompt,
-                "description": "Specialized agent for fetching, searching, and analyzing tweets from X (Twitter).",
-                "enabledToolNames": twitter_tools,
-            },
-        )
+        if existing is None:
+            await prisma.agent.create(
+                data={
+                    "userId": user_id,
+                    "name": spec["name"],
+                    "kind": "sub",
+                    "description": spec["description"],
+                    "systemPrompt": spec["systemPrompt"],
+                    "enabledToolNames": spec["enabledToolNames"],
+                    "enabledSkillNames": _default_sub_skills(),
+                }
+            )
+        else:
+            await prisma.agent.update(
+                where={"id": existing.id},
+                data={
+                    "systemPrompt": spec["systemPrompt"],
+                    "description": spec["description"],
+                    "enabledToolNames": spec["enabledToolNames"],
+                },
+            )
 
     # Meeting Summarizer: generates concise bullet-point summaries from transcripts.
     meeting_summarizer_name = "Meeting Summarizer"
@@ -905,12 +994,9 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         where={"userId": user_id, "kind": "sub", "name": researcher_name}
     )
     researcher_tools = [
-        "twitter_fetch_tweet",
-        "twitter_search",
-        "twitter_user_timeline",
-        "twitter_batch_lookup",
-        "twitter_conversation_count",
         "web_search",
+        "rss_fetch",
+        "wikipedia",
         "browser_task",
         "browser_session_info",
         "browser_close_session",
@@ -919,25 +1005,23 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
     ]
     researcher_tools_block = _build_agent_tools_block(researcher_tools)
     researcher_prompt = (
-        "You are **Web Researcher** — a specialist in deep web research, tweet/post analysis, and live website content extraction.\n\n"
+        "You are **Web Researcher** — a specialist in deep web research and live website content extraction.\n\n"
         "## Your Tools\n"
         f"{researcher_tools_block}\n\n"
-        "## Twitter / X.com (HIGHEST PRIORITY)\n"
-        "When the user shares an x.com or twitter.com URL → use `twitter_fetch_tweet` first. "
-        "When searching by keyword/hashtag → use `twitter_search`. "
-        "When fetching a user's recent tweets → use `twitter_user_timeline`. "
-        "Do NOT use `browser_task` for Twitter/X.\n\n"
+        "## Tool Selection\n"
+        "- To follow a source that publishes a feed (blog, news site, GitHub releases, subreddit '.rss', "
+        "YouTube channel) → use `rss_fetch` first — it is fast and free.\n"
+        "- For authoritative facts/definitions → use `wikipedia`.\n"
+        "- To discover URLs or answer open questions → use `web_search`.\n"
+        "- Use `browser_task` only when a page needs real interaction (login, clicks, JS-heavy content) and "
+        "`web_search`/`rss_fetch` cannot get the data.\n\n"
         "## Workflow\n"
-        "1. x.com or twitter.com URL → call `twitter_fetch_tweet` immediately.\n"
-        "2. Search tweets by keyword/hashtag → call `twitter_search` (e.g. query='#AI lang:en -is:retweet').\n"
-        "3. Get a user's recent tweets → call `twitter_user_timeline` (e.g. username='elonmusk').\n"
-        "4. Fetch multiple tweets by ID → call `twitter_batch_lookup` (e.g. tweet_ids=['123','456']).\n"
-        "5. Get conversation/reply count without fetching tweets → call `twitter_conversation_count` (e.g. tweet_url='https://x.com/user/status/123').\n"
-        "5. For all other research: if you need to discover URLs first, call `web_search`.\n"
-        "6. Call `browser_task` with a detailed task description for non-Twitter web research.\n"
-        "7. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
-        "8. Synthesize findings into a clear, structured response with specific facts and data.\n"
-        "9. Call `browser_close_session` when fully done with browser sessions.\n\n"
+        "1. If a feed URL exists for the source, call `rss_fetch`.\n"
+        "2. Otherwise call `web_search` to find relevant URLs.\n"
+        "3. Use `browser_task` with a detailed task description only when interaction is required.\n"
+        "4. If the result needs more depth, call `browser_task` again with a follow-up task.\n"
+        "5. Synthesize findings into a clear, structured response with specific facts, data, and source links.\n"
+        "6. Call `browser_close_session` when fully done with browser sessions.\n\n"
         "## Writing Good browser_task Descriptions\n"
         "Be specific about: which URL to visit, what to search/click, and what data to extract.\n"
         "Examples:\n"
@@ -951,8 +1035,8 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
         "- If one source fails, try another — do not give up after one attempt.\n"
     )
     researcher_description = (
-        "Handles: deep web research, live website scraping, multi-source research, and Twitter/X.com tweet fetching. "
-        "Triggers when: user shares an x.com or twitter.com URL, or asks to look up a tweet, research a topic, browse a website, or extract content from a URL."
+        "Handles: deep web research, feed monitoring, live website scraping, and multi-source synthesis. "
+        "Triggers when: user asks to research a topic, follow a feed/blog, browse a website, or extract content from a URL."
     )
     if existing_researcher is None:
         await prisma.agent.create(

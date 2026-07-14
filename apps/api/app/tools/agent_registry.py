@@ -3,7 +3,6 @@ from __future__ import annotations
 from prisma.models import Agent
 
 from app.services.agent_tooling_service import get_agent_tooling
-from app.services.notion_nango_actions_catalog import build_notion_action_tools
 from app.services.skills.skill_proxy_tools import build_skill_proxy_tools
 from app.services.user_tool_service import get_user_tools_by_names
 from app.tools.dynamic import UserToolScriptTool, UserToolWebhookTool
@@ -46,11 +45,7 @@ async def build_registry_for_agent(*, agent: Agent, ctx: ToolContext) -> ToolReg
                 )
             )
 
-    nango_tools = await build_notion_action_tools(
-        enabled_tool_names=set(tooling.enabled_tool_names)
-    )
-
-    combined_tools = base_tools + custom_tool_instances + nango_tools
+    combined_tools = base_tools + custom_tool_instances
     combined_registry = ToolRegistry(tools=combined_tools)
 
     skill_tools = await build_skill_proxy_tools(

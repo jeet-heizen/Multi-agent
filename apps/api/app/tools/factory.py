@@ -63,12 +63,31 @@ from app.tools.builtin.skills_tools import (
     SkillsReadResourceTool,
 )
 from app.tools.builtin.telegram_tools import TelegramSendMessageTool
-from app.tools.builtin.twitter_tools import (
-    TwitterBatchLookupTool,
-    TwitterConversationCountTool,
-    TwitterFetchTweetTool,
-    TwitterSearchTool,
-    TwitterUserTimelineTool,
+from app.tools.builtin.feeds_tools import RssFetchTool
+from app.tools.builtin.local_util_tools import (
+    CsvTool,
+    DatetimeTool,
+    HashEncodeTool,
+    MathEvalTool,
+    TextTransformTool,
+)
+from app.tools.builtin.web_data_tools import (
+    ArxivTool,
+    CountryInfoTool,
+    CryptoPriceTool,
+    FxRatesTool,
+    GeocodeTool,
+    GithubTool,
+    HackerNewsTool,
+    IpLookupTool,
+    PublicHolidaysTool,
+    WeatherTool,
+    WikipediaTool,
+)
+from app.tools.builtin.webhook_notify_tools import (
+    DiscordWebhookTool,
+    NtfyPushTool,
+    SlackWebhookTool,
 )
 from app.tools.builtin.user_db_tools import (
     DbAggregateTool,
@@ -176,11 +195,29 @@ def _builtin_tool_instances() -> list:
             DbRecordUpsertTool(),
             DbRecordsQueryTool(),
             DbAggregateTool(),
-            TwitterFetchTweetTool(),
-            TwitterSearchTool(),
-            TwitterUserTimelineTool(),
-            TwitterBatchLookupTool(),
-            TwitterConversationCountTool(),
+            # Free public-API data tools (no key, no connector)
+            WeatherTool(),
+            WikipediaTool(),
+            HackerNewsTool(),
+            GithubTool(),
+            ArxivTool(),
+            FxRatesTool(),
+            CryptoPriceTool(),
+            GeocodeTool(),
+            PublicHolidaysTool(),
+            CountryInfoTool(),
+            IpLookupTool(),
+            RssFetchTool(),
+            # Free keyless notification sinks
+            NtfyPushTool(),
+            DiscordWebhookTool(),
+            SlackWebhookTool(),
+            # Pure-local utility tools (no network)
+            DatetimeTool(),
+            TextTransformTool(),
+            CsvTool(),
+            HashEncodeTool(),
+            MathEvalTool(),
         ]
     )
     invoke = SkillsInvokeCommandTool(registry=base_registry)

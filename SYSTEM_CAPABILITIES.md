@@ -517,203 +517,144 @@
 
 ---
 
-### Social Media (X/Twitter)
+### Free Data & Feeds (keyless public APIs — no key, no connector)
 
-#### `twitter_fetch_tweet`
+All tools in this group hit free public endpoints. No API key, no OAuth, no connector. Prefer these over `browser_task` or raw `http_request`.
 
-- **Description:** Fetch tweet and top replies from X.com
+#### `rss_fetch`
+
+- **Description:** Fetch and parse an RSS 2.0 or Atom feed. The core primitive for event-driven content pipelines (blogs, news, GitHub releases, subreddits via `.rss`, YouTube channels, podcasts, status pages).
 - **Parameters:**
 
-  | Name                   | Type    | Required | Constraints       | Description          |
-  | ---------------------- | ------- | -------- | ----------------- | -------------------- |
-  | `tweet_url`            | string  | Yes      | —                 | Tweet URL            |
-  | `max_replies`          | integer | No       | 1-100, default 20 | Max replies          |
-  | `max_reply_pages`      | integer | No       | 1-10, default 1   | Max reply pages      |
-  | `include_media`        | boolean | No       | —                 | Include media        |
-  | `include_polls`        | boolean | No       | —                 | Include polls        |
-  | `include_quoted_tweet` | boolean | No       | —                 | Include quotes       |
-  | `reply_filters`        | object  | No       | —                 | Reply filter options |
-  | `build_thread_tree`    | boolean | No       | —                 | Build reply tree     |
-  | `include_reply_count`  | boolean | No       | —                 | Include reply count  |
+  | Name    | Type    | Required | Constraints        | Description              |
+  | ------- | ------- | -------- | ------------------ | ------------------------ |
+  | `url`   | string  | Yes      | feed URL           | RSS/Atom feed URL        |
+  | `limit` | integer | No       | 1-50, default 10   | Max items to return      |
 
-- **Output:** `{tweet, replies, rate_limit}`
-- **Requires:** `X_BEARER_TOKEN`
-- **File:** `apps/api/app/tools/builtin/twitter_tools.py`
+- **Output:** `{feed: {title, description, link}, count, items: [{title, link, published, summary, author}]}`
+- **File:** `apps/api/app/tools/builtin/feeds_tools.py`
 
-#### `twitter_search`
+#### `weather`
 
-- **Description:** Search for tweets on X.com
-- **Parameters:**
+- **Description:** Current weather + multi-day forecast for a place by name (Open-Meteo).
+- **Parameters:** `location` (string, required — city/place), `days` (integer, 1-16, default 3).
+- **Output:** `{location, current, daily, ...}`
+- **File:** `apps/api/app/tools/builtin/web_data_tools.py`
 
-  | Name          | Type    | Required | Constraints | Description     |
-  | ------------- | ------- | -------- | ----------- | --------------- |
-  | `query`       | string  | Yes      | —           | Search query    |
-  | `max_results` | integer | No       | 1-100       | Max results     |
-  | `lang`        | string  | No       | —           | Language filter |
+#### `wikipedia`
 
-- **Output:** `{tweets, rate_limit}`
-- **Requires:** `X_BEARER_TOKEN`
-- **File:** `apps/api/app/tools/builtin/twitter_tools.py`
+- **Description:** Concise Wikipedia summary + page URL for a topic (Wikimedia REST).
+- **Parameters:** `query` (string, required), `lang` (string, default `en`).
+- **Output:** `{title, description, extract, url}`
 
-#### `twitter_user_timeline`
+#### `hacker_news`
 
-- **Description:** Get recent tweets from a user
-- **Parameters:**
+- **Description:** Search Hacker News or fetch the front page (Algolia HN API).
+- **Parameters:** `query` (string, optional), `tags` (string, default `story`), `limit` (1-50, default 10).
+- **Output:** `{count, results: [{title, url, points, author, num_comments, hn_url}]}`
 
-  | Name          | Type    | Required | Constraints | Description     |
-  | ------------- | ------- | -------- | ----------- | --------------- |
-  | `user_id`     | string  | Yes      | —           | Twitter user ID |
-  | `max_results` | integer | No       | 1-100       | Max results     |
+#### `github`
 
-- **Output:** `{tweets}`
-- **Requires:** `X_BEARER_TOKEN`
-- **File:** `apps/api/app/tools/builtin/twitter_tools.py`
+- **Description:** Public GitHub repo data — metadata, issues, releases, commits, contributors (public REST, 60/hr).
+- **Parameters:** `repo` (string, required — `owner/name`), `resource` (`repo`|`issues`|`releases`|`commits`|`contributors`), `limit` (1-50).
+- **Output:** varies by resource.
 
-#### `twitter_batch_lookup`
+#### `arxiv`
 
-- **Description:** Batch lookup tweets by IDs
-- **Parameters:**
+- **Description:** Search arXiv for recent papers.
+- **Parameters:** `query` (string, required), `limit` (1-25, default 5).
+- **Output:** `{count, results: [{title, authors, published, summary, url}]}`
 
-  | Name        | Type | Required | Constraints     | Description |
-  | ----------- | ---- | -------- | --------------- | ----------- |
-  | `tweet_ids` | list | Yes      | List of strings | Tweet IDs   |
+#### `fx_rates`
 
-- **Output:** `{tweets}`
-- **Requires:** `X_BEARER_TOKEN`
-- **File:** `apps/api/app/tools/builtin/twitter_tools.py`
+- **Description:** Foreign-exchange rates and conversion (Frankfurter / ECB).
+- **Parameters:** `base` (3-letter code, default `USD`), `symbols` (comma-separated codes), `amount` (float, default 1).
+- **Output:** `{base, amount, date, rates}`
 
-#### `twitter_conversation_count`
+#### `crypto_price`
 
-- **Description:** Get total reply count for a conversation
-- **Parameters:**
+- **Description:** Current crypto prices with 24h change (CoinGecko free).
+- **Parameters:** `coins` (comma-separated CoinGecko ids, e.g. `bitcoin,ethereum`), `vs_currency` (default `usd`).
+- **Output:** `{vs_currency, prices}`
 
-  | Name              | Type   | Required | Constraints | Description           |
-  | ----------------- | ------ | -------- | ----------- | --------------------- |
-  | `conversation_id` | string | Yes      | —           | Conversation/tweet ID |
+#### `geocode`
 
-- **Output:** `{count}`
-- **Requires:** `X_BEARER_TOKEN`
-- **File:** `apps/api/app/tools/builtin/twitter_tools.py`
+- **Description:** Address/place → latitude/longitude (OpenStreetMap Nominatim).
+- **Parameters:** `query` (string, required).
+- **Output:** `{display_name, latitude, longitude, type, address}`
+
+#### `public_holidays`
+
+- **Description:** Public holidays for a country + year (Nager.Date).
+- **Parameters:** `country_code` (ISO alpha-2, e.g. `US`), `year` (integer).
+- **Output:** `{country, year, count, holidays: [{date, localName, name}]}`
+
+#### `country_info`
+
+- **Description:** Country facts — capital, region, population, currencies, languages, timezones (REST Countries).
+- **Parameters:** `country` (name or code).
+- **Output:** `{name, capital, region, population, currencies, languages, timezones, flag}`
+
+#### `ip_lookup`
+
+- **Description:** Geolocate a public IP — city, region, country, org, coordinates (ipapi.co free).
+- **Parameters:** `ip` (string, required).
+- **Output:** `{ip, city, region, country, latitude, longitude, org, timezone}`
 
 ---
 
-### Notion (via Nango)
+### Free Notifications (keyless push & chat webhooks)
 
-#### `notion_search`
+#### `ntfy_push`
 
-- **Description:** Search all pages and databases in Notion
-- **Parameters:**
+- **Description:** Free push notification to phone/desktop via ntfy.sh — no key, no account. Subscribe to the topic in the ntfy app.
+- **Parameters:** `topic` (string, required), `message` (string, required), `title` (optional), `priority` (1-5, default 3), `tags` (optional), `server` (default `https://ntfy.sh`).
+- **Output:** `{ok, topic, server}`
+- **File:** `apps/api/app/tools/builtin/webhook_notify_tools.py`
 
-  | Name    | Type    | Required | Constraints     | Description     |
-  | ------- | ------- | -------- | --------------- | --------------- |
-  | `query` | string  | Yes      | 1-500 chars     | Search query    |
-  | `filter`| string  | No       | `page` or `database` | Filter type |
-  | `sort`  | dict    | No       | —               | Sort direction  |
+#### `discord_webhook`
 
-- **Output:** `{results: [{id, title, type, url}]}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
+- **Description:** Post a message to a Discord channel via an incoming webhook URL. No bot, no OAuth.
+- **Parameters:** `webhook_url` (string, required), `content` (string, required, ≤2000), `username` (optional).
+- **Output:** `{ok}`
 
-#### `notion_query_database`
+#### `slack_webhook`
 
-- **Description:** Query a Notion database
-- **Parameters:**
+- **Description:** Post a message to Slack via an incoming webhook URL. No OAuth app.
+- **Parameters:** `webhook_url` (string, required — `hooks.slack.com/...`), `text` (string, required).
+- **Output:** `{ok}`
 
-  | Name         | Type    | Required | Constraints | Description        |
-  | ------------ | ------- | -------- | ----------- | ------------------ |
-  | `database_id`| string  | Yes      | —           | Database ID        |
-  | `filter`    | dict    | No       | —           | Notion filter      |
-  | `sorts`     | list    | No       | —           | Sort options       |
-  | `page_size` | integer | No       | 1-100       | Results per page   |
+---
 
-- **Output:** `{results, hasMore, nextCursor}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
+### Local Utilities (no network — instant, deterministic, free)
 
-#### `notion_get_page`
+Prefer these over an `agent_call` for mechanical reshaping/formatting between nodes.
 
-- **Description:** Get a Notion page by ID
-- **Parameters:**
+#### `datetime_tool`
 
-  | Name      | Type   | Required | Constraints | Description |
-  | --------- | ------ | -------- | ----------- | ----------- |
-  | `page_id` | string | Yes      | —           | Page ID     |
+- **Description:** Date/time math locally: `now` (optionally in a timezone), `add`, `diff`, `format`, `parse`, `to_timezone`.
+- **Parameters:** `operation`, `value`, `value2`, `tz`, `days`, `hours`, `minutes`, `fmt`.
+- **File:** `apps/api/app/tools/builtin/local_util_tools.py`
 
-- **Output:** `{id, createdTime, lastEditedTime, properties, url}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
+#### `text_transform`
 
-#### `notion_create_page`
+- **Description:** String ops: `upper`/`lower`/`title`/`slug`/`trim`/`truncate`/`word_count`/`char_count`/`regex_extract`/`regex_replace`/`replace`.
+- **Parameters:** `text`, `operation`, `pattern`, `replacement`, `limit`.
 
-- **Description:** Create a new Notion page
-- **Parameters:**
+#### `csv_tool`
 
-  | Name         | Type   | Required | Constraints | Description        |
-  | ------------ | ------ | -------- | ----------- | ------------------ |
-  | `parent`     | dict   | Yes      | —           | Parent page/database|
-  | `properties` | dict  | Yes      | —           | Page properties    |
-  | `children`   | list   | No       | —           | Block children     |
+- **Description:** Convert between CSV and JSON. `parse` (CSV → row objects) or `build` (JSON array → CSV).
+- **Parameters:** `operation` (`parse`|`build`), `data`, `delimiter`.
 
-- **Output:** `{id, createdTime, url}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
+#### `hash_encode`
 
-#### `notion_update_page`
+- **Description:** `md5`/`sha1`/`sha256`, `base64_encode`/`base64_decode`, `url_encode`/`url_decode`, `uuid`.
+- **Parameters:** `text`, `operation`.
 
-- **Description:** Update a Notion page
-- **Parameters:**
+#### `math_eval`
 
-  | Name         | Type   | Required | Constraints | Description        |
-  | ------------ | ------ | -------- | ----------- | ------------------ |
-  | `page_id`    | string | Yes      | —           | Page ID            |
-  | `properties` | dict   | Yes      | —           | Properties to update|
-
-- **Output:** `{id, lastEditedTime}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
-
-#### `notion_append_blocks`
-
-- **Description:** Append blocks to a Notion page
-- **Parameters:**
-
-  | Name      | Type   | Required | Constraints | Description        |
-  | --------- | ------ | -------- | ----------- | ------------------ |
-  | `block_id`| string | Yes      | —           | Parent block ID    |
-  | `children`| list   | Yes      | —           | Blocks to append   |
-
-- **Output:** `{results, blockIds}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
-
-#### `notion_get_block_children`
-
-- **Description:** Get children of a Notion block
-- **Parameters:**
-
-  | Name      | Type    | Required | Constraints     | Description        |
-  | --------- | ------- | -------- | --------------- | ------------------ |
-  | `block_id`| string  | Yes      | —               | Block ID           |
-  | `page_size`| integer | No       | 1-100, default 100 | Max blocks      |
-
-- **Output:** `{results, hasMore, nextCursor}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
-
-#### `notion_create_database`
-
-- **Description:** Create a new Notion database
-- **Parameters:**
-
-  | Name         | Type   | Required | Constraints | Description        |
-  | ------------ | ------ | -------- | ----------- | ------------------ |
-  | `parent`     | dict   | Yes      | —           | Parent page        |
-  | `title`      | list   | Yes      | —           | Database title     |
-  | `properties` | dict   | Yes      | —           | Schema properties  |
-
-- **Output:** `{id, createdTime, url}`
-- **Requires:** Notion connection via Nango
-- **File:** `app/services/notion_nango_actions_catalog.py`
+- **Description:** Safe local math (no code execution): arithmetic `expression`, or a statistic (`sum`/`mean`/`median`/`min`/`max`/`stdev`) over `numbers`.
+- **Parameters:** `expression`, `numbers`, `operation`.
 
 ---
 
@@ -1679,11 +1620,11 @@
 | #   | Service                 | Purpose                                     | Auth/Secret                | File                                      |
 | --- | ----------------------- | ------------------------------------------- | -------------------------- | ----------------------------------------- |
 | 1   | **Google OAuth 2.0**    | Gmail, Calendar, Drive                      | OAuth 2.0 flow             | `app/services/google_oauth_service.py`    |
-| 2   | **Notion**              | Search, pages, databases via Nango         | OAuth 2.0 (Nango)          | `app/services/notion_nango_actions_catalog.py` |
-| 3   | **Slack**               | Notifications via webhooks                  | `SLACK_WEBHOOK_URL`        | `app/tools/builtin/notification_tools.py` |
-| 4   | **Discord**             | Notifications via webhooks                  | `DISCORD_WEBHOOK_URL`      | `app/tools/builtin/notification_tools.py` |
-| 5   | **Telegram**            | Bot messaging                               | Per-channel config         | `app/tools/builtin/telegram_tools.py`     |
-| 6   | **X/Twitter API v2**    | Tweet fetch, search, timeline               | `X_BEARER_TOKEN`           | `app/tools/builtin/twitter_tools.py`      |
+| 2   | **Slack**               | Notifications via webhooks                  | `SLACK_WEBHOOK_URL` / per-call webhook URL | `app/tools/builtin/notification_tools.py`, `app/tools/builtin/webhook_notify_tools.py` |
+| 3   | **Discord**             | Notifications via webhooks                  | `DISCORD_WEBHOOK_URL` / per-call webhook URL | `app/tools/builtin/notification_tools.py`, `app/tools/builtin/webhook_notify_tools.py` |
+| 4   | **Telegram**            | Bot messaging                               | Per-channel config         | `app/tools/builtin/telegram_tools.py`     |
+| 5   | **ntfy.sh**             | Free push notifications                     | None (keyless)             | `app/tools/builtin/webhook_notify_tools.py` |
+| 6   | **Free public APIs**    | Weather, RSS, Wikipedia, HN, GitHub, arXiv, FX, crypto, geocode, holidays, country, IP | None (keyless) | `app/tools/builtin/web_data_tools.py`, `app/tools/builtin/feeds_tools.py` |
 | 7   | **OpenAI**              | Chat completions, GPT-4, embeddings, vision | `OPENAI_API_KEY`           | Multiple files                            |
 | 8   | **Exa Search**          | Web search (primary)                        | `EXA_API_KEY`              | `app/tools/builtin/web_tools.py`          |
 | 9   | **Tavily Search**       | Web search (fallback)                       | `TAVILY_API_KEY`           | `app/tools/builtin/web_tools.py`          |
@@ -1703,8 +1644,11 @@ The system includes pre-configured sub-agents for specialized tasks:
 
 | Agent | Description | Tools Enabled |
 | ---- | ----------- | -------------- |
-| **Notion Manager** | Specialized in managing Notion workspaces - create, update, search, and delete data | `notion_search`, `notion_query_database`, `notion_get_page`, `notion_create_page`, `notion_update_page`, `notion_append_blocks`, `notion_get_block_children`, `notion_create_database`, `memory_search`, `memory_add` |
-| **Twitter Lookup** | Fetch, search, and analyze tweets from X (Twitter) | `twitter_fetch_tweet`, `twitter_search`, `twitter_user_timeline`, `twitter_batch_lookup`, `twitter_conversation_count`, `memory_search`, `memory_add` |
+| **News & Feed Monitor** | Track and summarize RSS/Atom feeds, news, and Hacker News; deliver digests (all free) | `rss_fetch`, `hacker_news`, `web_search`, `memory_add`, `memory_search`, `ntfy_push` |
+| **Research Scout** | Grounded research via Wikipedia, arXiv, GitHub, Hacker News — no paid search credits | `wikipedia`, `arxiv`, `github`, `hacker_news`, `web_search`, `memory_add`, `memory_search` |
+| **Market Watch** | Track crypto & FX rates and alert on moves (CoinGecko / Frankfurter) | `crypto_price`, `fx_rates`, `math_eval`, `web_search`, `data_store`, `ntfy_push`, `memory_search` |
+| **Local Info Assistant** | Weather, geocoding, country facts, public holidays — keyless | `weather`, `geocode`, `country_info`, `public_holidays`, `datetime_tool`, `memory_search` |
+| **Data Utility Agent** | Deterministic CSV/JSON, date, text, hash, and math wrangling — free and instant | `csv_tool`, `json_transform`, `text_transform`, `datetime_tool`, `hash_encode`, `math_eval`, `code_execute` |
 | **Gmail Agent** | Read, search, and send emails via Gmail | `gmail_list_emails`, `gmail_get_email`, `gmail_send_email`, `gmail_search_emails`, `send_email_from_app` |
 | **Calendar Agent** | Manage Google Calendar events | `gcal_list_events`, `gcal_get_event`, `gcal_create_event`, `gcal_update_event`, `gcal_delete_event` |
 | **Meeting Summarizer** | Generate concise bullet-point summaries from meeting transcripts | Default tools + `summarize` skill |

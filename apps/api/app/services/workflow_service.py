@@ -1797,14 +1797,10 @@ async def _execute_tool_node(
         }
 
     try:
-        from app.services.notion_nango_actions_catalog import build_notion_action_tools
         from app.tools.factory import build_tool_registry
-        from app.tools.registry import ToolRegistry
         from app.tools.types import ToolContext
 
-        base = build_tool_registry()
-        nango_tools = await build_notion_action_tools()
-        registry = ToolRegistry(tools=[*base.list_tools(), *nango_tools])
+        registry = build_tool_registry()
         ctx = ToolContext(user_id=user_id, agent_id=None, conversation_id=None)
 
         if variables is None:
