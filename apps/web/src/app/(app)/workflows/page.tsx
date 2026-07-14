@@ -2806,6 +2806,15 @@ export default function WorkflowsPage() {
     setSelectedWorkflowIds(new Set());
   }, []);
 
+  const allWorkflowsSelected = workflows.length > 0 && selectedWorkflowIds.size === workflows.length;
+  const someWorkflowsSelected = selectedWorkflowIds.size > 0 && !allWorkflowsSelected;
+
+  const toggleSelectAllWorkflows = React.useCallback(() => {
+    setSelectedWorkflowIds((prev) =>
+      prev.size === workflows.length ? new Set() : new Set(workflows.map((w) => w.id)),
+    );
+  }, [workflows]);
+
   const handleBulkSetEnabled = React.useCallback(async (enabled: boolean) => {
     const ids = Array.from(selectedWorkflowIds);
     if (ids.length === 0) return;
@@ -2920,6 +2929,17 @@ export default function WorkflowsPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {workflows.length > 0 && selectedWorkflowIds.size === 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              onClick={toggleSelectAllWorkflows}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+              Select all
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -2945,9 +2965,21 @@ export default function WorkflowsPage() {
       {/* Bulk selection action bar */}
       {selectedWorkflowIds.size > 0 && (
         <div className="flex items-center gap-2 border-b bg-muted/40 px-6 py-2">
+          <Checkbox
+            checked={allWorkflowsSelected ? true : someWorkflowsSelected ? "indeterminate" : false}
+            onCheckedChange={toggleSelectAllWorkflows}
+            aria-label={allWorkflowsSelected ? "Deselect all workflows" : "Select all workflows"}
+          />
           <span className="text-xs font-medium">
             {selectedWorkflowIds.size} selected
           </span>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+            onClick={toggleSelectAllWorkflows}
+          >
+            {allWorkflowsSelected ? "Deselect all" : `Select all ${workflows.length}`}
+          </button>
           <div className="ml-auto flex items-center gap-1.5">
             <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void handleBulkSetEnabled(true)}>
               <Power className="w-3.5 h-3.5 mr-1.5" /> Enable
