@@ -543,6 +543,7 @@ async def run_builder(
                 + (f"\nCron: {cron_expression}" if cron_expression else "")
                 + "\n\nConnect the nodes into a graph: run INDEPENDENT steps IN PARALLEL by branching them directly from the start node, and only chain a step after another when it uses that step's output (a {{nodeId.output}} reference). Add a start node (with any needed variables) and exactly one end node, and connect every final/leaf step INTO the end node so the workflow always terminates at end."
                 + "\n\nMANDATORY EMAIL RULE: every email-sending node (email_send, gmail_send_email, or send_email_from_app) MUST be immediately preceded by exactly one agent_call node that formats the content into a clean, well-structured email (subject, greeting, body, sign-off). The email node must consume that formatting agent's output for its body/subject. Insert this formatting agent if it is missing."
+                + "\n\nOUTPUT MARKING: set data.isOutput=true on the node(s) that produce the workflow's primary result — normally the final leaf action node(s) feeding into end. Do NOT mark a node whose only job is to deliver the result externally (email/notify/db sends); mark the node that generated the content instead. start, end, and condition nodes are never outputs."
             )
 
             if answers:

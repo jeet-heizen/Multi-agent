@@ -573,6 +573,8 @@ Common cron expressions:
 - "condition" — branching. data: condition (expression like `{{{{node1.output}}}} == "success"`), label. Outgoing edges use sourceHandle "true" or "false".
 - "api_call" — HTTP request. data: url, method (GET/POST/PUT/DELETE/PATCH), apiHeaders ([{{key,value}}]), bodyType (none/json/text), bodyContent, label
 
+Any action node's data may also carry `isOutput: true` to flag its result as a primary workflow output (surfaced prominently in the run view). See the "Output marking" rule below.
+
 ## Template variables — CRITICAL, READ CAREFULLY
 The template engine supports two reference syntaxes in any prompt, arg, url, or condition field:
 - `{{{{variableName}}}}` — resolves a start-node variable by its name (e.g. `{{{{domain}}}}`)
@@ -632,6 +634,14 @@ __GRAPH_JSON__
 7b. Chain nodes in series ONLY when one node consumes another's output — i.e. its prompt/args/url/condition contains a `{{{{otherNodeId.field}}}}` reference. If node B references node A, add edge A→B. If B does not reference A (or any other action node), do NOT put it after A — branch it from `start` instead.
 7c. CONVERGE to a single `end` node. Every workflow MUST contain exactly one `end` node. EVERY leaf action node (any node that no other action node depends on) MUST have an edge INTO the `end` node. The `end` node itself has NO outgoing edges. A workflow that does not terminate at `end` is a DEFECT.
 7d. `start` connects to every node that has no action-node dependency (the roots of the parallel branches). A `condition` node's "true"/"false" branches may also converge into `end`.
+
+### Output marking — set data.isOutput
+7e. Mark the node(s) that produce the workflow's primary result by setting `isOutput: true` in their `data`. This is the value a user cares about seeing when the run finishes.
+   - Typically the final leaf action node(s) — the ones feeding directly into `end`.
+   - When several independent branches each yield a meaningful result, mark each of their leaf nodes.
+   - Do NOT mark a node whose only job is to DELIVER a result externally (email_send, gmail_send_email, send_email_from_app, slack/notify sends, db_record_insert) — mark the node that GENERATED the content instead. If a generator feeds directly into such a delivery node, mark the generator.
+   - `start`, `end`, and `condition` nodes are never outputs.
+   - Preserve any `isOutput` already set on existing nodes unless the instruction says otherwise.
 
 ### MINIMAL NODES — CRITICAL
 8. Use the FEWEST nodes that correctly accomplish the task. Every node must justify its existence.
