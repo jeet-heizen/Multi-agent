@@ -368,10 +368,10 @@ function AgentCallNode({ data }: { data: NodeData }) {
       }`}
     >
       {data.isOutput && <OutputNodeBadge />}
-      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/[0.12] dark:border-indigo-400/35 dark:bg-indigo-500/[0.18]"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/12 dark:border-indigo-400/35 dark:bg-indigo-500/18"
           title="Agent"
         >
           <Bot className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-200/95" />
@@ -386,7 +386,7 @@ function AgentCallNode({ data }: { data: NodeData }) {
         </div>
         <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="source" position={Position.Bottom} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
     </div>
   );
 }
@@ -409,10 +409,10 @@ function ToolCallNode({ data }: { data: NodeData }) {
       }`}
     >
       {data.isOutput && <OutputNodeBadge />}
-      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-violet-400/30 bg-violet-500/[0.12] dark:border-violet-400/35 dark:bg-violet-500/[0.18]"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-violet-400/30 bg-violet-500/12 dark:border-violet-400/35 dark:bg-violet-500/18"
           title="Tool"
         >
           <Wrench className="h-3.5 w-3.5 text-violet-600 dark:text-violet-200/95" />
@@ -427,7 +427,7 @@ function ToolCallNode({ data }: { data: NodeData }) {
         </div>
         <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="source" position={Position.Bottom} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
     </div>
   );
 }
@@ -450,10 +450,10 @@ function ConditionNode({ data }: { data: NodeData }) {
       }`}
     >
       {data.isOutput && <OutputNodeBadge />}
-      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/[0.12] dark:border-sky-400/35 dark:bg-sky-500/[0.18]"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/12 dark:border-sky-400/35 dark:bg-sky-500/18"
           title="Condition"
         >
           <GitBranch className="h-3.5 w-3.5 text-sky-600 dark:text-sky-200/95" />
@@ -478,8 +478,8 @@ function ConditionNode({ data }: { data: NodeData }) {
           <div className="h-1 w-1 rounded-full bg-rose-400" />
         </div>
       </div>
-      <Handle type="source" position={Position.Bottom} id="true" className="!left-[30%] !h-2 !w-2 !rounded-full !border !border-background !bg-emerald-500/85" />
-      <Handle type="source" position={Position.Bottom} id="false" className="!left-[70%] !h-2 !w-2 !rounded-full !border !border-background !bg-rose-500/85" />
+      <Handle type="source" position={Position.Bottom} id="true" className="left-[30%]! h-2! w-2! rounded-full! border! border-background! bg-emerald-500/85!" />
+      <Handle type="source" position={Position.Bottom} id="false" className="left-[70%]! h-2! w-2! rounded-full! border! border-background! bg-rose-500/85!" />
     </div>
   );
 }
@@ -507,10 +507,10 @@ function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: strin
       }`}
     >
       {data.isOutput && <OutputNodeBadge />}
-      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-teal-500/[0.12] dark:border-teal-400/35 dark:bg-teal-500/[0.16]"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-teal-500/12 dark:border-teal-400/35 dark:bg-teal-500/16"
           title="HTTP"
         >
           <Globe className="h-3.5 w-3.5 text-teal-600 dark:text-teal-200/95" />
@@ -523,7 +523,7 @@ function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: strin
         </div>
         <NodeStatusBadge status={status} />
       </div>
-      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      <Handle type="source" position={Position.Bottom} className="h-2! w-2! rounded-full! border! border-background! bg-zinc-400! dark:bg-zinc-500!" />
     </div>
   );
 }
@@ -761,7 +761,7 @@ function TagInput({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap gap-1 min-h-[28px] rounded-md border bg-background p-1">
+      <div className="flex flex-wrap gap-1 min-h-7 rounded-md border bg-background p-1">
         {value.map((tag) => (
           <span
             key={tag}
@@ -1130,7 +1130,7 @@ function RunOutputSummary({
   if (outputNodes.length === 0) return null;
 
   return (
-    <div className="mx-6 mt-3 flex max-h-[24rem] flex-col rounded-lg border border-amber-500/30 bg-amber-500/[0.04]">
+    <div className="mx-6 mt-3 flex max-h-96 flex-col rounded-lg border border-amber-500/30 bg-amber-500/4">
       <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/20 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400/90">
         <Star className="h-3.5 w-3.5 fill-current" />
         Output
@@ -2055,7 +2055,7 @@ function SmartBuildPanel({
                 Describe what you want to automate. Be as detailed as you like — the builder will ask if anything is unclear.
               </p>
               <Textarea
-                className="min-h-[100px] resize-none text-sm"
+                className="min-h-25 resize-none text-sm"
                 placeholder="e.g. Every morning at 8am, fetch today's weather and top 3 tech news headlines, summarise them using an AI agent, and send me a notification"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -3404,7 +3404,7 @@ export default function WorkflowsPage() {
               <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
               Runs
               {runHistory.length > 0 && (
-                <span className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground">
+                <span className="flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground">
                   {runHistory.length}
                 </span>
               )}
@@ -3527,7 +3527,7 @@ export default function WorkflowsPage() {
                       onPaneClick={() => setSelectedNodeId(null)}
                       nodeTypes={nodeTypes}
                       fitView
-                      className="!bg-transparent"
+                      className="bg-transparent!"
                       defaultEdgeOptions={{
                         type: "smoothstep",
                         style: { strokeWidth: 1.5, stroke: "oklch(0.62 0.02 265 / 0.42)" },
@@ -3540,10 +3540,10 @@ export default function WorkflowsPage() {
                       }}
                     >
                       <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="oklch(0.55 0.025 270 / 0.3)" />
-                      <Controls className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm [&>button]:!rounded-md [&>button]:!border-border [&>button]:!bg-transparent [&>button:hover]:!bg-muted [&>button]:!text-foreground" />
+                      <Controls className="rounded-lg! border! border-border! bg-card! shadow-none! backdrop-blur-sm [&>button]:rounded-md! [&>button]:border-border! [&>button]:bg-transparent! [&>button:hover]:bg-muted! [&>button]:text-foreground!" />
                       <MiniMap
                         nodeStrokeWidth={2}
-                        className="!rounded-lg !border !border-border !bg-card !shadow-none backdrop-blur-sm"
+                        className="rounded-lg! border! border-border! bg-card! shadow-none! backdrop-blur-sm"
                       />
                     </ReactFlow>
                   </div>
@@ -4152,7 +4152,7 @@ export default function WorkflowsPage() {
             /* ═══════════════════════════════════════════════════════════════ */
             <div className="flex overflow-hidden h-full">
           {/* Run list sidebar */}
-          <div className="w-[260px] shrink-0 border-r flex flex-col">
+          <div className="w-65 shrink-0 border-r flex flex-col">
             <div className="p-3 border-b flex items-center justify-between">
               <span className="text-sm font-semibold">Runs</span>
               <span className="text-xs text-muted-foreground">{runHistory.length}</span>
@@ -4546,7 +4546,7 @@ export default function WorkflowsPage() {
                           return (
                             <div key={nodeId} className="relative pb-4">
                               {/* Connector dot on the border-left */}
-                              <div className="absolute -left-[31px] top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
+                              <div className="absolute -left-7.75 top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
 
                               <div className="rounded-lg border border-border bg-card p-3 hover:border-primary/30 transition-colors">
                                 <div className="flex items-center gap-3">
@@ -4582,7 +4582,7 @@ export default function WorkflowsPage() {
                           );
                           return pendingNodes.map((n) => (
                             <div key={n.id} className="relative pb-4 opacity-40">
-                              <div className="absolute -left-[31px] top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
+                              <div className="absolute -left-7.75 top-2.5 h-3 w-3 rounded-full border-2 border-border bg-background" />
                               <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3">
                                 <div className="flex items-center gap-3">
                                   <div className="flex size-7 items-center justify-center rounded-full bg-muted text-muted-foreground">

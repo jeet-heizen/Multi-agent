@@ -148,7 +148,7 @@ export function AppSidebar({
       onMouseLeave={handleMouseLeave}
       className={[
         "relative h-screen shrink-0 transition-[width] duration-200 ease-in-out",
-        mobileMode ? "w-full" : (collapsed ? "w-[60px]" : "w-64"),
+        mobileMode ? "w-full" : (collapsed ? "w-15" : "w-64"),
       ].join(" ")}
     >
       {/*
@@ -186,11 +186,11 @@ export function AppSidebar({
               title={mobileMode ? "Close sidebar" : (collapsed ? "Expand sidebar" : "Collapse sidebar")}
             >
               {mobileMode ? (
-                <PanelLeftClose className="size-[15px]" />
+                <PanelLeftClose className="size-3.75" />
               ) : collapsed && !hovered ? (
-                <PanelLeft className="size-[15px]" />
+                <PanelLeft className="size-3.75" />
               ) : (
-                <PanelLeftClose className="size-[15px]" />
+                <PanelLeftClose className="size-3.75" />
               )}
             </button>
           </div>
@@ -216,7 +216,7 @@ export function AppSidebar({
                         : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
                     ].join(" ")}
                   >
-                    <item.icon className="size-[18px] shrink-0" />
+                    <item.icon className="size-4.5 shrink-0" />
                     <span className={["flex-1 truncate transition-opacity duration-150", panelExpanded ? "opacity-100" : "opacity-0 w-0 overflow-hidden"].join(" ")}>
                       {item.label}
                     </span>
@@ -284,14 +284,14 @@ export function AppSidebar({
               className="flex size-9 items-center justify-center rounded-lg text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
               title="Toggle theme"
             >
-              {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+              {theme === "dark" ? <Sun className="size-4.5" /> : <Moon className="size-4.5" />}
             </button>
             <Link
               href="/settings"
               className="flex size-9 items-center justify-center rounded-lg text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
               title="Settings"
             >
-              <Settings className="size-[18px]" />
+              <Settings className="size-4.5" />
             </Link>
           </div>
         </div>
