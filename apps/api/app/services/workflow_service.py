@@ -643,11 +643,25 @@ __GRAPH_JSON__
    - `start`, `end`, and `condition` nodes are never outputs.
    - Preserve any `isOutput` already set on existing nodes unless the instruction says otherwise.
 
-### MINIMAL NODES — CRITICAL
-8. Use the FEWEST nodes that correctly accomplish the task. Every node must justify its existence.
-   - Do NOT add logging nodes, status-check nodes, pass-through nodes, or unnecessary agent_call nodes that just relay data.
-   - If a tool_call already returns the needed data, do NOT add another node to "process" or "format" it unless transformation is genuinely required.
-   - Typical complete workflow: start + 1–3 action nodes + end. Adding extra nodes is a defect.
+### OPTIMAL NODES — NOT TOO MANY, NOT TOO FEW — CRITICAL
+8. Aim for the OPTIMAL number of nodes: give each genuinely distinct STAGE of work its own node, and nothing more. Not the fewest possible, and not one node per micro-step — the right granularity.
+   - A stage is "distinct" (deserves its own node) when it uses a different tool/integration, OR is a separable unit of work worth seeing and retrying on its own (fetch → analyse/research → generate → deliver are usually distinct stages).
+   - MERGE only trivial glue: don't add logging, status-check, pass-through, or agent_call nodes that just relay data. If a tool_call already returns the needed data, don't add a node to "process" it unless real transformation is required.
+   - Do NOT cram unrelated stages into one giant agent_call just to lower the count — that hides steps and hurts observability. One node that "filters + researches + drafts" is usually better split into research and drafting.
+   - Typical multi-stage workflow: start + 2–5 action nodes + end. One or two action nodes is right for a simple task; a research-and-produce task usually lands around 3–4.
+
+### EXECUTION MODEL — ONE PASS, NO MANUAL LOOPS — CRITICAL
+8a. Each trigger fires exactly ONE top-to-bottom pass. There is NO loop-back, NO per-item graph iteration, and NO state carried between runs except what a tool explicitly reads or writes. Do NOT build a graph that simulates a loop or a state machine — that is the #1 cause of bloated graphs.
+8b. A single node already handles a whole COLLECTION. A search/list tool (e.g. gmail_search_emails, rss_fetch) returns ALL matching items at once; the next node processes every item at once. Do NOT split a collection into per-item nodes.
+8c. FORBIDDEN scaffolding nodes — NEVER create these; the work belongs inside an action node, or is handled by the trigger and a scoped tool query:
+    - "Load state" / "Save cursor" / dedup-tracking nodes — freshness comes from the trigger plus a scoped query (e.g. a gmail query like `newer_than:1d is:unread`), not a bookkeeping node.
+    - "Plan …" / "Decide steps" / "Prepare …" nodes — planning is the agent's internal job, not a graph node.
+    - "Pick one candidate" / "Get full item" / "Choose which pages to scrape" — per-item drill-down happens INSIDE one agent_call, never as separate nodes.
+8d. Split by STAGE, not by item. "search the web → choose pages → scrape → write reply" is over-split (choose/scrape are one research stage) — but so is collapsing fetch + research + generation into a single node. The optimal shape for "check inbox → answer relevant emails" is ~3 stages: fetch (tool_call gmail search) → research the answers (agent_call with web tools) → compose & create drafts (agent_call / tool_call). Each stage is one node covering the whole batch.
+
+### CONDITION NODES — RARE, ONLY FOR REAL BRANCHES
+8e. Add a `condition` node ONLY when the user explicitly wants two genuinely DIFFERENT downstream actions (e.g. "if it's urgent text me, otherwise just log it"). Most workflows need ZERO condition nodes.
+8f. NEVER use a condition for an internal judgment like "is this relevant?", "did we find any emails?", or "is the list empty?". The agent handles those cases itself by simply doing nothing when there is no match. A "Found X? → true/false" branch where one side is empty, or where both sides converge straight into `end`, is a DEFECT — remove it and let the agent no-op.
 
 ### No placeholders — MANDATORY
 9. Every tool arg, prompt, url, or condition value MUST be a real concrete value or a valid `{{{{variableName}}}}` / `{{{{nodeId.field}}}}` reference.
@@ -711,6 +725,9 @@ __GRAPH_JSON__
     model = build_chat_model(
         streaming=False,
         callbacks=[usage.handler(provider=provider, model=model_name)],
+        # Enable extended thinking so the builder reasons about the optimal graph
+        # structure (right number of nodes, parallelism, branching) before emitting JSON.
+        reasoning_effort="medium",
     )
     response = await model.ainvoke(
         [SystemMessage(content=system_prompt), HumanMessage(content=user_msg)]

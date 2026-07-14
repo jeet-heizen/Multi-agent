@@ -40,11 +40,21 @@ class ModelConfig:
     api_key: str  # pre-decrypted by the caller
 
 
+# Extended-thinking / reasoning token budgets per effort level (Anthropic).
+_ANTHROPIC_THINKING_BUDGET: dict[str, int] = {
+    "minimal": 1024,
+    "low": 1024,
+    "medium": 4096,
+    "high": 8192,
+}
+
+
 def build_chat_model(
     *,
     streaming: bool,
     config: ModelConfig | None = None,
     callbacks: list[BaseCallbackHandler] | None = None,
+    reasoning_effort: str | None = None,
 ) -> BaseChatModel:
     """
     Build a LangChain chat model.
@@ -53,6 +63,11 @@ def build_chat_model(
     environment-configured OpenAI defaults — preserving existing behavior.
 
     When `config` is provided, constructs the appropriate provider-specific model.
+
+    `reasoning_effort` enables extended thinking / reasoning when set to one of
+    "minimal" | "low" | "medium" | "high". OpenAI-family models receive it as the
+    `reasoning_effort` request param; Anthropic models receive an equivalent
+    extended-thinking budget. Leave as None to preserve default (no thinking).
     """
     if config is None:
         # Default: environment-configured OpenAI
@@ -66,12 +81,16 @@ def build_chat_model(
             # Enable it so callbacks can extract token usage and we can log costs.
             model_kwargs["stream_options"] = {"include_usage": True}
 
+        # `reasoning_effort` is a first-class ChatOpenAI field — pass it directly, NOT
+        # via model_kwargs (that collides with the known field and raises at init).
+        # For gpt-5 reasoning models langchain_openai drops the unsupported temperature.
         return ChatOpenAI(
             api_key=settings.OPENAI_API_KEY,
             model=settings.OPENAI_MODEL,
             base_url=settings.OPENAI_BASE_URL,
             streaming=streaming,
             temperature=0.1,
+            reasoning_effort=reasoning_effort,
             callbacks=callbacks,
             model_kwargs=model_kwargs,
         )
@@ -87,11 +106,13 @@ def build_chat_model(
         if streaming:
             model_kwargs["stream_options"] = {"include_usage": True}
 
+        # Pass reasoning_effort as a first-class field (see note in the config=None branch).
         return ChatOpenAI(
             api_key=api_key,
             model=model,
             streaming=streaming,
             temperature=0.1,
+            reasoning_effort=reasoning_effort,
             callbacks=callbacks,
             model_kwargs=model_kwargs,
         )
@@ -99,12 +120,19 @@ def build_chat_model(
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
+        anthropic_kwargs: dict[str, object] = {}
+        if reasoning_effort:
+            budget = _ANTHROPIC_THINKING_BUDGET.get(reasoning_effort, 4096)
+            anthropic_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+
         return ChatAnthropic(
             api_key=api_key,
             model_name=model,
             streaming=streaming,
-            temperature=0.1,
+            # Extended thinking requires temperature=1; otherwise keep it low/deterministic.
+            temperature=1.0 if reasoning_effort else 0.1,
             callbacks=callbacks,
+            **anthropic_kwargs,
         )
 
     if provider == "google":

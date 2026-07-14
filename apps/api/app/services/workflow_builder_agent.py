@@ -79,6 +79,9 @@ async def _llm_json(
     model = build_chat_model(
         streaming=False,
         callbacks=[tracker.handler(provider=provider, model=model_name)],
+        # Enable extended thinking so the builder reasons carefully about the plan
+        # (optimal node breakdown, tool choices) before emitting JSON.
+        reasoning_effort="medium",
     )
 
     def _strip_fences(raw: str) -> str:
@@ -329,13 +332,20 @@ Create a precise, executable workflow plan as JSON.
 ## Available capabilities
 {load_capabilities_markdown()}
 
-## MINIMAL NODES — CRITICAL
-- Use the FEWEST nodes possible. Every node must justify its existence.
-- Typical workflow: 1–3 action nodes. More than 4 action nodes is almost always wrong.
+## OPTIMAL NODES — NOT TOO MANY, NOT TOO FEW — CRITICAL
+- Give each genuinely distinct STAGE of work its own node — not the fewest possible, not one node per micro-step. A stage is distinct when it uses a different tool/integration or is a separable unit worth seeing and retrying on its own (fetch → research/analyse → generate → deliver are usually distinct).
+- Typical multi-stage workflow: 2–5 action nodes; a trivial task may be 1. A research-and-produce task usually lands around 3–4.
 - Do NOT add: logging nodes, status-check nodes, pass-through nodes, formatting nodes, or unnecessary agent_call nodes that just relay data. (EXCEPTION: the email-formatting rule below always applies.)
 - If a tool_call already returns the needed data, do NOT add another node to "process" or "format" it unless genuine transformation is required.
-- Combine related work into a single agent_call prompt instead of splitting into multiple agent_call nodes.
+- Do NOT cram unrelated stages into one giant agent_call just to lower the count — split "filter + research + draft" into separate research and drafting nodes.
 - NEVER add a separate "send result" node if the previous tool already delivers output (e.g. email_send already sends — no need for a notification node after it).
+
+## ONE PASS, NO MANUAL LOOPS — CRITICAL
+- Each trigger fires exactly ONE top-to-bottom pass. There is NO loop-back and NO per-item graph iteration.
+- A search/list tool (gmail search, rss_fetch, etc.) returns the WHOLE collection at once; the next node processes every item at once. Do NOT split a collection into per-item nodes.
+- FORBIDDEN scaffolding nodes (they simulate a loop the engine does not run): "load state" / "save cursor" / dedup-tracking, "plan the steps" / "prepare", "pick one candidate" / "get full item" / "choose which pages to scrape". Freshness and dedup come from the trigger plus a scoped query (e.g. gmail `newer_than:1d is:unread`), not a node.
+- condition nodes are RARE: only branch when the user wants two genuinely different downstream actions. Never add a "found X? / is it relevant?" branch — the agent handles empty/irrelevant cases by doing nothing.
+- Reference: split by STAGE not by item. "check inbox → answer relevant emails" is ~3 nodes — gmail search (tool_call) → research the answers (agent_call w/ web tools) → compose & create drafts (agent_call/tool_call) — each covering the whole batch.
 
 ## ALWAYS FORMAT EMAILS — MANDATORY RULE
 - Before ANY email-sending node (tool_call with toolName one of: email_send, gmail_send_email, send_email_from_app), you MUST insert exactly one agent_call node immediately before it that formats the message into clean, well-structured email content (clear subject, greeting, body, and sign-off; proper HTML/markdown formatting).
