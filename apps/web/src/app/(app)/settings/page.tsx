@@ -15,7 +15,6 @@ import { useAuth } from "@/features/auth/hooks/auth-context";
 import { updateProfile } from "@/features/auth/api/auth-api";
 import { deleteSecret, listSecretKeys, upsertSecret } from "@/features/settings/api/secrets-api";
 import { GoogleIntegrationCard } from "@/features/settings/components/GoogleIntegrationCard";
-import { NotionIntegrationCard } from "@/features/settings/components/NotionIntegrationCard";
 import { ChatChannelsPanel } from "@/features/settings/components/ChatChannelsPanel";
 import { apiFetch } from "@/lib/api";
 import { runtimeEnv } from "@/lib/runtime-env";
@@ -467,7 +466,6 @@ export default function SettingsPage(): React.JSX.Element {
           <h2 className="mb-4 text-lg font-semibold">Integrations</h2>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <GoogleIntegrationCard />
-            <NotionIntegrationCard />
 
             {/* Slack placeholder */}
             <Card className="border-border">

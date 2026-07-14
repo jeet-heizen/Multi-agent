@@ -168,12 +168,16 @@ TOOL_CATALOG = """
 • workflow_run(workflow_id[req], variables[opt]={}) — Run an existing workflow.
 • workflow_list() — List all workflows.
 
-=== TWITTER / X ===
-• twitter_fetch_tweet(tweet_url[req], max_replies[opt]=20) — Fetch a tweet and its replies by URL.
-• twitter_search(query[req], max_results[opt]=10) — Search tweets by keyword, hashtag.
-• twitter_user_timeline(username[req], max_results[opt]=10) — Fetch recent tweets from a user.
-• twitter_batch_lookup(tweet_ids[req], include_media[opt]=true) — Fetch up to 100 tweets by ID. Returns not_found for missing IDs.
-• twitter_conversation_count(tweet_url[req], granularity[opt]=day) — Get total tweet/reply count for a conversation without fetching tweets. Pass tweet URL.
+=== FREE DATA & FEEDS (keyless public APIs) ===
+• rss_fetch(url[req], limit[opt]=10) — Parse an RSS/Atom feed (blogs, news, GitHub releases, subreddits '.rss', YouTube).
+• weather(location[req], days[opt]=3) — Current weather + forecast for a place.
+• wikipedia(query[req], lang[opt]=en) — Concise Wikipedia summary + URL.
+• hacker_news(query[opt], tags[opt]=story, limit[opt]=10) — Search HN or fetch the front page.
+• github(repo[req], resource[opt]=repo, limit[opt]=10) — Public repo metadata, issues, releases, commits.
+• arxiv(query[req], limit[opt]=5) — Recent academic papers.
+• fx_rates(base[opt]=USD, symbols[opt], amount[opt]=1) — Currency rates/conversion.
+• crypto_price(coins[opt], vs_currency[opt]=usd) — Crypto prices with 24h change.
+• geocode(query[req]) — Address → lat/lng. public_holidays(country_code, year). country_info(country). ip_lookup(ip).
 
 === PLATFORM STATUS ===
 • chat_channels_list() — List configured chat channels (Telegram, Discord, etc.).
@@ -184,7 +188,7 @@ TOOL_CATALOG = """
 CAPABILITIES_SUMMARY = """
 PLATFORM BUILT-IN CAPABILITIES (no external API setup required):
 • Web/Research: serper_search, web_search, firecrawl_scrape, firecrawl_crawl
-• Twitter/X: twitter_fetch_tweet, twitter_search, twitter_user_timeline, twitter_batch_lookup, twitter_conversation_count
+• Free data & feeds (keyless): rss_fetch, weather, wikipedia, hacker_news, github, arxiv, fx_rates, crypto_price, geocode, public_holidays, country_info, ip_lookup
 • Gmail: gmail_list_emails, gmail_search_emails, gmail_get_email, gmail_send_email
 • Google Calendar: gcal_list_events, gcal_create_event, gcal_update_event, gcal_delete_event
 • Any HTTP REST API: http_request (GET/POST/PUT/DELETE with custom headers/body)
@@ -222,56 +226,11 @@ AVAILABLE_TOOL_NAMES = [
     "page_upsert", "page_create", "page_edit", "note_create", "note_list",
     "todo_create", "todo_list",
     "chat_channels_list", "connectors_status",
-    "twitter_fetch_tweet", "twitter_search", "twitter_user_timeline", "twitter_batch_lookup",
-    "twitter_conversation_count",
+    "rss_fetch", "weather", "wikipedia", "hacker_news", "github", "arxiv",
+    "fx_rates", "crypto_price", "geocode", "public_holidays", "country_info", "ip_lookup",
+    "ntfy_push", "discord_webhook", "slack_webhook",
+    "datetime_tool", "text_transform", "csv_tool", "hash_encode", "math_eval",
 ]
-
-
-async def _fetch_twitter_post(url: str) -> str | None:
-    """Use the X API v2 to fetch tweet text for twitter.com / x.com URLs.
-    Returns the tweet text, or None if unavailable / token not set."""
-    import re
-    import httpx
-    from app.core.settings import settings
-
-    token = getattr(settings, "X_BEARER_TOKEN", None)
-    if not token:
-        return None
-
-    # Extract tweet ID from URL patterns:
-    #   https://twitter.com/user/status/1234567890
-    #   https://x.com/user/status/1234567890
-    #   https://t.co/xxxx  (shortened — can't extract ID, skip)
-    match = re.search(r"status/(\d+)", url)
-    if not match:
-        return None
-
-    tweet_id = match.group(1)
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"https://api.twitter.com/2/tweets/{tweet_id}",
-                params={
-                    "tweet.fields": "text,created_at,author_id",
-                    "expansions": "author_id",
-                    "user.fields": "name,username",
-                },
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        if resp.status_code != 200:
-            logger.warning("X API returned %s for tweet %s", resp.status_code, tweet_id)
-            return None
-        data = resp.json()
-        tweet_text: str = data.get("data", {}).get("text", "")
-        # Attach author username if available
-        users = data.get("includes", {}).get("users", [])
-        if users:
-            username = users[0].get("username", "")
-            tweet_text = f"@{username}: {tweet_text}" if username else tweet_text
-        return tweet_text or None
-    except Exception:
-        logger.exception("X API fetch failed for tweet %s", tweet_id)
-        return None
 
 
 async def _get_telegram_channels(user_id: str) -> list[dict[str, str]]:
@@ -363,69 +322,6 @@ Rules:
             "suggested_tools": suggested_tools,
             "research_snippets": research_snippets, "scrape_warning": False, "scrape_error": None,
         }
-
-    # ---- X / Twitter: use the API instead of scraping ----
-    _is_twitter = any(d in url for d in ("twitter.com", "x.com", "t.co"))
-    if _is_twitter:
-        tweet_text = await _fetch_twitter_post(url)
-        if tweet_text:
-            post_content = tweet_text
-            title = ""
-            scrape_warning = False
-            scrape_warning_reason = None
-            # Skip straight to LLM analysis
-            sys_p = f"""You are a technical analyst for an AI automation platform. You will receive a tweet describing something someone built or wants to build with AI agents or automation.
-
-{CAPABILITIES_SUMMARY}
-
-Your job:
-1. Identify what automation, agent, or workflow is being described (2-4 sentences).
-2. List the external platforms/services/APIs mentioned or implied.
-3. Determine if web research is needed — ONLY for platforms NOT in BUILT-IN CAPABILITIES.
-4. If research is needed, generate 1-2 targeted search queries.
-5. List 2-5 built-in tool names that would directly implement this.
-
-Return ONLY valid JSON — no markdown fences:
-{{
-  "analysis": "<2-4 sentence summary>",
-  "detected_platforms": ["Platform1"],
-  "needs_research": true|false,
-  "research_queries": ["query"],
-  "suggested_tools": ["tool_name"]
-}}
-
-Rules:
-- needs_research: false if ALL platforms are covered by BUILT-IN CAPABILITIES. Only true for Notion, Stripe, GitHub, Airtable, Linear, etc.
-- suggested_tools: exact tool names from the catalog. Empty array if unclear."""
-            u_msg = f"Tweet URL: {url}\n\nTweet content:\n\n{post_content}"
-            raw = await _llm_call(user_id=admin_user_id, system_prompt=sys_p, user_msg=u_msg)
-            try:
-                parsed = json.loads(_fix_llm_json(raw))
-            except Exception:
-                parsed = {"analysis": f"Tweet from {url}", "detected_platforms": [], "needs_research": False, "research_queries": []}
-            analysis = parsed.get("analysis", "")
-            detected_platforms = parsed.get("detected_platforms", [])
-            needs_research = bool(parsed.get("needs_research", False))
-            research_queries = parsed.get("research_queries", [])
-            suggested_tools = parsed.get("suggested_tools", [])
-            research_snippets: list[str] = []
-            if needs_research and research_queries:
-                from app.tools.builtin.scraping_tools import SerperSearchInput, SerperSearchTool
-                ctx2 = ToolContext(user_id=admin_user_id, agent_id=None, conversation_id=None)
-                for query in research_queries[:2]:
-                    try:
-                        sr = await SerperSearchTool().run(ctx2, SerperSearchInput(query=query, num_results=3))
-                        for item in sr.get("results", [])[:3]:
-                            research_snippets.append(f"{item.get('title','')} — {item.get('snippet','')}")
-                    except Exception:
-                        pass
-            return {
-                "analysis": analysis, "post_content": post_content, "title": title,
-                "detected_platforms": detected_platforms, "needs_research": needs_research,
-                "suggested_tools": suggested_tools, "research_snippets": research_snippets,
-                "scrape_warning": False, "scrape_error": None,
-            }
-        # X API unavailable — fall through to Firecrawl/Serper
 
     # Keywords that indicate the scraped page is not the actual post content
     _BAD_CONTENT_SIGNALS = [

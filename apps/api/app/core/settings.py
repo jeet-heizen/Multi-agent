@@ -31,17 +31,6 @@ class Settings(BaseSettings):
     # Cost margin applied to LLM call costs (0.10 = 10% margin)
     COST_PER_CALL_MARGIN: float = 0.00
 
-    # X API settings
-    X_API_MARGIN: float = 0.00
-    DEFAULT_X_API_COST: float = 0.001
-    X_API_PRICING: dict[str, float] = {
-        "TWITTER_SEARCH": 0.005,
-        "TWITTER_FETCH_TWEET": 0.003,
-        "TWITTER_USER_TIMELINE": 0.003,
-        "TWITTER_BATCH_LOOKUP": 0.005,
-        "TWITTER_CONVERSATION_COUNT": 0.001,
-    }
-
     # Cost in USD per 1M tokens
     # Used for separate billing/usage analytics (not the credits system).
     MODEL_PRICING: dict[str, dict[str, tuple[float, float]]] = {
@@ -119,21 +108,9 @@ class Settings(BaseSettings):
     TUNNEL_URL: str | None = None
     google_api_key: str | None = None
 
-    # X (Twitter) API
-    X_BEARER_TOKEN: str | None = None
-
-    # Nango (OAuth + Actions)
-    NANGO_SECRET_KEY: str | None = None
-    NANGO_API_BASE_URL: str = "https://api.nango.dev"
-    NANGO_CONNECT_BASE_URL: str = "https://connect.nango.dev"
-
-    # Notion via Nango
-    NOTION_NANGO_INTEGRATION_ID: str | None = None
-
     STEEL_API_KEY: str | None = None
     STEEL_BASE_URL: str = "https://api.steel.dev"
     STEEL_SESSION_TIMEOUT: int = 900
-    X_BEARER_TOKEN: str | None = None
 
     # Meeting bot & transcription services (optional external services)
     meeting_bot_api_url: str | None = Field(default=None, alias="MEETING_BOT_API_URL")

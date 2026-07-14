@@ -189,7 +189,7 @@ Before writing your JSON answer, work through these steps mentally:
 ## What requires USER ACTION (you cannot fix it)
 - A `{{{{SECRET_NAME}}}}` placeholder that is not in the user's secrets store — user must add the secret
 - An HTTP URL that is invalid, unreachable, or returns auth errors — user must provide a working URL
-- Missing OAuth token (Google, Twitter, Slack, etc.) — user must connect the integration
+- Missing OAuth token (Google, etc.) — user must connect the integration
 - agentId references an agent that does NOT exist in the "Available agents" list — user must create that agent
 - External API rate limit or quota exceeded — user must wait or upgrade their plan
 - Permission denied by an external service — user must grant the required permission

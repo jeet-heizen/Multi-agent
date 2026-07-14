@@ -294,7 +294,7 @@ export function SocialBuildPanel(): React.JSX.Element {
               <Label htmlFor="post-url">Post URL</Label>
               <Input
                 id="post-url"
-                placeholder="https://twitter.com/... or https://linkedin.com/..."
+                placeholder="https://example.com/blog/post or any article URL"
                 value={state.url}
                 onChange={(e) => dispatch({ type: "SET_URL", url: e.target.value })}
                 onKeyDown={(e) => { if (e.key === "Enter") void handleAnalyze(); }}
@@ -343,7 +343,7 @@ export function SocialBuildPanel(): React.JSX.Element {
             <CardHeader>
               <CardTitle className="text-base">Could not scrape this page</CardTitle>
               <CardDescription>
-                {state.error ?? "This page is behind a login wall or blocks scrapers (common for Twitter/X and LinkedIn)."}
+                {state.error ?? "This page is behind a login wall or blocks scrapers (common for some social sites and LinkedIn)."}
               </CardDescription>
             </CardHeader>
             <CardContent>

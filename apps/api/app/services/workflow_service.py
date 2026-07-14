@@ -516,7 +516,7 @@ CORRECT option B (variable): start node has `{{"variables": {{"domain": "pags.ai
 WRONG: start node has `{{"variables": {{"domain": ""}}}}` and prompt uses `{{{{start-1.variables.domain}}}}`
 
 ### When to use variables vs. literals
-- Use a start-node variable when the value is something the user will want to change between runs (e.g. a domain to research, a recipient email, a search query, Twitter handles, thresholds).
+- Use a start-node variable when the value is something the user will want to change between runs (e.g. a domain to research, a recipient email, a search query, a feed URL, thresholds).
 - ALWAYS set the default_value to the concrete value the user mentioned — NEVER leave it blank or empty string.
 - If the user said "monitor @elonmusk" → variable default must be "elonmusk", NOT "".
 - If the user said "likes above 100" → variable default must be "100", NOT "".
@@ -584,13 +584,14 @@ __GRAPH_JSON__
 ### URL hygiene
 19. `url` fields and URL-like args MUST NOT be placeholders. Never use `example.com`, `localhost`, `0.0.0.0`, `YOUR_*`. Use only real URLs from the instruction or outputs of prior nodes.
 
-### Twitter/X — EXACT PARAMS
-20. Never use `api_call` or `http_request` for Twitter/X. Use only the native tools below with EXACT arg names:
-    - `twitter_search`: query (str, REQUIRED — supports X operators: 'from:user', '#hashtag', 'keyword lang:en -is:retweet'), max_results (int, 1-100, default 10), sort_order ('recency'|'relevancy')
-    - `twitter_user_timeline`: username (str, REQUIRED — WITHOUT @, e.g. 'elonmusk'), max_results (int, 1-100, default 10), exclude ('retweets'|'replies'|'none')
-    - `twitter_fetch_tweet`: tweet_url (str, REQUIRED — full URL e.g. https://x.com/user/status/123), max_replies (int, 1-100, default 20)
-    - `twitter_batch_lookup`: tweet_ids (list of str, REQUIRED — 1-100 tweet IDs)
-    - `twitter_conversation_count`: tweet_url (str, REQUIRED), granularity ('minute'|'hour'|'day')
+### Free data & feeds — EXACT PARAMS
+20. Prefer these keyless native tools over `api_call`/`http_request` for their domains, with EXACT arg names:
+    - `rss_fetch`: url (str, REQUIRED — RSS/Atom feed URL), limit (int, 1-50, default 10). Use for blogs, news, GitHub releases, subreddits ('.rss'), YouTube channels.
+    - `weather`: location (str, REQUIRED — city/place name), days (int, 1-16, default 3)
+    - `github`: repo (str, REQUIRED — 'owner/name'), resource ('repo'|'issues'|'releases'|'commits'|'contributors'), limit (int, 1-50)
+    - `hacker_news`: query (str, optional), tags (str, default 'story'), limit (int, 1-50)
+    - `wikipedia`: query (str, REQUIRED), lang (str, default 'en')
+    - `crypto_price`: coins (str — CoinGecko ids like 'bitcoin,ethereum'), vs_currency (str, default 'usd'); `fx_rates`: base, symbols, amount
 
 ### JSON DB (User Database) — EXACT PARAMS
 21. Use these tools whenever the workflow needs to SAVE, READ, UPDATE, or DELETE structured data. Each user owns named collections; a collection is like a table with a schema.

@@ -304,7 +304,7 @@ export function BuilderAgentPanel(): React.JSX.Element {
             <Label htmlFor="bp-name" className="text-xs">Name</Label>
             <Input
               id="bp-name"
-              placeholder="Twitter Workflow Builder"
+              placeholder="RSS Digest Workflow Builder"
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
               disabled={formBusy || run.running}
