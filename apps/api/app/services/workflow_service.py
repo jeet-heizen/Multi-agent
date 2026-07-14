@@ -7,9 +7,13 @@ import re
 import shlex
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
+
+# Progress callback: receives a human-readable phase label (e.g. "Searching the web…")
+# for the currently executing node, used to drive live status text in the UI.
+ProgressCb = Callable[[str], Awaitable[None]]
 
 from app.core.settings import settings
 from app.db.client import prisma
@@ -106,6 +110,77 @@ async def _get_user_timezone(user_id: str) -> str:
     tz = (user.timezone if user and user.timezone else None) or "UTC"
     # Reject the old placeholder default so users get UTC until they set a real tz
     return tz if tz != "Asia/Calcutta" else "UTC"
+
+
+def _ensure_terminal_end_node(graph: dict[str, Any]) -> dict[str, Any]:
+    """Guarantee the graph has exactly one `end` node and that every leaf node
+    (any non-`end` node with no outgoing edge) connects into it, so a run always
+    converges on and terminates at `end`. Idempotent — safe to call on any graph.
+    """
+    if not isinstance(graph, dict):
+        return graph
+    nodes = graph.get("nodes")
+    edges = graph.setdefault("edges", [])
+    if not isinstance(nodes, list) or not isinstance(edges, list):
+        return graph
+
+    end_nodes = [n for n in nodes if isinstance(n, dict) and n.get("type") == "end"]
+    if end_nodes:
+        end_node = end_nodes[0]
+        # Collapse any accidental duplicate end nodes into the first, repointing edges.
+        extra_ids = {n.get("id") for n in end_nodes[1:]}
+        if extra_ids:
+            nodes[:] = [n for n in nodes if n.get("id") not in extra_ids]
+            for e in edges:
+                if isinstance(e, dict) and e.get("target") in extra_ids:
+                    e["target"] = end_node.get("id")
+            edges[:] = [
+                e for e in edges if not (isinstance(e, dict) and e.get("source") in extra_ids)
+            ]
+    else:
+        max_y = max(
+            (
+                n.get("position", {}).get("y", 0)
+                for n in nodes
+                if isinstance(n, dict) and isinstance(n.get("position"), dict)
+            ),
+            default=0,
+        )
+        end_node = {
+            "id": "end-node",
+            "type": "end",
+            "position": {"x": 350, "y": max_y + 160},
+            "data": {"label": "End"},
+        }
+        nodes.append(end_node)
+
+    end_id = end_node.get("id")
+
+    # `end` is terminal — drop any outgoing edges from it.
+    edges[:] = [e for e in edges if not (isinstance(e, dict) and e.get("source") == end_id)]
+
+    nodes_with_outgoing = {e.get("source") for e in edges if isinstance(e, dict)}
+    existing_edge_keys = {
+        (e.get("source"), e.get("target")) for e in edges if isinstance(e, dict)
+    }
+
+    # Connect every leaf (no outgoing edge) into `end`.
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        nid = n.get("id")
+        if n.get("type") == "end" or nid == end_id:
+            continue
+        if nid in nodes_with_outgoing:
+            continue  # already flows downstream
+        if (nid, end_id) in existing_edge_keys:
+            continue
+        edges.append({"id": f"e-{nid}-{end_id}", "source": nid, "target": end_id})
+        existing_edge_keys.add((nid, end_id))
+
+    graph["nodes"] = nodes
+    graph["edges"] = edges
+    return graph
 
 
 async def _resolve_agent_ids_in_graph(graph: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -552,6 +627,12 @@ __GRAPH_JSON__
 6. Preserve existing node IDs. New node IDs: `<type>-1001`, `<type>-1002`, etc.
 7. Keep existing nodes/edges unless the instruction explicitly says to remove or replace them.
 
+### Graph structure — PARALLELISM & TERMINATION — CRITICAL
+7a. PARALLELIZE independent work. Two action nodes that do NOT depend on each other's output MUST run in parallel: connect BOTH from their common predecessor (usually the `start` node) instead of chaining them one after another. The engine executes the graph in concurrent waves, so parallel branches run at the same time and finish faster.
+7b. Chain nodes in series ONLY when one node consumes another's output — i.e. its prompt/args/url/condition contains a `{{{{otherNodeId.field}}}}` reference. If node B references node A, add edge A→B. If B does not reference A (or any other action node), do NOT put it after A — branch it from `start` instead.
+7c. CONVERGE to a single `end` node. Every workflow MUST contain exactly one `end` node. EVERY leaf action node (any node that no other action node depends on) MUST have an edge INTO the `end` node. The `end` node itself has NO outgoing edges. A workflow that does not terminate at `end` is a DEFECT.
+7d. `start` connects to every node that has no action-node dependency (the roots of the parallel branches). A `condition` node's "true"/"false" branches may also converge into `end`.
+
 ### MINIMAL NODES — CRITICAL
 8. Use the FEWEST nodes that correctly accomplish the task. Every node must justify its existence.
    - Do NOT add logging nodes, status-check nodes, pass-through nodes, or unnecessary agent_call nodes that just relay data.
@@ -705,6 +786,9 @@ __GRAPH_JSON__
     # Extract optional trigger fields before resolving the graph
     new_trigger_type: str | None = new_graph.pop("triggerType", None)
     new_cron_expression: str | None = new_graph.pop("cronExpression", None)
+
+    # Guarantee the graph always converges on a single terminal `end` node.
+    new_graph = _ensure_terminal_end_node(new_graph)
 
     # Resolve agent name placeholders
     resolved = await _resolve_agent_ids_in_graph(new_graph, user_id)
@@ -1140,6 +1224,23 @@ async def stream_workflow_run(
                             "nodeType": nodes_by_id[nid].get("type", ""),
                         }
 
+                    # Live per-node phase updates ("Ideating…", "Searching the web…") are
+                    # pushed onto this queue by the concurrently-running nodes and drained
+                    # by the wave loop below so they can be yielded to the client in order.
+                    progress_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+                    last_phase: dict[str, str] = {}
+
+                    def _make_progress_cb(node_id: str) -> ProgressCb:
+                        async def _cb(phase: str) -> None:
+                            if not phase or last_phase.get(node_id) == phase:
+                                return
+                            last_phase[node_id] = phase
+                            await progress_queue.put(
+                                {"type": "node_progress", "nodeId": node_id, "phase": phase}
+                            )
+
+                        return _cb
+
                     # Execute all nodes in this wave concurrently
                     async def _run_node(nid: str) -> tuple[str, dict[str, Any]]:
                         node = nodes_by_id[nid]
@@ -1163,6 +1264,7 @@ async def stream_workflow_run(
                                     variables=variables,
                                     workflow_name=workflow_name,
                                     run_id=run.id,
+                                    progress_cb=_make_progress_cb(nid),
                                 )
                         except Exception as exc:
                             logger.exception("Node %s execution failed (stream)", nid)
@@ -1212,7 +1314,21 @@ async def stream_workflow_run(
                         )
                         return nid, result
 
-                    results = await asyncio.gather(*[_run_node(nid) for nid in ready])
+                    # Run the wave, yielding progress events as they arrive. The gather
+                    # future completes when every node in the wave is done; until then we
+                    # drain queued phase updates (short timeout keeps it responsive without
+                    # busy-waiting).
+                    gather_fut = asyncio.gather(*[_run_node(nid) for nid in ready])
+                    while not gather_fut.done():
+                        try:
+                            ev = await asyncio.wait_for(progress_queue.get(), timeout=0.15)
+                            yield ev
+                        except TimeoutError:
+                            continue
+                    # Flush any phase updates enqueued right before completion.
+                    while not progress_queue.empty():
+                        yield progress_queue.get_nowait()
+                    results = await gather_fut
 
                     hit_end = False
                     hit_failure = False
@@ -1403,6 +1519,7 @@ async def _execute_single_node(
     variables: dict[str, Any],
     workflow_name: str | None = None,
     run_id: str | None = None,
+    progress_cb: ProgressCb | None = None,
 ) -> dict[str, Any]:
     node_type = node.get("type", "")
     if node_type in ("start", "end"):
@@ -1415,16 +1532,24 @@ async def _execute_single_node(
             variables=variables,
             workflow_name=workflow_name,
             run_id=run_id,
+            progress_cb=progress_cb,
         )
     if node_type == "tool_call":
+        if progress_cb is not None:
+            tool_name = str((node.get("data") or {}).get("toolName") or "")
+            await progress_cb(_humanize_tool_phase(tool_name))
         return await _execute_tool_node(
             user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
         )
     if node_type == "api_call":
+        if progress_cb is not None:
+            await progress_cb("Sending request…")
         return await _execute_api_call_node(
             user_id=user_id, node=node, previous_outputs=node_outputs, variables=variables
         )
     if node_type == "condition":
+        if progress_cb is not None:
+            await progress_cb("Evaluating…")
         data = node.get("data", {}) or {}
         condition_expr = data.get("condition") or ""
         cond_result = False
@@ -1659,6 +1784,45 @@ async def _resolve_agent_id(agent_id: str | None, user_id: str) -> str | None:
     return None
 
 
+def _humanize_tool_phase(tool_name: str) -> str:
+    """Map a tool name to a friendly present-tense phase label for live status text."""
+    name = (tool_name or "").lower()
+    if "search" in name or "google" in name or name.startswith("web"):
+        return "Searching the web…"
+    if "gmail" in name or "email" in name or "mail" in name:
+        return "Reading email…"
+    if "calendar" in name or "event" in name or "schedule" in name:
+        return "Checking the calendar…"
+    if "http" in name or "fetch" in name or "url" in name or "request" in name or "api" in name:
+        return "Fetching data…"
+    if "read" in name or "file" in name or "get" in name or "list" in name:
+        return "Gathering information…"
+    if "write" in name or "create" in name or "send" in name or "post" in name:
+        return "Taking action…"
+    pretty = tool_name.replace("_", " ").strip() if tool_name else ""
+    return f"Using {pretty}…" if pretty else "Working…"
+
+
+def _agent_event_to_phase(ev: dict[str, Any]) -> str | None:
+    """Translate an agent sub-event from stream_events_from_app into a phase label.
+
+    Returns None for events that shouldn't change the visible status.
+    """
+    et = ev.get("type")
+    if et == "delegate_start":
+        agent = str(ev.get("agent") or "").replace("_", " ").strip() or "a specialist"
+        return f"Delegating to {agent}…"
+    if et == "delegate_end":
+        return "Combining results…"
+    if et == "tool_start":
+        return _humanize_tool_phase(str(ev.get("tool") or ""))
+    if et == "tool_end":
+        return "Analyzing results…"
+    if et == "token":
+        return "Writing…"
+    return None
+
+
 async def _execute_agent_node(
     *,
     user_id: str,
@@ -1667,6 +1831,7 @@ async def _execute_agent_node(
     variables: dict[str, Any] | None = None,
     workflow_name: str | None = None,
     run_id: str | None = None,
+    progress_cb: ProgressCb | None = None,
 ) -> dict[str, Any]:
     data = node.get("data", {})
     raw_agent_id = data.get("agentId")
@@ -1726,9 +1891,15 @@ async def _execute_agent_node(
         )
 
         acc: list[str] = []
+        if progress_cb is not None:
+            await progress_cb("Ideating…")
         async for ev in stream_events_from_app(app, input_state):
             if ev.get("type") == "token":
                 acc.append(ev["value"])
+            if progress_cb is not None:
+                phase = _agent_event_to_phase(ev)
+                if phase is not None:
+                    await progress_cb(phase)
 
         result = "".join(acc).strip()
 

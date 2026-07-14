@@ -132,7 +132,6 @@ export function AppSidebar({
   const plan = state.status === "authenticated" ? state.user.plan : null;
   const maxCredits = plan ? (planCredits[plan] ?? 10.0) : 10.0;
   const creditPct = balance !== null ? Math.max(0, Math.min(100, (balance / maxCredits) * 100)) : 0;
-  const planPrice: Record<string, string> = { free: "$0/mo", plus: "$10/mo", pro: "$30/mo" };
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(href + "/");
@@ -195,17 +194,6 @@ export function AppSidebar({
               )}
             </button>
           </div>
-
-          {/* Workspace selector — invisible (not removed) when collapsed */}
-          <button
-            className={[
-              "mt-3 flex w-full items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-3 py-2 text-sm text-sidebar-foreground transition-[opacity,colors] duration-150 hover:bg-sidebar-accent/70",
-              panelExpanded ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-            ].join(" ")}
-          >
-            <LayoutDashboard className="size-4 text-sidebar-foreground/60" />
-            <span className="flex-1 truncate text-left font-medium">Files & DB</span>
-          </button>
         </div>
 
         {/* ── Main nav ──────────────────────────────────────────────── */}
@@ -283,8 +271,8 @@ export function AppSidebar({
                 />
               </div>
               <div className="mt-1 flex items-center justify-between text-[11px] text-sidebar-foreground/50">
-                <span className="capitalize">{planPrice[plan ?? "free"] ?? "$0/mo"} plan</span>
-                <span>${(maxCredits - (balance ?? 0)).toFixed(2)} remaining</span>
+                <span className="capitalize">{plan ?? "free"} plan</span>
+                <span>${(maxCredits - (balance ?? 0)).toFixed(2)} used</span>
               </div>
             </Link>
           )}

@@ -22,7 +22,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2, Sparkles, ArrowRight, Search, FlaskConical, Layers, Trash2, Power, PowerOff, X } from "lucide-react";
+import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2, Sparkles, ArrowRight, Search, FlaskConical, Layers, Trash2, Power, PowerOff, X, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
@@ -273,7 +273,7 @@ function layoutWorkflowGraph(nodes: Node[], edges: Edge[]): Node[] {
 /*  Custom Node Components                                                     */
 /* -------------------------------------------------------------------------- */
 
-type NodeData = { label: string; executionStatus?: string };
+type NodeData = { label: string; executionStatus?: string; executionPhase?: string; isOutput?: boolean };
 
 /** Shared shell: crisp border + subtle top inner highlight on dark (Workflow Architect–style). */
 const wfStepCardBase =
@@ -298,18 +298,39 @@ function NodeStatusBadge({ status }: { status?: string }) {
   return null;
 }
 
+/** Live phase text shown under a node's label while it's executing (e.g. "Searching the web…"). */
+function NodeRunningPhase({ phase }: { phase?: string }) {
+  return (
+    <span className="mt-1 block animate-pulse truncate text-[11px] font-medium text-cyan-600/90 dark:text-cyan-300/90">
+      {phase || "Ideating…"}
+    </span>
+  );
+}
+
+/** Small badge marking a node whose result is surfaced as a workflow output. */
+function OutputNodeBadge() {
+  return (
+    <span
+      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-amber-400/50 bg-amber-400/20 text-amber-500 shadow-sm dark:text-amber-300"
+      title="Output node — shown in run results"
+    >
+      <Star className="h-3 w-3 fill-current" />
+    </span>
+  );
+}
+
 function StartNode({ data }: { data: NodeData }) {
   const executing = data.executionStatus === "running";
   const completed = data.executionStatus === "completed";
   return (
     <div className="relative flex w-56 flex-col items-center">
       <div
-        className={`relative flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/[0.07] px-4 py-2 text-sm font-semibold text-emerald-700 shadow-none transition-all duration-200 dark:border-emerald-400/45 dark:bg-emerald-500/[0.12] dark:text-emerald-100${executing ? " animate-pulse border-emerald-400/55" : ""}${completed ? " border-emerald-400/50" : ""}`}
+        className={`relative flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/[0.07] px-4 py-2 text-sm font-semibold text-emerald-700 shadow-none transition-all duration-200 dark:border-emerald-400/45 dark:bg-emerald-500/12 dark:text-emerald-100${executing ? " animate-pulse border-emerald-400/55" : ""}${completed ? " border-emerald-400/50" : ""}`}
       >
         <Play className="h-3.5 w-3.5 fill-current opacity-90" />
         <span>Start</span>
       </div>
-      <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !rounded-full !border !border-background !bg-emerald-500/80" />
+      <Handle type="source" position={Position.Bottom} className="h-2! w-2! rounded-full! border! border-background! bg-emerald-500/80!" />
     </div>
   );
 }
@@ -318,9 +339,9 @@ function EndNode({ data }: { data: NodeData }) {
   const completed = data.executionStatus === "completed";
   return (
     <div className="relative flex w-56 flex-col items-center">
-      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-rose-500/80" />
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! border-background! bg-rose-500/80!" />
       <div
-        className={`relative flex items-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/[0.07] px-4 py-2 text-sm font-semibold text-rose-700 shadow-none transition-all duration-200 dark:border-rose-400/45 dark:bg-rose-500/[0.12] dark:text-rose-100${completed ? " border-rose-400/50" : ""}`}
+        className={`relative flex items-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/[0.07] px-4 py-2 text-sm font-semibold text-rose-700 shadow-none transition-all duration-200 dark:border-rose-400/45 dark:bg-rose-500/12 dark:text-rose-100${completed ? " border-rose-400/50" : ""}`}
       >
         <Square className="h-3 w-3 fill-current opacity-90" />
         <span>End</span>
@@ -346,7 +367,8 @@ function AgentCallNode({ data }: { data: NodeData }) {
               : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
+      {data.isOutput && <OutputNodeBadge />}
+      <Handle type="target" position={Position.Top} className="h-2! w-2! rounded-full! border! !border-background !bg-zinc-400 dark:!bg-zinc-500" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
           className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-400/30 bg-indigo-500/[0.12] dark:border-indigo-400/35 dark:bg-indigo-500/[0.18]"
@@ -360,6 +382,7 @@ function AgentCallNode({ data }: { data: NodeData }) {
               <span className="text-[13px] font-normal italic text-muted-foreground">Select agent…</span>
             )}
           </p>
+          {isRunning && <NodeRunningPhase phase={data.executionPhase} />}
         </div>
         <NodeStatusBadge status={status} />
       </div>
@@ -385,6 +408,7 @@ function ToolCallNode({ data }: { data: NodeData }) {
               : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
+      {data.isOutput && <OutputNodeBadge />}
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
@@ -399,6 +423,7 @@ function ToolCallNode({ data }: { data: NodeData }) {
               <span className="text-[13px] font-normal italic text-muted-foreground">Select tool…</span>
             )}
           </p>
+          {isRunning && <NodeRunningPhase phase={data.executionPhase} />}
         </div>
         <NodeStatusBadge status={status} />
       </div>
@@ -424,6 +449,7 @@ function ConditionNode({ data }: { data: NodeData }) {
               : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
+      {data.isOutput && <OutputNodeBadge />}
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
@@ -438,6 +464,7 @@ function ConditionNode({ data }: { data: NodeData }) {
               <span className="text-[13px] font-normal italic text-muted-foreground">Set condition…</span>
             )}
           </p>
+          {isRunning && <NodeRunningPhase phase={data.executionPhase} />}
         </div>
         <NodeStatusBadge status={status} />
       </div>
@@ -479,6 +506,7 @@ function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: strin
               : "border-border dark:border-[oklch(1_0_0_/17%)]"
       }`}
     >
+      {data.isOutput && <OutputNodeBadge />}
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !rounded-full !border !border-background !bg-zinc-400 dark:!bg-zinc-500" />
       <div className="flex items-start gap-3 px-4 py-4">
         <div
@@ -491,6 +519,7 @@ function ApiCallNode({ data }: { data: NodeData & { method?: string; url?: strin
           <p className="break-all font-mono text-[13px] font-semibold leading-snug tracking-tight text-foreground line-clamp-2">
             {summary}
           </p>
+          {isRunning && <NodeRunningPhase phase={data.executionPhase} />}
         </div>
         <NodeStatusBadge status={status} />
       </div>
@@ -1085,6 +1114,52 @@ function ExecutionDetailsAccordion({ input, output }: { input: Record<string, un
         </div>
       )}
     </section>
+  );
+}
+
+/* Prominent, formatted output block for nodes the builder marked as outputs. */
+function RunOutputSummary({
+  outputs,
+  nodes,
+}: {
+  outputs: Record<string, NodeOutput> | null | undefined;
+  nodes: { id: string; data?: { label?: string; isOutput?: boolean } }[];
+}) {
+  if (!outputs) return null;
+  const outputNodes = nodes.filter((n) => n.data?.isOutput && outputs[n.id] !== undefined);
+  if (outputNodes.length === 0) return null;
+
+  return (
+    <div className="mx-6 mt-3 flex max-h-[24rem] flex-col rounded-lg border border-amber-500/30 bg-amber-500/[0.04]">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/20 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400/90">
+        <Star className="h-3.5 w-3.5 fill-current" />
+        Output
+      </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      {outputNodes.map((n) => {
+        const out = outputs[n.id];
+        const label = n.data?.label || n.id;
+        const resolved = tryParseJson(out.output !== undefined ? out.output : out);
+        const isComplex = resolved !== null && typeof resolved === "object";
+        return (
+          <div key={n.id} className="space-y-1.5">
+            {outputNodes.length > 1 && (
+              <div className="text-xs font-medium text-foreground">{label}</div>
+            )}
+            {out.status === "failed" ? (
+              <div className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400 whitespace-pre-wrap wrap-break-word">
+                {out.error || "This step failed."}
+              </div>
+            ) : (
+              <div className="rounded-md bg-background/40 px-3 py-2.5">
+                {isComplex ? <JsonAccordion data={resolved} depth={0} /> : <ValueRenderer value={resolved} />}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      </div>
+    </div>
   );
 }
 
@@ -2386,19 +2461,43 @@ export default function WorkflowsPage() {
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [state.status]);
 
-  // Select workflow from URL param (and set pendingTrial flag when ?trial=true)
+  // Open the workflow named in the URL (?id=…) directly in the editor.
+  // A ref guards against reopening after the user manually closes the drawer
+  // (the effect re-runs whenever `workflows` refetches).
+  const autoOpenedWorkflowIdRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const id = searchParams.get("id");
+    if (!id || state.status !== "authenticated") return;
+    if (autoOpenedWorkflowIdRef.current === id) return;
     const trial = searchParams.get("trial") === "true";
-    if (id && workflows.length > 0) {
-      const wf = workflows.find((w) => w.id === id);
-      if (wf) {
-        selectWorkflow(wf);
-        if (trial) setPendingTrial(true);
-      }
+
+    const openWorkflow = (wf: WorkflowPublic) => {
+      autoOpenedWorkflowIdRef.current = id;
+      selectWorkflow(wf);
+      setViewMode("editor");
+      setDrawerOpen(true);
+      if (trial) setPendingTrial(true);
+    };
+
+    const existing = workflows.find((w) => w.id === id);
+    if (existing) {
+      openWorkflow(existing);
+      return;
     }
+    // Not in the loaded list (still loading, paginated, or unlisted) — fetch it directly.
+    let cancelled = false;
+    void getWorkflow(id)
+      .then((wf) => {
+        if (!cancelled) openWorkflow(wf);
+      })
+      .catch(() => {
+        /* invalid/missing id — leave the list view as-is */
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, workflows]);
+  }, [searchParams, workflows, state.status]);
 
   // Load run history when workflow selected
   React.useEffect(() => {
@@ -2580,7 +2679,7 @@ export default function WorkflowsPage() {
     try {
       // Strip execution status from nodes before saving
       const cleanNodes = nodes.map((n) => {
-        const { executionStatus: _, executionOutput: __, ...cleanData } = n.data as Record<string, unknown>;
+        const { executionStatus: _, executionOutput: __, executionPhase: ___, ...cleanData } = n.data as Record<string, unknown>;
         return {
           id: n.id,
           type: n.type ?? "start",
@@ -2639,7 +2738,7 @@ export default function WorkflowsPage() {
 
     // Reset all nodes to idle first, then mark start-reachable nodes as pending
     setNodes((nds) =>
-      nds.map((n) => ({ ...n, data: { ...n.data, executionStatus: undefined, executionOutput: undefined } })),
+      nds.map((n) => ({ ...n, data: { ...n.data, executionStatus: undefined, executionOutput: undefined, executionPhase: undefined } })),
     );
 
     // Track accumulated outputs for the final run summary
@@ -2662,7 +2761,17 @@ export default function WorkflowsPage() {
           setNodes((nds) =>
             nds.map((n) =>
               n.id === event.nodeId
-                ? { ...n, data: { ...n.data, executionStatus: "running" as const } }
+                ? { ...n, data: { ...n.data, executionStatus: "running" as const, executionPhase: undefined } }
+                : n,
+            ),
+          );
+
+        } else if (event.type === "node_progress") {
+          // Live phase text for the running node ("Searching the web…", "Combining results…")
+          setNodes((nds) =>
+            nds.map((n) =>
+              n.id === event.nodeId
+                ? { ...n, data: { ...n.data, executionPhase: event.phase } }
                 : n,
             ),
           );
@@ -2681,6 +2790,7 @@ export default function WorkflowsPage() {
                       ...n.data,
                       executionStatus: status,
                       executionOutput: event.output,
+                      executionPhase: undefined,
                     },
                   }
                 : n,
@@ -3564,6 +3674,25 @@ export default function WorkflowsPage() {
                         Type: <span className="font-mono text-foreground">{selectedNode.type}</span>
                       </div>
 
+                      {selectedNode.type !== "start" && selectedNode.type !== "end" && (
+                        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-muted/20 px-3 py-2.5">
+                          <Checkbox
+                            checked={Boolean(nodeData?.isOutput)}
+                            onCheckedChange={(v) => updateNodeData("isOutput", v === true)}
+                            className="mt-0.5"
+                          />
+                          <span className="space-y-0.5">
+                            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                              <Star className="h-3 w-3 text-amber-500" />
+                              Mark as output
+                            </span>
+                            <span className="block text-[10px] leading-snug text-muted-foreground">
+                              This node&apos;s result is shown at the top of each run&apos;s results.
+                            </span>
+                          </span>
+                        </label>
+                      )}
+
                       {selectedNode.type === "start" && (
                         <div className="space-y-4">
                           {/* Trigger mode toggle */}
@@ -4333,6 +4462,9 @@ export default function WorkflowsPage() {
                       </div>
                     )}
                   </div>
+
+                  {/* Marked output nodes — prominent, formatted result */}
+                  <RunOutputSummary outputs={displayRun.output} nodes={nodes} />
 
                   {/* Cost estimate banner — shown after trial run */}
                   {showCostEstimate && displayRun.isTrial && (

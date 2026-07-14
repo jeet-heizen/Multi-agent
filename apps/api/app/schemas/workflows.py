@@ -32,6 +32,9 @@ class WorkflowNodeData(BaseModel):
     bodyType: str | None = None  # "none" | "json" | "text"
     bodyContent: str | None = None  # Raw body string or JSON string
 
+    # Marks this node's result as a workflow output (surfaced prominently in the run view)
+    isOutput: bool | None = None
+
 
 class WorkflowNode(BaseModel):
     id: str

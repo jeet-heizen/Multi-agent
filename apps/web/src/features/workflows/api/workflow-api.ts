@@ -22,6 +22,8 @@ export type WorkflowNode = {
     apiHeaders?: ApiHeader[];
     bodyType?: "none" | "json" | "text";
     bodyContent?: string;
+    // Marks this node's result as a workflow output, surfaced prominently in the run view
+    isOutput?: boolean;
     // Execution status overlay (populated after a run)
     executionStatus?: "completed" | "failed" | "evaluated" | "running";
     executionOutput?: unknown;
@@ -237,6 +239,7 @@ export async function listTools(): Promise<ToolPublic[]> {
 
 export type WorkflowStreamEvent =
   | { type: "node_start"; nodeId: string; nodeType: string }
+  | { type: "node_progress"; nodeId: string; phase: string }
   | { type: "node_done"; nodeId: string; status: "completed" | "failed" | "evaluated"; output: Record<string, unknown> }
   | { type: "run_done"; runId: string; status: string }
   | { type: "missing_secrets"; keys: string[] }

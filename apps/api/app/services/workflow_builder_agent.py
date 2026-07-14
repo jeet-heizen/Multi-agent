@@ -535,7 +535,7 @@ async def run_builder(
                 + "\n".join(node_descriptions)
                 + f"\n\nTrigger: {trigger_type}"
                 + (f"\nCron: {cron_expression}" if cron_expression else "")
-                + "\n\nConnect nodes sequentially. Add a start node (with any needed variables) and an end node."
+                + "\n\nConnect the nodes into a graph: run INDEPENDENT steps IN PARALLEL by branching them directly from the start node, and only chain a step after another when it uses that step's output (a {{nodeId.output}} reference). Add a start node (with any needed variables) and exactly one end node, and connect every final/leaf step INTO the end node so the workflow always terminates at end."
             )
 
             if answers:
