@@ -332,10 +332,16 @@ Create a precise, executable workflow plan as JSON.
 ## MINIMAL NODES — CRITICAL
 - Use the FEWEST nodes possible. Every node must justify its existence.
 - Typical workflow: 1–3 action nodes. More than 4 action nodes is almost always wrong.
-- Do NOT add: logging nodes, status-check nodes, pass-through nodes, formatting nodes, or unnecessary agent_call nodes that just relay data.
+- Do NOT add: logging nodes, status-check nodes, pass-through nodes, formatting nodes, or unnecessary agent_call nodes that just relay data. (EXCEPTION: the email-formatting rule below always applies.)
 - If a tool_call already returns the needed data, do NOT add another node to "process" or "format" it unless genuine transformation is required.
 - Combine related work into a single agent_call prompt instead of splitting into multiple agent_call nodes.
 - NEVER add a separate "send result" node if the previous tool already delivers output (e.g. email_send already sends — no need for a notification node after it).
+
+## ALWAYS FORMAT EMAILS — MANDATORY RULE
+- Before ANY email-sending node (tool_call with toolName one of: email_send, gmail_send_email, send_email_from_app), you MUST insert exactly one agent_call node immediately before it that formats the message into clean, well-structured email content (clear subject, greeting, body, and sign-off; proper HTML/markdown formatting).
+- Wire it so the email node consumes the formatting agent's output (reference the agent node's output for the email body/subject).
+- This rule overrides the "no formatting nodes" guidance above. It applies even when the email content seems to already exist upstream — always route it through a formatting agent_call first.
+- Do NOT stack more than one formatting agent before a given email node; one is required and sufficient.
 
 ## Rules
 - Use tool_call nodes for simple deterministic tasks (search, notify, calendar, email)
@@ -536,6 +542,7 @@ async def run_builder(
                 + f"\n\nTrigger: {trigger_type}"
                 + (f"\nCron: {cron_expression}" if cron_expression else "")
                 + "\n\nConnect the nodes into a graph: run INDEPENDENT steps IN PARALLEL by branching them directly from the start node, and only chain a step after another when it uses that step's output (a {{nodeId.output}} reference). Add a start node (with any needed variables) and exactly one end node, and connect every final/leaf step INTO the end node so the workflow always terminates at end."
+                + "\n\nMANDATORY EMAIL RULE: every email-sending node (email_send, gmail_send_email, or send_email_from_app) MUST be immediately preceded by exactly one agent_call node that formats the content into a clean, well-structured email (subject, greeting, body, sign-off). The email node must consume that formatting agent's output for its body/subject. Insert this formatting agent if it is missing."
             )
 
             if answers:

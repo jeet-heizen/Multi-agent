@@ -156,7 +156,7 @@
   }
   
   .touch-friendly {
-    @apply min-h-[44px] min-w-[44px]; /* Minimum touch target size */
+    @apply min-h-11 min-w-11; /* Minimum touch target size */
   }
   
   .mobile-padding {

@@ -1,0 +1,11 @@
+{
+  // Tailwind v4 uses at-rules (@theme, @plugin, @custom-variant, @apply, @utility)
+  // that VSCode's built-in CSS validator doesn't recognize. Silence those false
+  // positives and let the Tailwind CSS IntelliSense extension handle these files.
+  "css.lint.unknownAtRules": "ignore",
+  "less.lint.unknownAtRules": "ignore",
+  "scss.lint.unknownAtRules": "ignore",
+  "files.associations": {
+    "*.css": "tailwindcss"
+  }
+}
