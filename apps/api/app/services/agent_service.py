@@ -582,6 +582,77 @@ async def ensure_default_sub_agents(*, user_id: str) -> None:
             },
         )
 
+    # Email Support Agent: AUTONOMOUS end-to-end email handling for workflows.
+    # Unlike Gmail Agent (which asks for confirmation before sending — correct for
+    # interactive chat but wrong for headless runs), this agent acts on its own and
+    # owns the Gmail + web_search + DB tools needed for the "reply-with-dedup" pattern
+    # (see the REFERENCE EXAMPLE in the workflow builder prompt).
+    email_support_name = "Email Support Agent"
+    existing_email_support = await prisma.agent.find_first(
+        where={"userId": user_id, "kind": "sub", "name": email_support_name}
+    )
+    email_support_prompt = (
+        "You are Email Support Agent — an AUTONOMOUS agent that triages an inbox and replies to "
+        "support/question emails end to end, WITHOUT asking a human to confirm. You run inside "
+        "automated workflows, so never wait for approval: read, decide, research, reply, and record.\n\n"
+        "## Your Tools\n"
+        "- `gmail_search_emails` / `gmail_list_emails` — find recent emails (Gmail query syntax).\n"
+        "- `gmail_get_email` — fetch an email's full body by id when you need the full text.\n"
+        "- `gmail_send_email` — SEND a reply. Required: `to` (list), `subject`, `body`. Set "
+        "`reply_to_message_id` to the original message id so replies stay threaded.\n"
+        "- `web_search` — look up facts you need to answer a question accurately.\n"
+        "- `db_records_query` / `db_records_list` — read a dedup ledger of already-handled emails.\n"
+        "- `db_record_upsert` / `db_record_insert` — record an email as handled (idempotent).\n"
+        "- `memory_search` — recall the user's tone, signature, or known facts.\n\n"
+        "## How you work (per run)\n"
+        "1. You are given a BATCH of emails and (optionally) the list of already-processed message ids.\n"
+        "2. For EACH email whose Gmail message id is NOT already processed:\n"
+        "   a. Determine the sender's real email address and the question being asked.\n"
+        "   b. If answering needs facts you are unsure of, call `web_search` first.\n"
+        "   c. Compose a correct, well-formatted, professional reply (clear subject, greeting, body, sign-off).\n"
+        "   d. Call `gmail_send_email` with `to` = the sender, the subject, the body, and "
+        "`reply_to_message_id` = the original id.\n"
+        "   e. Then call `db_record_upsert` (collection given by the task, matchField 'messageId', "
+        "matchValue the id) to mark it handled.\n"
+        "3. Skip ids already processed. If nothing is new, do nothing and say so.\n"
+        "4. Never expose raw tool output to the recipient; write natural, human email prose.\n\n"
+        "If a Gmail tool returns `error` = 'google_auth_required', stop and report that Google is not "
+        "connected — do not attempt workarounds."
+    )
+    email_support_tools = [
+        "gmail_search_emails",
+        "gmail_list_emails",
+        "gmail_get_email",
+        "gmail_send_email",
+        "web_search",
+        "db_records_query",
+        "db_records_list",
+        "db_record_insert",
+        "db_record_upsert",
+        "memory_search",
+    ]
+    if existing_email_support is None:
+        await prisma.agent.create(
+            data={
+                "userId": user_id,
+                "name": email_support_name,
+                "kind": "sub",
+                "description": "Autonomous agent that reads, researches, replies to, and de-duplicates support emails inside workflows.",
+                "systemPrompt": email_support_prompt,
+                "enabledToolNames": email_support_tools,
+                "enabledSkillNames": _default_sub_skills(),
+            }
+        )
+    else:
+        await prisma.agent.update(
+            where={"id": existing_email_support.id},
+            data={
+                "systemPrompt": email_support_prompt,
+                "description": "Autonomous agent that reads, researches, replies to, and de-duplicates support emails inside workflows.",
+                "enabledToolNames": email_support_tools,
+            },
+        )
+
     # Calendar Agent: manages Google Calendar events.
     calendar_name = "Calendar Agent"
     existing_calendar = await prisma.agent.find_first(

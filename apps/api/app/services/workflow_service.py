@@ -654,7 +654,7 @@ __GRAPH_JSON__
 8a. Each trigger fires exactly ONE top-to-bottom pass. There is NO loop-back, NO per-item graph iteration, and NO state carried between runs except what a tool explicitly reads or writes. Do NOT build a graph that simulates a loop or a state machine — that is the #1 cause of bloated graphs.
 8b. A single node already handles a whole COLLECTION. A search/list tool (e.g. gmail_search_emails, rss_fetch) returns ALL matching items at once; the next node processes every item at once. Do NOT split a collection into per-item nodes.
 8c. FORBIDDEN scaffolding nodes — NEVER create these; the work belongs inside an action node, or is handled by the trigger and a scoped tool query:
-    - "Load state" / "Save cursor" / dedup-tracking nodes — freshness comes from the trigger plus a scoped query (e.g. a gmail query like `newer_than:1d is:unread`), not a bookkeeping node.
+    - "Load state" / "Save cursor" pass-through nodes that merely stash a value between steps — the engine already passes each node's output forward. (LEGIT dedup is allowed and encouraged when the user wants to avoid re-processing items across runs: read the ledger ONCE with `db_records_query` and write per-item with `db_record_upsert` INSIDE the agent — see the REFERENCE EXAMPLE at the end. Prefer a scoped trigger query like `newer_than:1d is:unread` when a durable ledger is not required.)
     - "Plan …" / "Decide steps" / "Prepare …" nodes — planning is the agent's internal job, not a graph node.
     - "Pick one candidate" / "Get full item" / "Choose which pages to scrape" — per-item drill-down happens INSIDE one agent_call, never as separate nodes.
 8d. Split by STAGE, not by item. "search the web → choose pages → scrape → write reply" is over-split (choose/scrape are one research stage) — but so is collapsing fetch + research + generation into a single node. The optimal shape for "check inbox → answer relevant emails" is ~3 stages: fetch (tool_call gmail search) → research the answers (agent_call with web tools) → compose & create drafts (agent_call / tool_call). Each stage is one node covering the whole batch.
@@ -671,8 +671,12 @@ __GRAPH_JSON__
 
 ### Variable references — EXACT SYNTAX ONLY
 10. Start-node variable: `{{{{variableName}}}}` (e.g. `{{{{searchQuery}}}}`). NEVER `{{{{start-1.variables.key}}}}`.
-11. Prior node output: `{{{{nodeId.field}}}}` (e.g. `{{{{agent-1001.output}}}}`). Use the actual node id.
-12. TEMPLATE COMPLETENESS: Scan every node before returning. Every `{{{{variableName}}}}` used anywhere MUST have a matching entry in the start node’s `variables` dict with a NON-EMPTY default value. Empty string "" defaults are FORBIDDEN — always use the real value the user provided or a sensible example.
+11. Prior node output: every action node's result is ALWAYS wrapped under a single top-level `output` key — there is NO other top-level field.
+    - Whole result: `{{{{nodeId.output}}}}` (e.g. `{{{{agent-1001.output}}}}`).
+    - A SPECIFIC field: reference it THROUGH `.output` — `{{{{agent-1001.output.fieldName}}}}` — AND the producing agent_call's prompt MUST instruct it to return STRICT JSON containing exactly that field.
+    - NEVER write `{{{{agent-1001.fieldName}}}}` (skipping `.output.`). That key does not exist, the reference will NOT resolve, and the raw `{{{{...}}}}` text is passed downstream verbatim — e.g. into an email `to`, causing a runtime "Invalid To header" / 400.
+11a. STRUCTURED HAND-OFF: when a tool_call consumes distinct pieces produced by an agent (e.g. email `to` / `subject` / `body`), the upstream agent_call's prompt MUST end with an explicit contract like: `Return ONLY JSON: {{"to": "<real email address>", "subject": "...", "body": "..."}}` — and the tool args must reference `{{{{thatAgent.output.to}}}}`, `{{{{thatAgent.output.subject}}}}`, `{{{{thatAgent.output.body}}}}`. If you cannot guarantee the agent emits that exact JSON, do NOT split — deliver from inside the agent (see rule 17a).
+12. TEMPLATE COMPLETENESS: Scan every node before returning. Every `{{{{variableName}}}}` used anywhere MUST have a matching entry in the start node’s `variables` dict with a NON-EMPTY default value. Empty string "" defaults are FORBIDDEN — always use the real value the user provided or a sensible example. Every `{{{{nodeId.output...}}}}` reference must point at a node that actually runs before it, and must go through `.output`.
 
 ### Tool accuracy
 13. `toolName` MUST match EXACTLY a name from the "Available tools" catalog. Never invent or approximate. If unsure, use `agent_call` instead.
@@ -683,8 +687,15 @@ __GRAPH_JSON__
 16. `code_execute` is ONLY for: mathematical computation, numeric aggregation (sums/averages/stats), CSV/JSON parsing that needs exact numeric precision, or algorithm-heavy tasks that an LLM cannot do reliably.
 17. If you need to reformat, filter, or transform text output from a previous node — use `agent_call` with a prompt that references `{{nodeId.output}}`.
 
+### Per-item delivery — a send tool sends ONE message — CRITICAL
+17a. Delivery tools (`gmail_send_email`, `send_email_from_app`, `telegram_send_message`, `slack_webhook`, `discord_webhook`, `ntfy_push`) send EXACTLY ONE message to ONE fixed recipient/target per call — they do NOT fan out. If the task is per-item ("reply to EACH incoming email", "message EACH user", "one message per row"), a single downstream delivery tool_call CANNOT express it (there is only one `to`/one body). Instead, put the delivery INSIDE an `agent_call` that has the delivery tool: the agent iterates over the items and sends one reply per item. Do NOT chain a single send tool_call after a "compose replies" agent for a per-item task.
+17b. When you DO use a delivery tool_call, its recipient (`to`) MUST resolve to a real address: a concrete email literal, a start-node variable default, or `{{nodeId.output.someField}}` where that field is a genuine address the upstream agent emitted as strict JSON. Never a bare `{{agent.field}}` (see rule 11).
+17c. Replying to incoming email is inherently per-item AND each reply goes to a DIFFERENT sender — this is the 17a case. Prefer a single email agent (one that owns the Gmail tools) that reads the matching emails, composes, and sends/replies to each, rather than a compose-agent + one send node.
+
 ### Agent accuracy
 18. Only use `agent_call` with agents listed in "Available agents". If an agent is not in that list, set `agentId` to null and `label` to `[MISSING: AgentName]`.
+18a. Pick an agent that can actually DO the step. An agent_call runs a real agent with a FIXED tool set — if the step must send email or write to the DB, choose an agent that owns those tools. For autonomous email triage / reply / dedup, use the **Email Support Agent** (owns Gmail + web_search + db_* and acts without human confirmation). Do NOT use the plain "Gmail Agent" for unattended sending — it is built to ask a human to confirm first, so it will stall in a headless run.
+18b. The **Main Agent** is an orchestrator: it delegates to sub-agents but does NOT itself own execution tools (no Gmail, no db_*). It is a reasonable fallback for broad reasoning/routing steps, but for a step that must directly send email or upsert records, reference a sub-agent that owns those tools (e.g. Email Support Agent), not the Main Agent.
 
 ### URL hygiene
 19. `url` fields and URL-like args MUST NOT be placeholders. Never use `example.com`, `localhost`, `0.0.0.0`, `YOUR_*`. Use only real URLs from the instruction or outputs of prior nodes.
@@ -710,7 +721,25 @@ __GRAPH_JSON__
     - `db_record_upsert`: collectionId (str, REQUIRED), matchField (str, REQUIRED), matchValue (any, REQUIRED), data (object, REQUIRED — supports $inc/$mul). Finds record where matchField==matchValue and merges; inserts if not found. Auto-creates collection. Best for running totals and de-duplication.
     - `db_records_query`: collectionId (str, REQUIRED), filters (array, optional — [{{field, op, value}}], ops: eq/ne/gt/gte/lt/lte/contains/startswith/in), limit (int, default 100), skip (int, default 0). Returns {{records, matched}}.
     - `db_aggregate`: collectionId (str, REQUIRED), operation (str, REQUIRED — count/sum/avg/min/max/median), field (str — required except for count), filters (array, optional). Returns {{result, recordCount}}.
-    Always use a stable, descriptive collectionId (e.g. 'leads_workflow', 'signups_page', 'survey_responses'). If the user wants to "save results", "store data", "write to DB", "update a counter", or "persist output" — use these tools, not data_store."""
+    Always use a stable, descriptive collectionId (e.g. 'leads_workflow', 'signups_page', 'survey_responses'). If the user wants to "save results", "store data", "write to DB", "update a counter", or "persist output" — use these tools, not data_store.
+
+## REFERENCE EXAMPLE — email support auto-reply with dedup (COPY THIS SHAPE for similar tasks)
+Use this exact pattern whenever the request is like: "check my last N emails, skip the ones I already handled, reply properly to the new ones, and remember which I handled" (support inboxes, auto-responders, lead triage, etc.).
+
+Trigger: cron (the user's interval).
+
+Nodes — start → tool_call-1001 → tool_call-1002 → agent-1003 → end:
+1. tool_call `gmail_search_emails` (id `tool_call-1001`): args `{{ "query": "in:inbox newer_than:1d", "max_results": 10 }}`. Fetches the whole batch in ONE call.
+2. tool_call `db_records_query` (id `tool_call-1002`): args `{{ "collectionId": "processed_emails" }}`. Reads the whole "already-handled" ledger in ONE call so the agent can skip those ids.
+3. agent_call (id `agent-1003`, `isOutput: true`): use the **Email Support Agent** — an autonomous agent that already owns `gmail_send_email`, `web_search`, and the `db_*` tools and is built to reply + dedup without human confirmation. (Pick whatever agent in "Available agents" owns ALL the tools a step needs; Email Support Agent is the one for this pattern.) Its prompt does the per-item work internally:
+   "You handle support email. Incoming batch: {{{{tool_call-1001.output}}}}. Already-processed message ids: {{{{tool_call-1002.output}}}}. For EACH incoming email whose Gmail message id is NOT already in the processed list: (a) compose a correct, well-formatted reply; (b) SEND it by calling gmail_send_email with to = that email's sender, a clear subject, the formatted body, and reply_to_message_id = its message id (for threading); (c) then call db_record_upsert on collection 'processed_emails' with matchField 'messageId', matchValue = that id, data = {{ "messageId": id, "subject": subject, "repliedAt": current ISO time }}. Skip ids already processed. If none are new, do nothing."
+4. end (agent-1003 → end).
+
+Why this is the CORRECT shape (do NOT deviate):
+- Sending and record-writes are PER-ITEM and each reply goes to a DIFFERENT sender, so they MUST happen INSIDE agent-1003 (it calls the tools once per new email). NEVER add a single downstream `gmail_send_email` tool_call or a single `db_record_upsert` tool_call to "send the reply" / "update the record" — one such node handles only ONE item and its `to` cannot fan out (rules 17a, 11).
+- Dedup across runs is a real need, so a DB ledger is correct here: read once with `db_records_query`, write per-item with `db_record_upsert` inside the agent. This is NOT a forbidden "load state" node.
+- Node count is OPTIMAL at 2 tool_calls + 1 agent_call: fetch, read-ledger, and the one per-item reason→send→record stage.
+- All references go through `.output` (`{{{{tool_call-1001.output}}}}`), never a bare `{{{{node.field}}}}`."""
 
     system_prompt = (
         system_prompt.replace("__AGENTS_INFO__", _agents_info_str)

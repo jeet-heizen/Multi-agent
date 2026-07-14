@@ -48,6 +48,29 @@ _ANTHROPIC_THINKING_BUDGET: dict[str, int] = {
     "high": 8192,
 }
 
+# OpenAI model families that are reasoning-capable (accept the `reasoning_effort` param).
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+
+
+def _openai_reasoning_effort(model: str, requested: str | None) -> str | None:
+    """Compute the effective `reasoning_effort` for an OpenAI chat-completions request.
+
+    Reasoning models (e.g. gpt-5.6-terra) apply a non-"none" default reasoning effort,
+    and OpenAI's /v1/chat/completions API rejects function tools whenever reasoning is
+    active ("Function tools with reasoning_effort are not supported ... set reasoning_effort
+    to 'none'"). Since nearly every agent binds tools, we must send "none" explicitly by
+    default and only turn reasoning on for callers that opt in AND bind no tools.
+
+    - Reasoning model: use the requested level, or "none" when nothing is requested.
+    - Non-reasoning model (gpt-4o, *-chat, etc.): return None so the param is omitted
+      entirely (sending it would be an unsupported-parameter error).
+    """
+    m = (model or "").lower()
+    is_reasoning = m.startswith(_OPENAI_REASONING_PREFIXES) and "chat" not in m
+    if not is_reasoning:
+        return None
+    return requested or "none"
+
 
 def build_chat_model(
     *,
@@ -84,13 +107,15 @@ def build_chat_model(
         # `reasoning_effort` is a first-class ChatOpenAI field — pass it directly, NOT
         # via model_kwargs (that collides with the known field and raises at init).
         # For gpt-5 reasoning models langchain_openai drops the unsupported temperature.
+        # Default to "none" on reasoning models so function tools keep working; the
+        # tool-less workflow-builder calls opt into a real level.
         return ChatOpenAI(
             api_key=settings.OPENAI_API_KEY,
             model=settings.OPENAI_MODEL,
             base_url=settings.OPENAI_BASE_URL,
             streaming=streaming,
             temperature=0.1,
-            reasoning_effort=reasoning_effort,
+            reasoning_effort=_openai_reasoning_effort(settings.OPENAI_MODEL, reasoning_effort),
             callbacks=callbacks,
             model_kwargs=model_kwargs,
         )
@@ -112,7 +137,7 @@ def build_chat_model(
             model=model,
             streaming=streaming,
             temperature=0.1,
-            reasoning_effort=reasoning_effort,
+            reasoning_effort=_openai_reasoning_effort(model, reasoning_effort),
             callbacks=callbacks,
             model_kwargs=model_kwargs,
         )
