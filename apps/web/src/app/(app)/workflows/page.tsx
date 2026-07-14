@@ -22,8 +22,9 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2, Sparkles, ArrowRight, Search, FlaskConical, Layers } from "lucide-react";
+import { Heart, Play, Square, Bot, Wrench, GitBranch, Globe, CheckCircle2, XCircle, Loader2, Sparkles, ArrowRight, Search, FlaskConical, Layers, Trash2, Power, PowerOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -2161,6 +2162,9 @@ export default function WorkflowsPage() {
   const [tools, setTools] = React.useState<ToolPublic[]>([]);
   const [workflows, setWorkflows] = React.useState<WorkflowPublic[]>([]);
   const [selectedWorkflowId, setSelectedWorkflowId] = React.useState<string | null>(null);
+  // Bulk multi-select of workflows in the list (for enable/disable/delete)
+  const [selectedWorkflowIds, setSelectedWorkflowIds] = React.useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = React.useState(false);
   const [workflowName, setWorkflowName] = React.useState("New Workflow");
   const [triggerType, setTriggerType] = React.useState<"manual" | "cron">("manual");
   const [cronExpression, setCronExpression] = React.useState<string>("");
@@ -2788,6 +2792,58 @@ export default function WorkflowsPage() {
     }
   }, [selectedWorkflowId, selectWorkflow]);
 
+  // ── Bulk multi-select actions ─────────────────────────────────────────
+  const toggleWorkflowSelected = React.useCallback((id: string) => {
+    setSelectedWorkflowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const clearWorkflowSelection = React.useCallback(() => {
+    setSelectedWorkflowIds(new Set());
+  }, []);
+
+  const handleBulkSetEnabled = React.useCallback(async (enabled: boolean) => {
+    const ids = Array.from(selectedWorkflowIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const updated = await Promise.all(ids.map((id) => updateWorkflow(id, { enabled })));
+      const byId = new Map(updated.map((w) => [w.id, w]));
+      setWorkflows((prev) => prev.map((w) => byId.get(w.id) ?? w));
+      clearWorkflowSelection();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update workflows");
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [selectedWorkflowIds, clearWorkflowSelection]);
+
+  const handleBulkDelete = React.useCallback(async () => {
+    const ids = Array.from(selectedWorkflowIds);
+    if (ids.length === 0) return;
+    if (!confirm(`Delete ${ids.length} workflow${ids.length !== 1 ? "s" : ""}? This cannot be undone.`)) return;
+    setBulkBusy(true);
+    try {
+      await Promise.all(ids.map((id) => deleteWorkflow(id)));
+      const removed = new Set(ids);
+      setWorkflows((prev) => prev.filter((w) => !removed.has(w.id)));
+      if (selectedWorkflowId && removed.has(selectedWorkflowId)) {
+        selectWorkflow(null);
+        setDrawerOpen(false);
+        setHasUnsavedChanges(false);
+      }
+      clearWorkflowSelection();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete workflows");
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [selectedWorkflowIds, selectedWorkflowId, selectWorkflow, clearWorkflowSelection]);
+
   async function handleAiEdit() {
     if (!selectedWorkflowId || !aiInstruction.trim()) return;
     const instruction = aiInstruction.trim();
@@ -2886,6 +2942,29 @@ export default function WorkflowsPage() {
         </div>
       </div>
 
+      {/* Bulk selection action bar */}
+      {selectedWorkflowIds.size > 0 && (
+        <div className="flex items-center gap-2 border-b bg-muted/40 px-6 py-2">
+          <span className="text-xs font-medium">
+            {selectedWorkflowIds.size} selected
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void handleBulkSetEnabled(true)}>
+              <Power className="w-3.5 h-3.5 mr-1.5" /> Enable
+            </Button>
+            <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => void handleBulkSetEnabled(false)}>
+              <PowerOff className="w-3.5 h-3.5 mr-1.5" /> Disable
+            </Button>
+            <Button size="sm" variant="outline" disabled={bulkBusy} className="text-red-500 hover:text-red-600 border-red-500/40 hover:bg-red-500/10" onClick={() => void handleBulkDelete()}>
+              <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Delete
+            </Button>
+            <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={clearWorkflowSelection}>
+              <X className="w-3.5 h-3.5 mr-1.5" /> Clear
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Workflow grid */}
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-6">
@@ -2925,16 +3004,33 @@ export default function WorkflowsPage() {
                 const nextRun = wf.triggerType === "cron" ? formatNextRun(wf.cronExpression) : null;
                 const isActive = wf.enabled !== false;
                 const isFav = favoriteWorkflowIds.has(wf.id);
+                const isSelected = selectedWorkflowIds.has(wf.id);
                 return (
                   <div
                     key={wf.id}
-                    className="group relative text-left rounded-xl border bg-card p-5 hover:border-primary/40 hover:shadow-sm transition-all duration-150 cursor-pointer"
+                    className={`group relative text-left rounded-xl border bg-card p-5 hover:border-primary/40 hover:shadow-sm transition-all duration-150 cursor-pointer ${
+                      isSelected ? "ring-2 ring-primary border-primary/60" : ""
+                    }`}
                     onClick={() => {
                       selectWorkflow(wf);
                       setViewMode("editor");
                       setDrawerOpen(true);
                     }}
                   >
+                    {/* Bulk-select checkbox – top left */}
+                    <div
+                      className={`absolute left-3 top-3 transition-opacity ${
+                        isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={() => toggleWorkflowSelected(wf.id)}
+                        aria-label={isSelected ? "Deselect workflow" : "Select workflow"}
+                      />
+                    </div>
+
                     {/* Favorite button – top right */}
                     <button
                       type="button"
@@ -2950,8 +3046,8 @@ export default function WorkflowsPage() {
                       />
                     </button>
 
-                    {/* Top row: name (padded right to avoid heart overlap) */}
-                    <div className="mb-1 pr-8">
+                    {/* Top row: name (padded to avoid checkbox / heart overlap) */}
+                    <div className="mb-1 pl-6 pr-8">
                       <h3 className="text-sm font-semibold truncate leading-tight">{wf.name}</h3>
                     </div>
 
