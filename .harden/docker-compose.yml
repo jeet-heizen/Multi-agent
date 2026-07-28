@@ -1,0 +1,72 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.15.1
+    restart: unless-stopped
+    ports:
+    - 6333:6333
+    volumes:
+    - qdrant_data:/qdrant/storage
+    security_opt: &id001
+    - no-new-privileges:true
+    read_only: true
+    cap_drop: &id002
+    - ALL
+    mem_limit: 512m
+  sandbox:
+    build:
+      context: ./
+      dockerfile: Dockerfile.sandbox
+    image: clawbot-sandbox:latest
+    profiles:
+    - build-only
+    security_opt: *id001
+    read_only: true
+    cap_drop: *id002
+    mem_limit: 512m
+  api:
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/server:${IMAGE_TAG:-latest}
+    build:
+      context: ../
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    env_file:
+    - path: ../apps/api/.env
+      required: true
+    environment:
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: '6333'
+      SANDBOX_IMAGE: clawbot-sandbox:latest
+    depends_on:
+    - qdrant
+    ports:
+    - 8000:8000
+    volumes:
+    - api_data:/app/data
+    - ./data/workspace:/app/data/workspace
+    - /var/run/docker.sock:/var/run/docker.sock
+    security_opt: *id001
+    read_only: true
+    cap_drop: *id002
+    mem_limit: 512m
+  web:
+    image: ${ECR_REGISTRY:-575108922291.dkr.ecr.ap-south-1.amazonaws.com}/multigaent/web:${IMAGE_TAG:-latest}
+    build:
+      context: ../
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    env_file:
+    - path: ../apps/web/.env.local
+      required: true
+    environment:
+      PORT: '3000'
+    depends_on:
+    - api
+    ports:
+    - 3000:3000
+    security_opt: *id001
+    read_only: true
+    cap_drop: *id002
+    mem_limit: 512m
+volumes:
+  qdrant_data: null
+  api_data: null

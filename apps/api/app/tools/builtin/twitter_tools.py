@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import asyncio
@@ -495,7 +496,13 @@ class TwitterUserTimelineTool:
                     },
                 )
             except httpx.RequestError as exc:
-                return {"error": f"Network error while fetching user: {exc}"}
+                return {
+                    "error": (
+                        f"Network error while fetching user: {exc}"
+                        if os.environ.get("DEBUG", "").lower() == "true"
+                        else "Network error while fetching user."
+                    )
+                }
 
             if user_resp.status_code == 404:
                 return {"error": f"User @{username} not found."}

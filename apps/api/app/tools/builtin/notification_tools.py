@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import json
@@ -76,5 +77,7 @@ class NotificationSendTool:
                 resp = await client.post(url, json=body)
                 resp.raise_for_status()
         except httpx.HTTPError as e:
-            return {"sent": False, "error": str(e), "channel": p.channel}
+            if os.environ.get("NOTIFICATION_TOOL_DEBUG", "").lower() == "true":
+                return {"sent": False, "error": f"{type(e).__name__}: {e}", "channel": p.channel}
+            return {"sent": False, "error": "Failed to send notification.", "channel": p.channel}
         return {"sent": True, "channel": p.channel}

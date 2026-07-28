@@ -107,7 +107,7 @@ class PageUpsertTool:
                 description=p.content_description,
             )
         except PageError as exc:
-            return {"error": str(exc), "created": False}
+            return {"error": "Unable to save page", "created": False}
 
         return {
             "created": created,
@@ -152,7 +152,7 @@ class PageEditTool:
             ):
                 pass
         except PageError as exc:
-            return {"error": str(exc), "edited": False}
+            return {"error": "Unable to edit page", "edited": False}
 
         return {
             "edited": True,

@@ -1,0 +1,12 @@
+{
+  "debug_guard": {
+    "enabled": true,
+    "block_debug_endpoints": true,
+    "strip_debug_headers": true,
+    "env_var_check": "HARDEN_ENV",
+    "production_values": [
+      "production",
+      "prod"
+    ]
+  }
+}
