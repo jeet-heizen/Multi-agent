@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import anyio
@@ -283,4 +284,4 @@ class GCalDeleteEventTool:
         try:
             return await anyio.to_thread.run_sync(_delete)
         except Exception as e:
-            return {"deleted": False, "error": str(e)}
+            return {"deleted": False, "error": str(e) if os.environ.get("FASTAPI_DEBUG", "").lower() == "true" else "Failed to delete calendar event"}
