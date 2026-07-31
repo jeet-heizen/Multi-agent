@@ -1,3 +1,6 @@
+from urllib.parse import urlsplit, urlunsplit
+from ipaddress import ip_address
+from socket import SOCK_STREAM, gaierror, getaddrinfo
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -217,8 +220,9 @@ class WebScrapeTool:
 
 async def _scrape_page(url: str, max_length: int) -> dict[str, object]:
     """Fetch a URL and return its text content."""
-    async with httpx.AsyncClient(headers=_HEADERS, follow_redirects=True, timeout=20) as client:
-        resp = await client.get(url)
+    async with httpx.AsyncClient(headers=_HEADERS, follow_redirects=True, timeout=20, event_hooks={"request": [_validate_scrape_request]}) as client:
+        safe_url = _validate_scrape_url(url)
+        resp = await client.get(safe_url)
         resp.raise_for_status()
 
     content_type = resp.headers.get("content-type", "")
@@ -243,3 +247,24 @@ async def _scrape_page(url: str, max_length: int) -> dict[str, object]:
         text = text[:max_length]
 
     return {"title": title, "text": text, "url": url, "truncated": truncated}
+def _validate_scrape_url(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+        raise httpx.InvalidURL("Unsupported URL")
+    host = parsed.hostname
+    if not host:
+        raise httpx.InvalidURL("Unsupported URL")
+    try:
+        addrs = {ip_address(host)}
+    except ValueError:
+        try:
+            addrs = {ip_address(info[4][0]) for info in getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=SOCK_STREAM)}
+        except gaierror as exc:
+            raise httpx.InvalidURL("Unsupported URL") from exc
+    if any(addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved or addr.is_unspecified for addr in addrs):
+        raise httpx.InvalidURL("Unsupported URL")
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, parsed.fragment))
+
+
+async def _validate_scrape_request(request: httpx.Request) -> None:
+    _validate_scrape_url(str(request.url))

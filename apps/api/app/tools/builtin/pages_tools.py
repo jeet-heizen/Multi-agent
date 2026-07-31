@@ -1,4 +1,5 @@
 """Tool that allows agents to create and edit AI-generated HTML pages."""
+import os
 
 from __future__ import annotations
 
@@ -51,7 +52,10 @@ class PageCreateTool:
                 description=p.description,
             )
         except PageError as exc:
-            return {"error": str(exc), "created": False}
+            return {
+                "error": ("%s" % exc) if os.environ.get("PAGE_TOOLS_DEBUG", "").lower() == "true" else "Failed to generate page",
+                "created": False,
+            }
 
         return {
             "created": True,
