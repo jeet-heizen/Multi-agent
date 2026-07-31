@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import asyncio
@@ -933,7 +934,13 @@ class TwitterConversationCountTool:
                     },
                 )
             except httpx.RequestError as exc:
-                return {"error": f"Network error while fetching counts: {exc}"}
+                return {
+                    "error": (
+                        f"Network error while fetching counts: {exc}"
+                        if os.environ.get("DEBUG", "").lower() == "true"
+                        else "Network error while fetching counts."
+                    )
+                }
 
         rate_limit = _parse_rate_limit(count_resp)
 

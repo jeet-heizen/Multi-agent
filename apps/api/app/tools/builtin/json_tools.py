@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import json
@@ -76,4 +77,4 @@ class JsonTransformTool:
             matches = [m.value for m in expr.find(obj)]
             return {"result": matches}
         except Exception as e:
-            return {"error": str(e), "result": None}
+            return {"error": f"Query failed: {e}" if os.environ.get("JSON_TOOLS_DEBUG", "").lower() == "true" else "Query failed", "result": None}

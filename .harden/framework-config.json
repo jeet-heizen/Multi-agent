@@ -1,0 +1,14 @@
+{
+  "framework_defaults": {
+    "session": {
+      "secure_cookie": true,
+      "httponly": true,
+      "samesite": "Lax"
+    },
+    "csrf": {
+      "enabled": true,
+      "token_length": 32
+    },
+    "debug": false
+  }
+}
