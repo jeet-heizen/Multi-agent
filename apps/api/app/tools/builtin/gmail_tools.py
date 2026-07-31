@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import anyio
@@ -211,7 +212,9 @@ class GmailSendEmailTool:
         try:
             return await anyio.to_thread.run_sync(_send)
         except Exception as e:
-            return {"sent": False, "error": str(e)}
+            if os.environ.get("GMAIL_SEND_DEBUG", "").lower() == "true":
+                return {"sent": False, "error": f"{type(e).__name__}: {e!r}"}
+            return {"sent": False, "error": "Failed to send email"}
 
 
 # ---------------------------------------------------------------------------

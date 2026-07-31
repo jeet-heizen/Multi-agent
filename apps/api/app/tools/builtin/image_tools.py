@@ -43,7 +43,7 @@ def _describe_with_openai(image_url: str | None, image_b64: str | None, prompt: 
         description = (resp.choices[0].message.content or "").strip()
         return {"description": description}
     except Exception as e:
-        return {"error": str(e), "description": ""}
+        return {"error": (str(e) if str(getattr(settings, "DEBUG", "")).lower() in {"1", "true", "yes", "on"} else "Failed to describe image."), "description": ""}
 
 
 @dataclass(frozen=True)

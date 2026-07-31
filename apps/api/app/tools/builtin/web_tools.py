@@ -1,3 +1,4 @@
+from urllib.parse import urlparse
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -218,7 +219,13 @@ class WebScrapeTool:
 async def _scrape_page(url: str, max_length: int) -> dict[str, object]:
     """Fetch a URL and return its text content."""
     async with httpx.AsyncClient(headers=_HEADERS, follow_redirects=True, timeout=20) as client:
-        resp = await client.get(url)
+        parsed = urlparse(url)
+        allowed_hosts = set(getattr(globals().get("settings"), "WEB_SCRAPE_ALLOWED_HOSTS", ()))
+        host = parsed.hostname
+        if parsed.scheme != "https" or not host or host not in allowed_hosts or host == "localhost" or host.endswith(".localhost"):
+            raise httpx.InvalidURL("Only allowlisted HTTPS URLs are supported")
+        safe_url = parsed._replace(fragment="").geturl()
+        resp = await client.get(safe_url, follow_redirects=False)
         resp.raise_for_status()
 
     content_type = resp.headers.get("content-type", "")
