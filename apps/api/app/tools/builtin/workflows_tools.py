@@ -265,7 +265,10 @@ class WorkflowUpdateTool:
                     instruction=p.description,
                 )
             except WorkflowError as exc:
-                return {"error": f"AI graph regeneration failed: {exc}", "updated": False}
+                return {
+                    "error": "AI graph regeneration failed",
+                    "updated": False,
+                }
             return {
                 "updated": True,
                 "workflow_id": updated_wf.id,

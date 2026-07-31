@@ -1,4 +1,5 @@
 """Workflow creation session tools — Phase 2 deterministic workflow building."""
+import os
 
 from __future__ import annotations
 
@@ -221,7 +222,7 @@ class WorkflowSessionSubmitClarificationTool:
                 assumptions=p.assumptions,
             )
         except WorkflowCreationError as exc:
-            return {"error": str(exc), "advanced": False}
+            return {"error": str(exc) if os.environ.get("FASTAPI_DEBUG", "").lower() == "true" else "Failed to advance workflow", "advanced": False}
         return {"advanced": True, "session_id": p.session_id, "status": "planning"}
 
 
