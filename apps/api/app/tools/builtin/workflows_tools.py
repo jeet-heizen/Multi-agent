@@ -1,4 +1,5 @@
 """Workflow management tools for agents to create and manage workflows."""
+import os
 
 from __future__ import annotations
 
@@ -265,7 +266,10 @@ class WorkflowUpdateTool:
                     instruction=p.description,
                 )
             except WorkflowError as exc:
-                return {"error": f"AI graph regeneration failed: {exc}", "updated": False}
+                error = "AI graph regeneration failed"
+                if os.environ.get("FASTAPI_DEBUG", "").lower() == "true":
+                    error = f"{error}: {exc}"
+                return {"error": error, "updated": False}
             return {
                 "updated": True,
                 "workflow_id": updated_wf.id,

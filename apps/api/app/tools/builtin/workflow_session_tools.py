@@ -1,4 +1,5 @@
 """Workflow creation session tools — Phase 2 deterministic workflow building."""
+import os
 
 from __future__ import annotations
 
@@ -656,7 +657,10 @@ class WorkflowSessionTestRunTool:
             )
         except WorkflowError as exc:
             await fail_session(session_id=p.session_id, user_id=ctx.user_id, error_message=str(exc))
-            return {"error": str(exc), "run_id": None}
+            return {
+                "error": str(exc) if os.environ.get("FASTAPI_DEBUG", "").lower() == "true" else "Workflow execution failed",
+                "run_id": None,
+            }
 
         output_summary: dict[str, Any] = {"status": run.status}
         if hasattr(run, "output") and run.output:

@@ -21,3 +21,6 @@ EXPOSE 3000
 
 # Generate /public/env.js from runtime env vars, then start Next.js
 CMD ["/bin/sh", "-c", "/app/apps/web/scripts/generate-runtime-env.sh && pnpm --filter web start"]
+
+USER 65532:65532
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q --spider http://localhost:3000/ || exit 1
