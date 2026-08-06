@@ -1,4 +1,4 @@
-## Multi Agent Workspace
+## Multi Agent Workspaces
 
 This repo is a full-stack multi‑agent playground built with:
 
