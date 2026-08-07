@@ -205,7 +205,7 @@ class WorkflowUpdateInput(BaseModel):
     name: str | None = Field(default=None, max_length=200, description="New name for the workflow.")
     description: str | None = Field(
         default=None,
-        max_length=5000,
+        max_length=10000,
         description="Natural-language instruction to regenerate the workflow graph via AI. Use when ai_generation_failed or to retry graph generation with a revised description.",
     )
 
@@ -434,7 +434,7 @@ class WorkflowBuildInput(BaseModel):
     name: str = Field(min_length=1, max_length=200, description="Name for the workflow.")
     description: str = Field(
         min_length=10,
-        max_length=5000,
+        max_length=10000,
         description=(
             "Full natural-language description of what the workflow should do: "
             "trigger type, steps, tools/services involved, conditions, outputs, etc. "
@@ -637,7 +637,7 @@ class WorkflowVerifyIntentInput(BaseModel):
     workflow_id: str = Field(description="The workflow ID to verify.")
     user_request: str = Field(
         min_length=1,
-        max_length=5000,
+        max_length=10000,
         description="The user's original workflow request to compare against.",
     )
 
