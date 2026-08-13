@@ -16,6 +16,7 @@ import { updateProfile } from "@/features/auth/api/auth-api";
 import { deleteSecret, listSecretKeys, upsertSecret } from "@/features/settings/api/secrets-api";
 import { GoogleIntegrationCard } from "@/features/settings/components/GoogleIntegrationCard";
 import { NotionIntegrationCard } from "@/features/settings/components/NotionIntegrationCard";
+import { SlackIntegrationCard } from "@/features/settings/components/SlackIntegrationCard";
 import { ChatChannelsPanel } from "@/features/settings/components/ChatChannelsPanel";
 import { apiFetch } from "@/lib/api";
 import { runtimeEnv } from "@/lib/runtime-env";
@@ -468,31 +469,7 @@ export default function SettingsPage(): React.JSX.Element {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <GoogleIntegrationCard />
             <NotionIntegrationCard />
-
-            {/* Slack placeholder */}
-            <Card className="border-border">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
-                      <span className="text-lg">💬</span>
-                    </div>
-                    <div>
-                      <CardTitle className="text-base">Slack Workspace</CardTitle>
-                      <CardDescription>Messaging & Alerts</CardDescription>
-                    </div>
-                  </div>
-                  <span className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
-                    Not Connected
-                  </span>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" size="sm" disabled>
-                  Connect
-                </Button>
-              </CardContent>
-            </Card>
+            <SlackIntegrationCard />
           </div>
         </section>
 
