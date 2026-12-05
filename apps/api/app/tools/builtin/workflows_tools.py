@@ -1,4 +1,5 @@
 """Workflow management tools for agents to create and manage workflows."""
+import os
 
 from __future__ import annotations
 
@@ -111,7 +112,7 @@ class WorkflowRunTool:
         try:
             wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
         except DataError as exc:
-            return {"error": f"Invalid workflow ID: {exc}", "ran": False}
+            return {"error": f"Invalid workflow ID: {exc}" if os.environ.get("DEBUG", "").lower() == "true" else "Invalid workflow ID", "ran": False}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found", "ran": False}
         try:
@@ -121,7 +122,7 @@ class WorkflowRunTool:
                 variables=p.variables or {},
             )
         except WorkflowError as exc:
-            return {"error": str(exc), "ran": False}
+            return {"error": str(exc) if os.environ.get("DEBUG", "").lower() == "true" else "Workflow execution failed", "ran": False}
 
         return {
             "ran": True,
@@ -251,7 +252,12 @@ class WorkflowUpdateTool:
         try:
             wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
         except DataError as exc:
-            return {"error": f"Invalid workflow ID: {exc}", "updated": False}
+            error = (
+                f"Invalid workflow ID: {exc}"
+                if os.environ.get("WORKFLOWS_DEBUG", "").lower() == "true"
+                else "Invalid workflow ID"
+            )
+            return {"error": error, "updated": False}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found", "updated": False}
         data: dict[str, Any] = {}
@@ -265,7 +271,12 @@ class WorkflowUpdateTool:
                     instruction=p.description,
                 )
             except WorkflowError as exc:
-                return {"error": f"AI graph regeneration failed: {exc}", "updated": False}
+                error = (
+                    f"AI graph regeneration failed: {exc}"
+                    if os.environ.get("WORKFLOWS_DEBUG", "").lower() == "true"
+                    else "AI graph regeneration failed"
+                )
+                return {"error": error, "updated": False}
             return {
                 "updated": True,
                 "workflow_id": updated_wf.id,
@@ -293,7 +304,12 @@ class WorkflowUpdateTool:
                 data=data,
             )
         except WorkflowError as exc:
-            return {"error": str(exc), "updated": False}
+            error = (
+                str(exc)
+                if os.environ.get("WORKFLOWS_DEBUG", "").lower() == "true"
+                else "Workflow update failed"
+            )
+            return {"error": error, "updated": False}
 
         return {
             "updated": True,

@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 import anyio
@@ -186,7 +187,11 @@ class GCalCreateEventTool:
         try:
             return await anyio.to_thread.run_sync(_create)
         except Exception as e:
-            return {"created": False, "error": str(e)}
+            debug_enabled = os.environ.get("GCAL_TOOLS_DEBUG", "").lower() == "true"
+            error = "Google Calendar request failed"
+            if debug_enabled:
+                error = f"{e.__class__.__name__}: request failed"
+            return {"created": False, "error": error}
 
 
 # ---------------------------------------------------------------------------

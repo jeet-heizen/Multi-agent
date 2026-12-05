@@ -1,3 +1,4 @@
+import os
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -72,7 +73,7 @@ class UserToolWebhookTool:
         except httpx.HTTPStatusError as e:
             return {
                 "error": f"Webhook returned {e.response.status_code}",
-                "detail": e.response.text[:500] if e.response.text else None,
+                "detail": e.response.text[:500] if (os.environ.get("WEBHOOK_TOOL_DEBUG", "").lower() == "true" and e.response.text) else None,
             }
         except httpx.RequestError as e:
-            return {"error": "Webhook request failed", "detail": str(e)[:500]}
+            return {"error": "Webhook request failed", "detail": str(e)[:500] if os.environ.get("WEBHOOK_TOOL_DEBUG", "").lower() == "true" else None}

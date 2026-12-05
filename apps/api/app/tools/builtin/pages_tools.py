@@ -1,4 +1,5 @@
 """Tool that allows agents to create and edit AI-generated HTML pages."""
+import os
 
 from __future__ import annotations
 
@@ -51,7 +52,7 @@ class PageCreateTool:
                 description=p.description,
             )
         except PageError as exc:
-            return {"error": str(exc), "created": False}
+            return {"error": "Failed to generate page", "created": False}
 
         return {
             "created": True,
@@ -152,7 +153,10 @@ class PageEditTool:
             ):
                 pass
         except PageError as exc:
-            return {"error": str(exc), "edited": False}
+            return {
+                "error": str(exc) if os.environ.get("FASTAPI_DEBUG", "").lower() == "true" else "Page edit failed",
+                "edited": False,
+            }
 
         return {
             "edited": True,
