@@ -1,3 +1,4 @@
+import socket
 from __future__ import annotations
 
 import ipaddress
@@ -52,8 +53,14 @@ class HttpRequestTool:
 
     async def run(self, ctx: ToolContext, payload: BaseModel) -> dict[str, object]:
         p = cast(HttpRequestInput, payload)
-        if _is_blocked_url(p.url):
-            return {"error": "Private or localhost URLs are not allowed."}
+        parsed = urlparse(p.url); host = (parsed.hostname or "").rstrip(".").lower(); settings_obj = globals().get("settings")
+        allowed_hosts = {h.rstrip(".").lower() for h in getattr(settings_obj, "HTTP_TOOL_ALLOWED_HOSTS", []) or [] if h}; allowed_domains = {d.lstrip(".").rstrip(".").lower() for d in getattr(settings_obj, "HTTP_TOOL_ALLOWED_DOMAINS", []) or [] if d}
+        try:
+            addrinfo = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM) if parsed.scheme in {"http", "https"} and host and host != "localhost" and (host in allowed_hosts or any(host == d or host.endswith(f".{d}") for d in allowed_domains)) and not _is_blocked_url(p.url) else None
+        except OSError:
+            addrinfo = None
+        if not addrinfo or any(not ipaddress.ip_address(sa[0].split("%", 1)[0]).is_global for *_, sa in addrinfo): return {"error": "Private, localhost, or non-allowlisted URLs are not allowed."}
+        safe_url = p.url
 
         method = p.method.upper()
         headers = dict(p.headers) if p.headers else {}
@@ -63,15 +70,15 @@ class HttpRequestTool:
         try:
             async with httpx.AsyncClient(timeout=p.timeout) as client:
                 if method == "GET":
-                    resp = await client.get(p.url, headers=headers)
+                    resp = await client.get(safe_url, headers=headers)
                 elif method == "POST":
-                    resp = await client.post(p.url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
+                    resp = await client.post(safe_url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
                 elif method == "PUT":
-                    resp = await client.put(p.url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
+                    resp = await client.put(safe_url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
                 elif method == "DELETE":
-                    resp = await client.delete(p.url, headers=headers)
+                    resp = await client.delete(safe_url, headers=headers)
                 elif method == "PATCH":
-                    resp = await client.patch(p.url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
+                    resp = await client.patch(safe_url, headers=headers, json=p.body if isinstance(p.body, dict) else None, content=p.body if isinstance(p.body, str) else None)
                 else:
                     return {"error": f"Unsupported method: {method}"}
 

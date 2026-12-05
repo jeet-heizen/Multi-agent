@@ -121,7 +121,10 @@ class WorkflowRunTool:
                 variables=p.variables or {},
             )
         except WorkflowError as exc:
-            return {"error": str(exc), "ran": False}
+            return {
+                "error": (f"{exc.args[0]}" if getattr(globals().get("settings"), "DEBUG", False) and exc.args else "Workflow execution failed"),
+                "ran": False,
+            }
 
         return {
             "ran": True,
@@ -251,7 +254,7 @@ class WorkflowUpdateTool:
         try:
             wf = await prisma.workflow.find_unique(where={"id": p.workflow_id})
         except DataError as exc:
-            return {"error": f"Invalid workflow ID: {exc}", "updated": False}
+            return {"error": "Invalid workflow ID", "updated": False}
         if wf is None or wf.userId != ctx.user_id:
             return {"error": "Workflow not found", "updated": False}
         data: dict[str, Any] = {}
@@ -265,7 +268,7 @@ class WorkflowUpdateTool:
                     instruction=p.description,
                 )
             except WorkflowError as exc:
-                return {"error": f"AI graph regeneration failed: {exc}", "updated": False}
+                return {"error": "AI graph regeneration failed", "updated": False}
             return {
                 "updated": True,
                 "workflow_id": updated_wf.id,
@@ -293,7 +296,7 @@ class WorkflowUpdateTool:
                 data=data,
             )
         except WorkflowError as exc:
-            return {"error": str(exc), "updated": False}
+            return {"error": "Workflow update failed", "updated": False}
 
         return {
             "updated": True,

@@ -236,7 +236,7 @@ async def get_session_info(user_id: str) -> dict[str, object]:
             "created_at": stored.get("created_at"),
         }
     except httpx.HTTPError as exc:
-        return {"active": False, "session_id": sid, "error": str(exc)}
+        return {"active": False, "session_id": sid, "error": (f"Failed to fetch session info: {exc}" if getattr(settings, "DEBUG", False) else "Failed to fetch session info")}
 
 
 # ---------------------------------------------------------------------------
