@@ -31,3 +31,5 @@ RUN chmod +x /app/scripts/start.sh && prisma generate --schema /app/prisma/schem
 
 CMD ["/app/scripts/start.sh"]
 
+USER 65532:65532
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q --spider http://localhost:3000/ || exit 1
